@@ -258,51 +258,22 @@ useEffect(() => {
       setLoadingStats(true)
 
       try {
-        const rawStats = await window.api.getDashboardStats({
-          from: dateFrom,
-          to: dateTo
-        })
+        const [rawStats, rawRecentActivity] = await Promise.all([
+          window.api.getDashboardStats({
+            from: dateFrom,
+            to: dateTo
+          }),
+          window.api.getRecentActivity()
+        ])
 
         const result = rawStats as DashboardStats
-        const [incomeRecords, expenseRecords] = await Promise.all([
-  window.api.getTransactions(),
-  window.api.getExpenses()
-])
+        const recentItems = Array.isArray(rawRecentActivity)
+          ? (rawRecentActivity as RecentActivity[])
+          : []
 
-const incomeItems = Array.isArray(incomeRecords) ? (incomeRecords as IncomeActivityRecord[]) : []
-const expenseItems = Array.isArray(expenseRecords) ? (expenseRecords as ExpenseActivityRecord[]) : []
-
-const activities: RecentActivity[] = [
-  ...incomeItems.map((item) => ({
-    id: `income-${item.id}`,
-    type: 'income',
-    title: item.category.replace(/_/g, ' '),
-    amount: Number(item.price),
-    year: item.year,
-    month: item.month,
-    day: item.day,
-    order: item.entry_order
-  })),
-  ...expenseItems.map((item) => ({
-    id: `expense-${item.id}`,
-    type: 'expense',
-    title: item.usedFor,
-    amount: Number(item.cost),
-    year: item.year,
-    month: item.month,
-    day: item.day,
-    order: item.entry_order
-  }))
-]
-
-activities.sort((a, b) =>
-  b.year - a.year ||
-  b.month - a.month ||
-  b.day - a.day ||
-  b.order - a.order
-)
-
-setRecentActivity(activities.slice(0, 5))
+        if (mounted) {
+          setRecentActivity(recentItems)
+        }
 
         if (
           typeof result.totalIncome !== 'number' ||
