@@ -35,7 +35,7 @@ const incomeCategories = [
 
 interface ImportedIncome {
   category: string
-  unit: number
+  unit: string
   price: number
 }
 
@@ -208,23 +208,9 @@ async function readExcelWorkbook(
           continue
         }
 
-        let unit = 0
-
-        if (
-          unitValue !== null &&
-          unitValue !== undefined &&
-          unitValue !== ''
-        ) {
-          const parsedUnit = parseNumber(rawUnit)
-
-          if (parsedUnit === null) {
-            warnings.push(
-              `Day ${day}, row ${row}, ${incomeCategories[index]}: Text Unit "${String(unitValue)}" was preserved as 0`
-            )
-          } else {
-            unit = parsedUnit
-          }
-        }
+        const unit = unitValue === null || unitValue === undefined
+          ? ''
+          : String(unitValue).trim()
 
         income.push({
           category: incomeCategories[index],
@@ -568,7 +554,7 @@ const businessLogoImageId =
     `).all(selectedYear, selectedMonth) as {
       day: number
       category: string
-      unit: number
+      unit: number | string
       price: number
     }[]
 
