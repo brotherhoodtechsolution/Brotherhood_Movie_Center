@@ -264,6 +264,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     const allowedPages = [
       'Dashboard',
+      'Year Management',
       'Income Management',
       'Expense Management',
       'Monthly Accounting',
