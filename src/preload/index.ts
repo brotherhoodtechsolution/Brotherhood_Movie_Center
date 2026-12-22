@@ -13,6 +13,8 @@ const api = {
   saveTransaction: (data: unknown) => ipcRenderer.invoke('transactions:save', data),
 
   deleteTransaction: (id) => ipcRenderer.invoke('transactions:delete', id),
+  getUnpaidBills: () => ipcRenderer.invoke('unpaid-bills:get-all'),
+  recordBillPayment: (id: number, amount: number) => ipcRenderer.invoke('unpaid-bills:record-payment', { id, amount }),
 
   getExpenses: () => ipcRenderer.invoke('expenses:get-all'),
 
