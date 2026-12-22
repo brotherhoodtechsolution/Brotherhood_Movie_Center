@@ -1208,7 +1208,12 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       )
       .run(dayId, order, data.category, unit, price, customerName, amountPaid)
 
-    return { id: Number(result.lastInsertRowid) }
+    const transactionId = Number(result.lastInsertRowid)
+    if (amountPaid > 0) {
+      db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(transactionId, amountPaid)
+    }
+
+    return { id: transactionId }
   })
 
 
@@ -1398,6 +1403,14 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     const saveRecord = db.transaction(() => {
       const dayId = getBusinessDayId(db, date)
+      const outstanding = db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM daily_transactions
+        WHERE business_day_id = ? AND price > amount_paid
+      `).get(dayId) as { count: number }
+      if (outstanding.count > 0) {
+        throw new Error('This day contains unpaid customer bills. Record or settle those bills from Unpaid Bills before replacing the daily accounting record.')
+      }
 
       db.prepare(
         `
