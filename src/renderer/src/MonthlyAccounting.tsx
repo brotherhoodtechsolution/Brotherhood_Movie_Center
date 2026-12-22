@@ -43,7 +43,7 @@ const ethiopianMonths = [
   'Pagume'
 ]
 
-function getCurrentEthiopianDate() {
+function getCurrentEthiopianDate(): { year: number; month: number } {
   const parts = new Intl.DateTimeFormat('en-u-ca-ethiopic-nu-latn', {
     year: 'numeric',
     month: 'numeric',
@@ -51,7 +51,7 @@ function getCurrentEthiopianDate() {
     timeZone: 'Africa/Addis_Ababa'
   }).formatToParts(new Date())
 
-  const getPart = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+  const getPart = (type: string): number => Number(parts.find((part) => part.type === type)?.value)
 
   return {
     year: getPart('year'),
@@ -59,14 +59,14 @@ function getCurrentEthiopianDate() {
   }
 }
 
-function formatMoney(value: number) {
+function formatMoney(value: number): string {
   return `Br ${Number(value || 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`
 }
 
-function MonthlyAccounting() {
+function MonthlyAccounting(): React.JSX.Element {
   const currentDate = getCurrentEthiopianDate()
 
   const [year, setYear] = useState(String(currentDate.year))
@@ -75,7 +75,7 @@ function MonthlyAccounting() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const loadReport = async () => {
+  const loadReport = async (): Promise<void> => {
     setLoading(true)
     setError('')
 
@@ -98,7 +98,7 @@ function MonthlyAccounting() {
   }
 
   useEffect(() => {
-    void loadReport()
+    void Promise.resolve().then(loadReport)
   }, [year, month])
 
   return (
