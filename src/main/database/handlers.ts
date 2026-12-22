@@ -610,7 +610,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       )
       .all(businessDay.id) as Array<{
       category: string
-      unit: number
+      unit: number | string
       price: number
     }>
 
