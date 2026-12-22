@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
+import { mkdir } from 'node:fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getDatabase, closeDatabase } from './database/connection'
@@ -7,6 +8,48 @@ import { initializeDatabase } from './database/schema'
 import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
+
+async function runAutomaticBackup(): Promise<void> {
+  const database = getDatabase()
+  const enabled = database
+    .prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'auto_backup'")
+    .get() as { setting_value: string } | undefined
+
+  if (enabled?.setting_value !== 'true') return
+
+  const now = new Date()
+  const dateKey = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0')
+  ].join('-')
+
+  const lastBackup = database
+    .prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'auto_backup_last_date'")
+    .get() as { setting_value: string } | undefined
+
+  if (lastBackup?.setting_value === dateKey) return
+
+  const backupDirectory = join(
+    app.getPath('documents'),
+    'BrotherHood Movie Center',
+    'Backups'
+  )
+  await mkdir(backupDirectory, { recursive: true })
+
+  const backupPath = join(backupDirectory, `BrotherHood_Auto_Backup_${dateKey}.db`)
+  await database.backup(backupPath)
+
+  database.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value, updated_at)
+    VALUES ('auto_backup_last_date', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(setting_key) DO UPDATE SET
+      setting_value = excluded.setting_value,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(dateKey)
+
+  console.log('Automatic database backup completed:', backupPath)
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -56,6 +99,15 @@ app.whenReady().then(() => {
 
   initializeDatabase(database)
   runMigrations(database)
+
+  void runAutomaticBackup().catch((error) => {
+    console.error('Automatic database backup failed:', error)
+  })
+  setInterval(() => {
+    void runAutomaticBackup().catch((error) => {
+      console.error('Automatic database backup failed:', error)
+    })
+  }, 60 * 60 * 1000)
 
   // Register database communication handlers
   registerDatabaseHandlers()
