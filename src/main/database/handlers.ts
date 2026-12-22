@@ -780,6 +780,42 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     }
   })
 
+  // Get the latest five income and expense records for the dashboard.
+  ipcMain.handle('dashboard:get-recent-activity', () => {
+    return db.prepare(`
+      SELECT
+        'income-' || daily_transactions.id AS id,
+        'income' AS type,
+        REPLACE(daily_transactions.category, '_', ' ') AS title,
+        daily_transactions.price AS amount,
+        business_days.ethiopian_year AS year,
+        business_days.ethiopian_month AS month,
+        business_days.ethiopian_day AS day,
+        daily_transactions.entry_order AS entryOrder
+      FROM daily_transactions
+      JOIN business_days
+        ON business_days.id = daily_transactions.business_day_id
+
+      UNION ALL
+
+      SELECT
+        'expense-' || daily_expenses.id AS id,
+        'expense' AS type,
+        daily_expenses.used_for AS title,
+        daily_expenses.cost AS amount,
+        business_days.ethiopian_year AS year,
+        business_days.ethiopian_month AS month,
+        business_days.ethiopian_day AS day,
+        daily_expenses.entry_order AS entryOrder
+      FROM daily_expenses
+      JOIN business_days
+        ON business_days.id = daily_expenses.business_day_id
+
+      ORDER BY year DESC, month DESC, day DESC, entryOrder DESC
+      LIMIT 5
+    `).all()
+  })
+
   // Get all transactions
   ipcMain.handle('transactions:get-all', () => {
     return db
