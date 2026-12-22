@@ -387,8 +387,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
 
         <div className="general-setting-item">
           <div>
-            <strong>Automatic Backup</strong>
-            <p>Enable automatic database backup preference.</p>
+            <strong>Automatic Daily Backup</strong>
+            <p>Save one database backup per day in Documents / BrotherHood Movie Center / Backups.</p>
           </div>
           <input
             type="checkbox"
@@ -417,6 +417,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
             }
           >
             <option value="Dashboard">Dashboard</option>
+            <option value="Year Management">Year Management</option>
             <option value="Income Management">Income Management</option>
             <option value="Expense Management">Expense Management</option>
             <option value="Monthly Accounting">Monthly Accounting</option>
