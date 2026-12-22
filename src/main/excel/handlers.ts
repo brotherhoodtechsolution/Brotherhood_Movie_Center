@@ -1126,7 +1126,7 @@ sheet.getCell('A1').value = includeBusinessName
 
     summarySheet.autoFilter = {
       from: 'A3',
-      to: 'L33'
+      to: `L${grandTotalRow}`
     }
 
     summarySheet.pageSetup = {
