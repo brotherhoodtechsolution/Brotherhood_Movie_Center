@@ -1179,7 +1179,13 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       throw new Error('Invalid transaction category')
     }
 
-    const unit = getNumber(data.unit, 'Unit')
+    const unit = typeof data.unit === 'string'
+      ? data.unit.trim()
+      : String(getNumber(data.unit, 'Unit'))
+
+    if (!unit) {
+      throw new Error('Unit / Quantity is required')
+    }
     const price = getNumber(data.price, 'Price')
 
     const dayId = getBusinessDayId(db, date)
