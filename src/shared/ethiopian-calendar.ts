@@ -4,7 +4,7 @@ export function getEthiopianDaysInMonth(year: number, month: number): number {
   }
 
   if (month !== 13) return 30
-  return year % 4 === 3 ? 6 : 5
+  return year % 4 === 0 ? 6 : 5
 }
 
 export function isValidEthiopianDate(year: number, month: number, day: number): boolean {
