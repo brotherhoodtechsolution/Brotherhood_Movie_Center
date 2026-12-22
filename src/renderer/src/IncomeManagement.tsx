@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth, isValidEthiopianDate } from '../../shared/ethiopian-calendar'
 import React, { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
@@ -201,16 +202,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
       return
     }
 
-    if (
-      !Number.isInteger(Number(year)) ||
-      !Number.isInteger(Number(month)) ||
-      !Number.isInteger(Number(day)) ||
-      Number(year) < 1 ||
-      Number(month) < 1 ||
-      Number(month) > 13 ||
-      Number(day) < 1 ||
-      Number(day) > 30
-    ) {
+    if (!isValidEthiopianDate(Number(year), Number(month), Number(day))) {
       setError(true)
       setMessage('Please enter a valid Ethiopian date.')
       return
