@@ -868,8 +868,8 @@ sheet.getCell('A1').value = includeBusinessName
           paperSize === 'Letter'
             ? undefined
             : paperSize === 'A5'
-              ? ExcelJS.PaperSize.A5
-              : ExcelJS.PaperSize.A4,
+              ? 11
+              : 9,
         fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 1,
@@ -1127,8 +1127,8 @@ sheet.getCell('A1').value = includeBusinessName
           paperSize === 'Letter'
             ? undefined
             : paperSize === 'A5'
-              ? ExcelJS.PaperSize.A5
-              : ExcelJS.PaperSize.A4,
+              ? 11
+              : 9,
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,
