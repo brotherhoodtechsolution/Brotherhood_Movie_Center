@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import IncomeManagement from './IncomeManagement'
+import UnpaidBills from './UnpaidBills'
 import ExpenseManagement from './ExpenseManagement'
 import MonthlyAccounting from './MonthlyAccounting'
 import DailyAccounting from './DailyAccounting'
@@ -13,6 +14,7 @@ import {
   BookOpen,
   TrendingUp,
   Wallet,
+  ContactRound,
   FileText,
   FileSpreadsheet,
   Users,
@@ -49,7 +51,8 @@ const navigation = [
     title: 'FINANCIAL MANAGEMENT',
     items: [
       { name: 'Income Management', icon: TrendingUp },
-      { name: 'Expense Management', icon: Wallet }
+      { name: 'Expense Management', icon: Wallet },
+      { name: 'Unpaid Bills', icon: ContactRound }
     ]
   },
   {
@@ -493,6 +496,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <IncomeManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
           ) : activePage === 'Expense Management' ? (
             <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
+          ) : activePage === 'Unpaid Bills' ? (
+            <UnpaidBills />
           ) : activePage === 'Reports' ? (
             <Reports />
           ) : activePage === 'Year Management' ? (
