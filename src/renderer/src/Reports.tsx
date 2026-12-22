@@ -89,10 +89,14 @@ function formatMoney(value: number): string {
   })}`
 }
 
-export default function Reports(): React.JSX.Element {
+interface ReportsProps {
+  initialMode?: ReportMode
+}
+
+export default function Reports({ initialMode = 'monthly' }: ReportsProps): React.JSX.Element {
   const today = getCurrentEthiopianDate()
 
-  const [mode, setMode] = useState<ReportMode>('monthly')
+  const [mode, setMode] = useState<ReportMode>(initialMode)
   const [year, setYear] = useState(today.year)
   const [month, setMonth] = useState(today.month)
   const [report, setReport] = useState<ReportTotals | null>(null)
