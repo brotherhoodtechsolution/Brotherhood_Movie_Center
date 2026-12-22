@@ -230,6 +230,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
     if (!Number.isFinite(receivedAmount) || receivedAmount < 0 || receivedAmount > totalPrice) {
       setError(true); setMessage('Amount received must be between zero and the full price.'); return
     }
+    if (paymentStatus === 'partial' && (receivedAmount <= 0 || receivedAmount >= totalPrice)) {
+      setError(true); setMessage('For a partial payment, enter an amount greater than zero and less than the full price.'); return
+    }
     if (receivedAmount < totalPrice && !customerName.trim()) {
       setError(true); setMessage('Enter the customer name to save an unpaid bill.'); return
     }
