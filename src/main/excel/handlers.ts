@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 
 import { dialog, ipcMain } from 'electron'
 import ExcelJS from 'exceljs'
@@ -167,7 +168,7 @@ async function readExcelWorkbook(
   const days: ImportedDay[] = []
   const warnings: string[] = []
 
-  for (let day = 1; day <= 30; day++) {
+  for (let day = 1; day <= getEthiopianDaysInMonth(selectedYear, selectedMonth); day++) {
     const sheet = workbook.getWorksheet(
       `Day_${String(day).padStart(2, '0')}`
     )
