@@ -1,6 +1,8 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 interface BrotherHoodAPI {
+  getRecentActivity: () => Promise<unknown>
+
   getDashboardStats: (dateRange?: {
     from: { year: number; month: number; day: number }
     to: { year: number; month: number; day: number }
