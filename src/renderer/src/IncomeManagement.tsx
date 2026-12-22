@@ -34,6 +34,8 @@ interface IncomeTransaction {
   category: string
   unit: number | string
   price: number
+  customerName: string
+  amountPaid: number
 }
 
 const categories = [
@@ -101,6 +103,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
   const [category, setCategory] = useState(categories[0].value)
   const [unit, setUnit] = useState('1')
   const [price, setPrice] = useState('')
+  const [customerName, setCustomerName] = useState('')
+  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'unpaid' | 'partial'>('paid')
+  const [amountPaid, setAmountPaid] = useState('')
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
@@ -220,6 +225,15 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
       return
     }
 
+    const totalPrice = Number(price)
+    const receivedAmount = paymentStatus === 'paid' ? totalPrice : paymentStatus === 'unpaid' ? 0 : Number(amountPaid)
+    if (!Number.isFinite(receivedAmount) || receivedAmount < 0 || receivedAmount > totalPrice) {
+      setError(true); setMessage('Amount received must be between zero and the full price.'); return
+    }
+    if (receivedAmount < totalPrice && !customerName.trim()) {
+      setError(true); setMessage('Enter the customer name to save an unpaid bill.'); return
+    }
+
     setSaving(true)
     setMessage('')
     setError(false)
@@ -231,7 +245,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
         day: Number(day),
         category,
         unit: unit.trim(),
-        price: Number(price)
+        price: totalPrice,
+        customerName: customerName.trim(),
+        amountPaid: receivedAmount
       })
 
       if (typeof result !== 'object' || result === null || !('id' in result)) {
@@ -244,6 +260,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
       setCategory(categories[0].value)
       setUnit('1')
       setPrice('')
+      setCustomerName('')
+      setPaymentStatus('paid')
+      setAmountPaid('')
 
       setListRefresh((previous) => previous + 1)
       onSaved()
@@ -289,6 +308,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
     setCategory(categories[0].value)
     setUnit('1')
     setPrice('')
+    setCustomerName('')
+    setPaymentStatus('paid')
+    setAmountPaid('')
     setMessage('')
     setError(false)
   }
@@ -428,6 +450,20 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                 />
               </div>
             </label>
+          </div>
+
+          <div className="income-fields">
+            <label className="income-field">Customer / Person Name
+              <input type="text" maxLength={200} value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Required when payment is not complete" />
+            </label>
+            <label className="income-field">Payment Status
+              <select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value as 'paid' | 'unpaid' | 'partial')}>
+                <option value="paid">Paid in full</option><option value="unpaid">Unpaid</option><option value="partial">Partial payment</option>
+              </select>
+            </label>
+            {paymentStatus === 'partial' && <label className="income-field">Amount Received (ETB)
+              <input type="number" min="0" step="0.01" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} placeholder="Amount received so far" required />
+            </label>}
           </div>
 
           <div className="income-preview">
