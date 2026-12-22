@@ -30,10 +30,15 @@ type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 interface SettingsProps {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
+  initialSection?: string
 }
 
-function Settings({ theme, onThemeChange }: SettingsProps): React.JSX.Element {
-    const [activeSection, setActiveSection] = useState('General Settings')
+function Settings({ theme, onThemeChange, initialSection }: SettingsProps): React.JSX.Element {
+    const [activeSection, setActiveSection] = useState(
+      () => settingSections.some((section) => section.name === initialSection)
+        ? initialSection!
+        : 'General Settings'
+    )
   const [businessProfile, setBusinessProfile] = useState({
     businessName: 'Brother Hood Movie Center',
     phone: '',
@@ -85,6 +90,12 @@ const [documentSaving, setDocumentSaving] = useState(false)
 const [documentMessage, setDocumentMessage] = useState('')
 
     useEffect(() => {
+    if (initialSection && settingSections.some((section) => section.name === initialSection)) {
+      setActiveSection(initialSection)
+    }
+  }, [initialSection])
+
+  useEffect(() => {
     const loadBusinessProfile = async (): Promise<void> => {
       setProfileLoading(true)
 
