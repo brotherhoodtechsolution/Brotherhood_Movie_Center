@@ -64,6 +64,37 @@ const navigation = [
   }
 ]
 
+interface IncomeActivityRecord {
+  id: number
+  category: string
+  price: number
+  year: number
+  month: number
+  day: number
+  entry_order: number
+}
+
+interface ExpenseActivityRecord {
+  id: number
+  usedFor: string
+  cost: number
+  year: number
+  month: number
+  day: number
+  entry_order: number
+}
+
+interface RecentActivity {
+  id: string
+  type: 'income' | 'expense'
+  title: string
+  amount: number
+  year: number
+  month: number
+  day: number
+  order: number
+}
+
 interface DashboardStats {
   totalIncome: number
   totalExpenses: number
@@ -183,7 +214,7 @@ useEffect(() => {
 
   const [transactionCount, setTransactionCount] = useState(0)
   const [loadingStats, setLoadingStats] = useState(true)
-  const [recentActivity, setRecentActivity] = useState<any[]>([])
+  const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([])
 
   const [refreshKey, setRefreshKey] = useState(0)
 
@@ -237,8 +268,11 @@ useEffect(() => {
   window.api.getExpenses()
 ])
 
-const activities = [
-  ...(incomeRecords as any[]).map((item) => ({
+const incomeItems = Array.isArray(incomeRecords) ? (incomeRecords as IncomeActivityRecord[]) : []
+const expenseItems = Array.isArray(expenseRecords) ? (expenseRecords as ExpenseActivityRecord[]) : []
+
+const activities: RecentActivity[] = [
+  ...incomeItems.map((item) => ({
     id: `income-${item.id}`,
     type: 'income',
     title: item.category.replace(/_/g, ' '),
@@ -248,7 +282,7 @@ const activities = [
     day: item.day,
     order: item.entry_order
   })),
-  ...(expenseRecords as any[]).map((item) => ({
+  ...expenseItems.map((item) => ({
     id: `expense-${item.id}`,
     type: 'expense',
     title: item.usedFor,
