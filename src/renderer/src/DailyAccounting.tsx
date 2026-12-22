@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarDays, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 
@@ -249,7 +250,7 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
             <input
               type="number"
               min="1"
-              max={month === 13 ? 6 : 30}
+              max={getEthiopianDaysInMonth(year, month)}
               value={day}
               onChange={(event) => setDay(Number(event.target.value))}
             />
