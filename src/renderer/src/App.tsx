@@ -64,26 +64,6 @@ const navigation = [
   }
 ]
 
-interface IncomeActivityRecord {
-  id: number
-  category: string
-  price: number
-  year: number
-  month: number
-  day: number
-  entry_order: number
-}
-
-interface ExpenseActivityRecord {
-  id: number
-  usedFor: string
-  cost: number
-  year: number
-  month: number
-  day: number
-  entry_order: number
-}
-
 interface RecentActivity {
   id: string
   type: 'income' | 'expense'
@@ -92,7 +72,7 @@ interface RecentActivity {
   year: number
   month: number
   day: number
-  order: number
+  entryOrder?: number
 }
 
 interface DashboardStats {
