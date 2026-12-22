@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  getRecentActivity: () => ipcRenderer.invoke('dashboard:get-recent-activity'),
+
   getDashboardStats: (dateRange?: {
     from: { year: number; month: number; day: number }
     to: { year: number; month: number; day: number }
