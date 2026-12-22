@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url'
 import { mkdir } from 'node:fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import splashLogo from '../../resources/brotherhood-splash.webp?asset'
 import { getDatabase, closeDatabase } from './database/connection'
 import { initializeDatabase } from './database/schema'
 import { runMigrations } from './database/migrations'
@@ -79,7 +78,7 @@ function createSplashWindow(): void {
     }
   })
 
-  const logoUrl = pathToFileURL(splashLogo).href
+  const logoUrl = pathToFileURL(icon).href
   const splashHtml = `<!doctype html>
 <html>
 <head>
