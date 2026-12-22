@@ -878,7 +878,7 @@ sheet.getCell('A1').value = includeBusinessName
 
       sheet.pageSetup = {
         orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-        paperSize: paperSize === 'A5' ? ExcelJS.PaperSize.A5 : paperSize === 'Letter' ? undefined : ExcelJS.PaperSize.A4,
+        paperSize: (paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9) as any,
         fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 1,
@@ -1132,7 +1132,7 @@ sheet.getCell('A1').value = includeBusinessName
 
     summarySheet.pageSetup = {
       orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-      paperSize: paperSize === 'A5' ? ExcelJS.PaperSize.A5 : paperSize === 'Letter' ? undefined : ExcelJS.PaperSize.A4,
+      paperSize: (paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9) as any,
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,
