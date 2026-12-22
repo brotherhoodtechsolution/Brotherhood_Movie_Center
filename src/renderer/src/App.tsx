@@ -134,6 +134,7 @@ function formatMoney(value: number): string {
 
 function App(): React.JSX.Element {
   const [activePage, setActivePage] = useState('Dashboard')
+  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined)
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
 
   const [theme, setTheme] = useState<AppTheme>(() => {
@@ -415,7 +416,13 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                     key={item.name}
                     className={`nav-item ${active ? 'active' : ''}`}
                     onClick={() => {
-                      setActivePage(item.name)
+                      if (item.name === 'Backup & Restore') {
+                        setSettingsSection('Backup & Storage')
+                        setActivePage('Settings')
+                      } else {
+                        setSettingsSection(undefined)
+                        setActivePage(item.name)
+                      }
                       setSidebarOpen(false)
                     }}
                   >
@@ -504,9 +511,10 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               onImported={() => setRefreshKey((previous) => previous + 1)}
             />
           ) : activePage === 'Settings' ? (
-            <SettingsPage 
+            <SettingsPage
               theme={theme}
               onThemeChange={setTheme}
+              initialSection={settingsSection}
             />
           ) : isDashboard ? (
             <>
