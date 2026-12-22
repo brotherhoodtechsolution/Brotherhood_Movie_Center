@@ -32,7 +32,7 @@ interface IncomeTransaction {
   month: number
   day: number
   category: string
-  unit: number
+  unit: number | string
   price: number
 }
 
@@ -148,7 +148,10 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
         ...item,
         records,
         count: records.length,
-        totalUnit: records.reduce((sum, transaction) => sum + transaction.unit, 0),
+        totalUnit: records.reduce((sum, transaction) => {
+          const numericUnit = Number(transaction.unit)
+          return Number.isFinite(numericUnit) ? sum + numericUnit : sum
+        }, 0),
         totalIncome: records.reduce((sum, transaction) => sum + transaction.price, 0)
       }
     })
@@ -210,9 +213,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
 
     if (
       !Number.isFinite(Number(price)) ||
-      Number(price) < 0 ||
-      !Number.isFinite(Number(unit)) ||
-      Number(unit) < 0
+      Number(price) < 0
     ) {
       setError(true)
       setMessage('Please enter valid payment details.')
@@ -229,7 +230,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
         month: Number(month),
         day: Number(day),
         category,
-        unit: Number(unit),
+        unit: unit.trim(),
         price: Number(price)
       })
 
@@ -404,9 +405,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
             <label className="income-field">
               Unit / Quantity
               <input
-                type="number"
-                min="0"
-                step="any"
+                type="text"
                 required
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
