@@ -1198,22 +1198,21 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     const dayId = getBusinessDayId(db, date)
     const order = getNextEntryOrder(db, 'daily_transactions', dayId)
 
-    const result = db
-      .prepare(
-        `
-      INSERT INTO daily_transactions
-        (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `
-      )
-      .run(dayId, order, data.category, unit, price, customerName, amountPaid)
+    const saveTransaction = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO daily_transactions
+          (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(dayId, order, data.category, unit, price, customerName, amountPaid)
 
-    const transactionId = Number(result.lastInsertRowid)
-    if (amountPaid > 0) {
-      db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(transactionId, amountPaid)
-    }
+      const transactionId = Number(result.lastInsertRowid)
+      if (amountPaid > 0) {
+        db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(transactionId, amountPaid)
+      }
+      return { id: transactionId }
+    })
 
-    return { id: transactionId }
+    return saveTransaction()
   })
 
 
