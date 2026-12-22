@@ -89,12 +89,6 @@ const [documentLoading, setDocumentLoading] = useState(false)
 const [documentSaving, setDocumentSaving] = useState(false)
 const [documentMessage, setDocumentMessage] = useState('')
 
-    useEffect(() => {
-    if (initialSection && settingSections.some((section) => section.name === initialSection)) {
-      setActiveSection(initialSection)
-    }
-  }, [initialSection])
-
   useEffect(() => {
     const loadBusinessProfile = async (): Promise<void> => {
       setProfileLoading(true)
