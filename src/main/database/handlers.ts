@@ -1,0 +1,1372 @@
+import { ipcMain, dialog, app } from 'electron'
+import Database from 'better-sqlite3'
+import { readFile, copyFile, rm } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import {
+  closeDatabase,
+  getDatabase,
+  getDatabasePath
+} from './connection'
+
+const categories = [
+  'series_movies',
+  'amharic_movie',
+  'hind_eng_movies',
+  'copy',
+  'print',
+  'scan_music',
+  'repair',
+  'ps'
+] as const
+
+type TransactionCategory = (typeof categories)[number]
+
+interface EthiopianDate {
+  year: number
+  month: number
+  day: number
+}
+
+function getObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Invalid data provided')
+  }
+
+  return value as Record<string, unknown>
+}
+
+function getNumber(value: unknown, fieldName: string): number {
+  const number = Number(value)
+
+  if (!Number.isFinite(number) || number < 0) {
+    throw new Error(`${fieldName} must be a valid non-negative number`)
+  }
+
+  return number
+}
+
+function validateDate(data: Record<string, unknown>): EthiopianDate {
+  const year = Number(data.year)
+  const month = Number(data.month)
+  const day = Number(data.day)
+
+  if (
+    !Number.isInteger(year) ||
+    year < 1 ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 13 ||
+    !Number.isInteger(day)
+  ) {
+    throw new Error('Invalid Ethiopian date')
+  }
+
+  if (month === 13) {
+    if (day < 1 || day > 6) {
+      throw new Error('Pagume must have between 1 and 6 days')
+    }
+  } else if (day < 1 || day > 30) {
+    throw new Error('Invalid day for Ethiopian month')
+  }
+
+  return { year, month, day }
+}
+
+function getBusinessDayId(db: Database.Database, date: EthiopianDate): number {
+  db.prepare(
+    `
+    INSERT OR IGNORE INTO business_days
+      (ethiopian_year, ethiopian_month, ethiopian_day)
+    VALUES (?, ?, ?)
+  `
+  ).run(date.year, date.month, date.day)
+
+  const result = db
+    .prepare(
+      `
+    SELECT id
+    FROM business_days
+    WHERE ethiopian_year = ?
+      AND ethiopian_month = ?
+      AND ethiopian_day = ?
+  `
+    )
+    .get(date.year, date.month, date.day) as { id: number } | undefined
+
+  if (!result) {
+    throw new Error('Could not create or find business day')
+  }
+
+  return result.id
+}
+
+function getNextEntryOrder(
+  db: Database.Database,
+  table: 'daily_transactions' | 'daily_expenses',
+  businessDayId: number
+): number {
+  const result = db
+    .prepare(
+      `
+    SELECT COALESCE(MAX(entry_order), 0) + 1 AS next
+    FROM ${table}
+    WHERE business_day_id = ?
+  `
+    )
+    .get(businessDayId) as { next: number }
+
+  return result.next
+}
+
+export function registerDatabaseHandlers(): void {
+  const db = getDatabase()
+
+    // Get General Settings
+  ipcMain.handle('settings:get-general', () => {
+    const rows = db
+      .prepare('SELECT setting_key, setting_value FROM app_settings')
+      .all() as { setting_key: string; setting_value: string }[]
+
+    return Object.fromEntries(
+      rows.map((row) => [row.setting_key, row.setting_value])
+    )
+  })
+
+  // Get Calendar & Regional Settings
+ipcMain.handle('settings:get-regional', () => {
+  const rows = db
+    .prepare(`
+      SELECT setting_key, setting_value
+      FROM app_settings
+      WHERE setting_key IN (
+        'calendar_system',
+        'currency',
+        'time_zone',
+        'date_format'
+      )
+    `)
+    .all() as { setting_key: string; setting_value: string }[]
+
+  return Object.fromEntries(
+    rows.map((row) => [row.setting_key, row.setting_value])
+  )
+})
+
+// Save Calendar & Regional Settings
+ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
+  const data = getObject(value)
+
+  const allowedCalendar = ['Ethiopian']
+  const allowedCurrency = ['ETB']
+  const allowedTimeZones = ['Africa/Addis_Ababa']
+  const allowedDateFormats = ['DD/MM/YYYY', 'YYYY/MM/DD', 'DD-MM-YYYY']
+
+  if (
+    typeof data.calendar !== 'string' ||
+    !allowedCalendar.includes(data.calendar) ||
+    typeof data.currency !== 'string' ||
+    !allowedCurrency.includes(data.currency) ||
+    typeof data.timeZone !== 'string' ||
+    !allowedTimeZones.includes(data.timeZone) ||
+    typeof data.dateFormat !== 'string' ||
+    !allowedDateFormats.includes(data.dateFormat)
+  ) {
+    throw new Error('Invalid Calendar & Regional Settings.')
+  }
+
+  const saveSetting = db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(setting_key) DO UPDATE SET
+      setting_value = excluded.setting_value,
+      updated_at = CURRENT_TIMESTAMP
+  `)
+
+  const saveAll = db.transaction(() => {
+    saveSetting.run('calendar_system', data.calendar)
+    saveSetting.run('currency', data.currency)
+    saveSetting.run('time_zone', data.timeZone)
+    saveSetting.run('date_format', data.dateFormat)
+  })
+
+  saveAll()
+
+  return { success: true }
+})
+
+// Get Excel & Documents Settings
+ipcMain.handle('settings:get-documents', () => {
+  console.log('GET DOCUMENT SETTINGS: handler called')
+  const rows = db
+    .prepare(`
+      SELECT setting_key, setting_value
+      FROM app_settings
+      WHERE setting_key IN (
+        'document_paper_size',
+        'document_orientation',
+        'document_business_name',
+        'document_business_logo'
+      )
+    `)
+    .all() as { setting_key: string; setting_value: string }[]
+
+  return Object.fromEntries(
+    rows.map((row) => [row.setting_key, row.setting_value])
+  )
+})
+
+// Save Excel & Documents Settings
+ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
+  console.log('SAVE DOCUMENT SETTINGS: handler called', value)
+  const data = getObject(value)
+
+  const allowedPaperSizes = ['A4', 'A5', 'Letter']
+  const allowedOrientations = ['Portrait', 'Landscape']
+
+  if (
+    typeof data.paperSize !== 'string' ||
+    !allowedPaperSizes.includes(data.paperSize) ||
+    typeof data.orientation !== 'string' ||
+    !allowedOrientations.includes(data.orientation) ||
+    typeof data.includeBusinessName !== 'boolean' ||
+    typeof data.includeBusinessLogo !== 'boolean'
+  ) {
+    throw new Error('Invalid Excel & Documents Settings.')
+  }
+
+  const saveSetting = db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(setting_key) DO UPDATE SET
+      setting_value = excluded.setting_value,
+      updated_at = CURRENT_TIMESTAMP
+  `)
+
+  const saveAll = db.transaction(() => {
+    saveSetting.run('document_paper_size', data.paperSize)
+    saveSetting.run('document_orientation', data.orientation)
+    saveSetting.run('document_business_name', String(data.includeBusinessName))
+    saveSetting.run('document_business_logo', String(data.includeBusinessLogo))
+  })
+
+  saveAll()
+
+  return { success: true }
+})
+
+  // Save General Settings
+  ipcMain.handle('settings:save-general', (_event, value: unknown) => {
+    const data = getObject(value)
+
+    if (
+      typeof data.confirmDelete !== 'boolean' ||
+      typeof data.autoBackup !== 'boolean'
+    ) {
+      throw new Error('Invalid General Settings values.')
+    }
+
+    const allowedPages = [
+      'Dashboard',
+      'Income Management',
+      'Expense Management',
+      'Monthly Accounting',
+      'Daily Accounting',
+      'Reports'
+    ]
+
+    if (
+      typeof data.startupPage !== 'string' ||
+      !allowedPages.includes(data.startupPage)
+    ) {
+      throw new Error('Invalid startup page.')
+    }
+
+    const saveSetting = db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(setting_key) DO UPDATE SET
+        setting_value = excluded.setting_value,
+        updated_at = CURRENT_TIMESTAMP
+    `)
+
+    const saveAll = db.transaction(() => {
+      saveSetting.run('confirm_delete', String(data.confirmDelete))
+      saveSetting.run('auto_backup', String(data.autoBackup))
+      saveSetting.run('startup_page', data.startupPage)
+    })
+
+    saveAll()
+
+    return { success: true }
+  })
+
+    // Create database backup
+  ipcMain.handle('backup:create', async () => {
+    const defaultName = `BrotherHood_Backup_${new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')}.db`
+
+    const result = await dialog.showSaveDialog({
+      title: 'Save Database Backup',
+      defaultPath: join(app.getPath('documents'), defaultName),
+      buttonLabel: 'Create Backup',
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+    })
+
+    if (result.canceled || !result.filePath) {
+      return { canceled: true }
+    }
+
+    await getDatabase().backup(result.filePath)
+
+    return {
+      canceled: false,
+      success: true,
+      filePath: result.filePath
+    }
+  })
+
+    // Restore database from a backup
+  ipcMain.handle('backup:restore', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Select Database Backup',
+      properties: ['openFile'],
+      filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+    })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true }
+    }
+
+    const backupPath = result.filePaths[0]
+    const databasePath = getDatabasePath()
+
+    let validationDb: Database.Database | null = null
+    let safetyBackupPath = ''
+
+    try {
+      // Validate the selected backup
+      validationDb = new Database(backupPath, {
+        readonly: true,
+        fileMustExist: true
+      })
+
+      const integrity = validationDb.pragma('integrity_check') as {
+        integrity_check: string
+      }[]
+
+      if (integrity[0]?.integrity_check !== 'ok') {
+        throw new Error('The selected backup is damaged.')
+      }
+
+      const tables = validationDb
+        .prepare(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+        .get() as { count: number }
+
+      if (tables.count === 0) {
+        throw new Error('The selected file does not contain a valid database.')
+      }
+
+      validationDb.close()
+      validationDb = null
+
+      // Create a safety backup before restoring
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+      safetyBackupPath = join(
+        app.getPath('documents'),
+        `BrotherHood_Safety_Backup_${timestamp}.db`
+      )
+
+      await getDatabase().backup(safetyBackupPath)
+
+      // Close the current database
+      closeDatabase()
+
+      await rm(`${databasePath}-wal`, { force: true })
+      await rm(`${databasePath}-shm`, { force: true })
+
+      // Restore the selected backup
+      await copyFile(backupPath, databasePath)
+
+      // Reopen and verify the restored database
+      const restoredDb = getDatabase()
+      const restoredIntegrity = restoredDb.pragma(
+        'integrity_check'
+      ) as { integrity_check: string }[]
+
+      if (restoredIntegrity[0]?.integrity_check !== 'ok') {
+        throw new Error('Restored database verification failed.')
+      }
+
+      // Restart the application to reload all records
+      setTimeout(() => {
+        app.relaunch()
+        app.exit(0)
+      }, 1000)
+
+      return {
+        canceled: false,
+        success: true,
+        safetyBackupPath
+      }
+    } catch (error) {
+  if (validationDb?.open) {
+    validationDb.close()
+  }
+
+  console.error('Database restore failed:', error)
+
+  // Recover the original database if restoration failed
+  if (safetyBackupPath) {
+    try {
+      closeDatabase()
+
+      await rm(`${databasePath}-wal`, { force: true })
+      await rm(`${databasePath}-shm`, { force: true })
+
+      await copyFile(safetyBackupPath, databasePath)
+
+      getDatabase()
+
+      console.log('Original database successfully recovered.')
+    } catch (recoveryError) {
+      console.error('CRITICAL: Database recovery failed:', recoveryError)
+    }
+  }
+
+  return {
+    canceled: false,
+    success: false,
+    message:
+      error instanceof Error
+        ? error.message
+        : 'Database restore failed.'
+  }
+}
+  })
+
+    // Select business logo
+    ipcMain.handle('business:select-logo', async () => {
+      const result = await dialog.showOpenDialog({
+        title: 'Select Business Logo',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'Image Files',
+            extensions: ['png', 'jpg', 'jpeg', 'webp']
+          }
+        ]
+      })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+
+      return {
+        canceled: false,
+        filePath: result.filePaths[0]
+      }
+    })
+
+    // Get business profile
+  ipcMain.handle('business:get-profile', () => {
+    return db
+      .prepare(`
+        SELECT
+          business_name AS businessName,
+          phone,
+          email,
+          address,
+          registration_number AS registrationNumber,
+          logo_path AS logoPath
+        FROM business_profile
+        WHERE id = 1
+      `)
+      .get()
+  })
+
+    // Get business logo image
+  ipcMain.handle('business:get-logo', async () => {
+    const profile = db
+      .prepare('SELECT logo_path AS logoPath FROM business_profile WHERE id = 1')
+      .get() as { logoPath: string } | undefined
+
+    if (!profile?.logoPath) {
+      return ''
+    }
+
+    try {
+      const imageBuffer = await readFile(profile.logoPath)
+      const extension = extname(profile.logoPath).toLowerCase()
+
+      const mimeTypes: Record<string, string> = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp'
+      }
+
+      const mimeType = mimeTypes[extension]
+
+      if (!mimeType) {
+        return ''
+      }
+
+      return `data:${mimeType};base64,${imageBuffer.toString('base64')}`
+    } catch (error) {
+      console.error('Failed to read business logo:', error)
+      return ''
+    }
+  })
+
+  // Save business profile
+  ipcMain.handle('business:save-profile', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+
+    const fields = [
+      'businessName',
+      'phone',
+      'email',
+      'address',
+      'registrationNumber',
+      'logoPath'
+    ] as const
+
+    const profile: Record<string, string> = {}
+
+    for (const field of fields) {
+      const value = data[field]
+
+      if (typeof value !== 'string' || value.length > 500) {
+        throw new Error(`Invalid ${field}`)
+      }
+
+      profile[field] = value.trim()
+    }
+
+    if (!profile.businessName) {
+      throw new Error('Business name is required')
+    }
+
+    db.prepare(`
+      UPDATE business_profile
+      SET
+        business_name = ?,
+        phone = ?,
+        email = ?,
+        address = ?,
+        registration_number = ?,
+        logo_path = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = 1
+    `).run(
+      profile.businessName,
+      profile.phone,
+      profile.email,
+      profile.address,
+      profile.registrationNumber,
+      profile.logoPath
+    )
+
+    return { success: true }
+  })
+
+  // Get daily accounting record
+  ipcMain.handle('accounting:get-daily', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const date = validateDate(data)
+
+    const businessDay = db
+      .prepare(
+        `
+      SELECT id
+      FROM business_days
+      WHERE ethiopian_year = ?
+        AND ethiopian_month = ?
+        AND ethiopian_day = ?
+    `
+      )
+      .get(date.year, date.month, date.day) as { id: number } | undefined
+
+    if (!businessDay) {
+      return {
+        date,
+        income: [],
+        expenses: [],
+        totalIncome: 0,
+        totalExpenses: 0,
+        netIncome: 0
+      }
+    }
+
+    const income = db
+      .prepare(
+        `
+      SELECT category, unit, price
+      FROM daily_transactions
+      WHERE business_day_id = ?
+      ORDER BY entry_order ASC
+    `
+      )
+      .all(businessDay.id) as Array<{
+      category: string
+      unit: number
+      price: number
+    }>
+
+    const expenses = db
+      .prepare(
+        `
+      SELECT used_for AS usedFor, cost
+      FROM daily_expenses
+      WHERE business_day_id = ?
+      ORDER BY entry_order ASC
+    `
+      )
+      .all(businessDay.id) as Array<{
+      usedFor: string
+      cost: number
+    }>
+
+    const totalIncome = income.reduce((sum, item) => sum + item.price, 0)
+
+    const totalExpenses = expenses.reduce((sum, item) => sum + item.cost, 0)
+
+    return {
+      date,
+      income,
+      expenses,
+      totalIncome,
+      totalExpenses,
+      netIncome: totalIncome - totalExpenses
+    }
+  })
+
+  // Get dashboard statistics (all-time or selected Ethiopian date range)
+  ipcMain.handle('dashboard:get-stats', (_event, rawData?: unknown) => {
+    let dateFilter = ''
+    const params: number[] = []
+
+    if (rawData !== undefined) {
+      const data = getObject(rawData)
+
+      const fromDate = validateDate(getObject(data.from))
+      const toDate = validateDate(getObject(data.to))
+
+      const start = [fromDate.year, fromDate.month, fromDate.day]
+
+      const end = [toDate.year, toDate.month, toDate.day]
+
+      const isAfter = start.some((value, index) => {
+        for (let i = 0; i < index; i++) {
+          if (start[i] !== end[i]) return false
+        }
+        return value > end[index]
+      })
+
+      if (isAfter) {
+        throw new Error('Start date cannot be after end date')
+      }
+
+      dateFilter = `
+        WHERE (business_days.ethiopian_year,
+               business_days.ethiopian_month,
+               business_days.ethiopian_day)
+        BETWEEN (?, ?, ?) AND (?, ?, ?)
+      `
+
+      params.push(...start, ...end)
+    }
+
+    const income = db
+      .prepare(
+        `
+      SELECT COALESCE(SUM(daily_transactions.price), 0) AS total
+      FROM daily_transactions
+      JOIN business_days
+        ON business_days.id = daily_transactions.business_day_id
+      ${dateFilter}
+    `
+      )
+      .get(...params) as { total: number }
+
+    const expenses = db
+      .prepare(
+        `
+      SELECT COALESCE(SUM(daily_expenses.cost), 0) AS total
+      FROM daily_expenses
+      JOIN business_days
+        ON business_days.id = daily_expenses.business_day_id
+      ${dateFilter}
+    `
+      )
+      .get(...params) as { total: number }
+
+    const transactions = db
+      .prepare(
+        `
+  SELECT
+    (
+      SELECT COUNT(*)
+      FROM daily_transactions
+      JOIN business_days
+        ON business_days.id = daily_transactions.business_day_id
+      ${dateFilter}
+    ) +
+    (
+      SELECT COUNT(*)
+      FROM daily_expenses
+      JOIN business_days
+        ON business_days.id = daily_expenses.business_day_id
+      ${dateFilter}
+    ) AS total
+`
+      )
+      .get(...params, ...params) as { total: number }
+
+    
+    const chartData = db
+      .prepare(
+        `
+        SELECT
+          business_days.ethiopian_year AS ethiopianYear,
+          business_days.ethiopian_month AS ethiopianMonth,
+          business_days.ethiopian_day AS ethiopianDay,
+          COALESCE(income.total, 0) AS income,
+          COALESCE(expenses.total, 0) AS expenses
+        FROM business_days
+
+        LEFT JOIN (
+          SELECT
+            business_day_id,
+            SUM(price) AS total
+          FROM daily_transactions
+          GROUP BY business_day_id
+        ) AS income
+          ON income.business_day_id = business_days.id
+
+        LEFT JOIN (
+          SELECT
+            business_day_id,
+            SUM(cost) AS total
+          FROM daily_expenses
+          GROUP BY business_day_id
+        ) AS expenses
+          ON expenses.business_day_id = business_days.id
+
+        ${dateFilter}
+
+        ORDER BY
+          business_days.ethiopian_year,
+          business_days.ethiopian_month,
+          business_days.ethiopian_day
+        `
+      )
+      .all(...params) as Array<{
+        ethiopianYear: number
+        ethiopianMonth: number
+        ethiopianDay: number
+        income: number
+        expenses: number
+      }>
+
+    
+          return {
+      totalIncome: income.total,
+      totalExpenses: expenses.total,
+      netIncome: income.total - expenses.total,
+      transactionCount: transactions.total,
+      chartData
+    }
+  })
+
+  // Get all transactions
+  ipcMain.handle('transactions:get-all', () => {
+    return db
+      .prepare(
+        `
+      SELECT
+        t.id,
+        t.business_day_id,
+        t.entry_order,
+        t.category,
+        t.unit,
+        t.price,
+        b.ethiopian_year AS year,
+        b.ethiopian_month AS month,
+        b.ethiopian_day AS day
+      FROM daily_transactions t
+      JOIN business_days b ON b.id = t.business_day_id
+      ORDER BY
+        b.ethiopian_year DESC,
+        b.ethiopian_month DESC,
+        b.ethiopian_day DESC,
+        t.entry_order ASC
+    `
+      )
+      .all()
+  })
+
+  // Monthly accounting report
+  ipcMain.handle('accounting:get-monthly', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+
+    const year = Number(data.year)
+    const month = Number(data.month)
+
+    if (
+      !Number.isInteger(year) ||
+      year < 1 ||
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 13
+    ) {
+      throw new Error('Invalid Ethiopian year or month')
+    }
+
+    const income = db
+      .prepare(
+        `
+      SELECT
+        COALESCE(SUM(t.price), 0) AS total,
+        COUNT(t.id) AS count
+      FROM daily_transactions t
+      JOIN business_days b ON b.id = t.business_day_id
+      WHERE b.ethiopian_year = ?
+        AND b.ethiopian_month = ?
+    `
+      )
+      .get(year, month) as { total: number; count: number }
+
+    const expenses = db
+      .prepare(
+        `
+      SELECT
+        COALESCE(SUM(e.cost), 0) AS total,
+        COUNT(e.id) AS count
+      FROM daily_expenses e
+      JOIN business_days b ON b.id = e.business_day_id
+      WHERE b.ethiopian_year = ?
+        AND b.ethiopian_month = ?
+    `
+      )
+      .get(year, month) as { total: number; count: number }
+
+    const dailySummary = db
+      .prepare(
+        `
+      SELECT
+        b.ethiopian_day AS day,
+        COALESCE(t.total_income, 0) AS totalIncome,
+        COALESCE(e.total_expenses, 0) AS totalExpenses,
+        COALESCE(t.income_count, 0) AS incomeCount,
+        COALESCE(e.expense_count, 0) AS expenseCount
+      FROM business_days b
+
+      LEFT JOIN (
+        SELECT
+          business_day_id,
+          SUM(price) AS total_income,
+          COUNT(*) AS income_count
+        FROM daily_transactions
+        GROUP BY business_day_id
+      ) t ON t.business_day_id = b.id
+
+      LEFT JOIN (
+        SELECT
+          business_day_id,
+          SUM(cost) AS total_expenses,
+          COUNT(*) AS expense_count
+        FROM daily_expenses
+        GROUP BY business_day_id
+      ) e ON e.business_day_id = b.id
+
+      WHERE b.ethiopian_year = ?
+        AND b.ethiopian_month = ?
+
+      ORDER BY b.ethiopian_day ASC
+    `
+      )
+      .all(year, month) as Array<{
+      day: number
+      totalIncome: number
+      totalExpenses: number
+      incomeCount: number
+      expenseCount: number
+    }>
+
+    return {
+      year,
+      month,
+      totalIncome: income.total,
+      totalExpenses: expenses.total,
+      netIncome: income.total - expenses.total,
+      incomeCount: income.count,
+      expenseCount: expenses.count,
+      dailySummary
+    }
+  })
+
+
+  // Get monthly Z-Report
+  ipcMain.handle('reports:get-monthly', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const year = Number(data.year)
+    const month = Number(data.month)
+
+    if (
+      !Number.isInteger(year) ||
+      year < 1 ||
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 13
+    ) {
+      throw new Error('Invalid Ethiopian year or month')
+    }
+
+    const totals = db
+  .prepare(`
+    SELECT
+      COALESCE((
+        SELECT SUM(t.price)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS totalIncome,
+
+      (
+        SELECT COUNT(*)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ) AS incomeCount,
+
+      COALESCE((
+        SELECT SUM(e.cost)
+        FROM daily_expenses e
+        JOIN business_days b ON b.id = e.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS totalExpenses,
+
+      (
+        SELECT COUNT(*)
+        FROM daily_expenses e
+        JOIN business_days b ON b.id = e.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ) AS expenseCount
+  `)
+  .get(year, month, year, month, year, month, year, month) as {
+    totalIncome: number
+    incomeCount: number
+    totalExpenses: number
+    expenseCount: number
+  }
+
+    const incomeByCategory = db.prepare(`
+      SELECT
+        category,
+        SUM(unit) AS totalUnit,
+        SUM(price) AS totalIncome,
+        COUNT(*) AS count
+      FROM daily_transactions t
+      JOIN business_days b ON b.id = t.business_day_id
+      WHERE b.ethiopian_year = ? AND b.ethiopian_month = ?
+      GROUP BY category
+      ORDER BY category
+    `).all(year, month)
+
+    const expensesByPurpose = db.prepare(`
+      SELECT
+        used_for AS usedFor,
+        SUM(cost) AS totalCost,
+        COUNT(*) AS count
+      FROM daily_expenses e
+      JOIN business_days b ON b.id = e.business_day_id
+      WHERE b.ethiopian_year = ? AND b.ethiopian_month = ?
+      GROUP BY LOWER(TRIM(used_for))
+      ORDER BY totalCost DESC
+    `).all(year, month)
+
+    const dailySummary = db.prepare(`
+      SELECT
+        b.ethiopian_day AS day,
+        COALESCE(t.totalIncome, 0) AS totalIncome,
+        COALESCE(e.totalExpenses, 0) AS totalExpenses,
+        COALESCE(t.incomeCount, 0) AS incomeCount,
+        COALESCE(e.expenseCount, 0) AS expenseCount
+      FROM business_days b
+      LEFT JOIN (
+        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
+        FROM daily_transactions
+        GROUP BY business_day_id
+      ) t ON t.business_day_id = b.id
+      LEFT JOIN (
+        SELECT business_day_id, SUM(cost) AS totalExpenses, COUNT(*) AS expenseCount
+        FROM daily_expenses
+        GROUP BY business_day_id
+      ) e ON e.business_day_id = b.id
+      WHERE b.ethiopian_year = ? AND b.ethiopian_month = ?
+      ORDER BY b.ethiopian_day
+    `).all(year, month)
+
+    return {
+      year,
+      month,
+      ...totals,
+      netIncome: totals.totalIncome - totals.totalExpenses,
+      transactionCount: totals.incomeCount + totals.expenseCount,
+      incomeByCategory,
+      expensesByPurpose,
+      dailySummary
+    }
+  })
+
+  // Get yearly Z-Report
+  ipcMain.handle('reports:get-yearly', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const year = Number(data.year)
+
+    if (!Number.isInteger(year) || year < 1) {
+      throw new Error('Invalid Ethiopian year')
+    }
+
+    const totals = db
+  .prepare(`
+    SELECT
+      COALESCE((
+        SELECT SUM(t.price)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS totalIncome,
+
+      (
+        SELECT COUNT(*)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ) AS incomeCount,
+
+      COALESCE((
+        SELECT SUM(e.cost)
+        FROM daily_expenses e
+        JOIN business_days b ON b.id = e.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS totalExpenses,
+
+      (
+        SELECT COUNT(*)
+        FROM daily_expenses e
+        JOIN business_days b ON b.id = e.business_day_id
+        WHERE b.ethiopian_year = ?
+      ) AS expenseCount
+  `)
+  .get(year, year, year, year) as {
+    totalIncome: number
+    incomeCount: number
+    totalExpenses: number
+    expenseCount: number
+  }
+
+    const incomeByCategory = db.prepare(`
+      SELECT
+        category,
+        SUM(unit) AS totalUnit,
+        SUM(price) AS totalIncome,
+        COUNT(*) AS count
+      FROM daily_transactions t
+      JOIN business_days b ON b.id = t.business_day_id
+      WHERE b.ethiopian_year = ?
+      GROUP BY category
+      ORDER BY category
+    `).all(year)
+
+    const expensesByPurpose = db.prepare(`
+      SELECT
+        used_for AS usedFor,
+        SUM(cost) AS totalCost,
+        COUNT(*) AS count
+      FROM daily_expenses e
+      JOIN business_days b ON b.id = e.business_day_id
+      WHERE b.ethiopian_year = ?
+      GROUP BY LOWER(TRIM(used_for))
+      ORDER BY totalCost DESC
+    `).all(year)
+
+    const monthlySummary = db.prepare(`
+      SELECT
+        b.ethiopian_month AS month,
+        COALESCE(t.totalIncome, 0) AS totalIncome,
+        COALESCE(e.totalExpenses, 0) AS totalExpenses,
+        COALESCE(t.incomeCount, 0) AS incomeCount,
+        COALESCE(e.expenseCount, 0) AS expenseCount
+      FROM business_days b
+      LEFT JOIN (
+        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
+        FROM daily_transactions
+        GROUP BY business_day_id
+      ) t ON t.business_day_id = b.id
+      LEFT JOIN (
+        SELECT business_day_id, SUM(cost) AS totalExpenses, COUNT(*) AS expenseCount
+        FROM daily_expenses
+        GROUP BY business_day_id
+      ) e ON e.business_day_id = b.id
+      WHERE b.ethiopian_year = ?
+      ORDER BY b.ethiopian_month
+    `).all(year)
+
+    return {
+      year,
+      ...totals,
+      netIncome: totals.totalIncome - totals.totalExpenses,
+      transactionCount: totals.incomeCount + totals.expenseCount,
+      incomeByCategory,
+      expensesByPurpose,
+      monthlySummary
+    }
+  })
+
+
+  // Save a transaction
+  ipcMain.handle('transactions:save', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const date = validateDate(data)
+
+    if (
+      typeof data.category !== 'string' ||
+      !categories.includes(data.category as TransactionCategory)
+    ) {
+      throw new Error('Invalid transaction category')
+    }
+
+    const unit = getNumber(data.unit, 'Unit')
+    const price = getNumber(data.price, 'Price')
+
+    const dayId = getBusinessDayId(db, date)
+    const order = getNextEntryOrder(db, 'daily_transactions', dayId)
+
+    const result = db
+      .prepare(
+        `
+      INSERT INTO daily_transactions
+        (business_day_id, entry_order, category, unit, price)
+      VALUES (?, ?, ?, ?, ?)
+    `
+      )
+      .run(dayId, order, data.category, unit, price)
+
+    return { id: Number(result.lastInsertRowid) }
+  })
+
+
+  // Delete an individual income transaction
+  ipcMain.handle('transactions:delete', (_event, rawId: unknown) => {
+    const id = Number(rawId)
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new Error('Invalid transaction ID')
+    }
+
+    const result = db
+      .prepare('DELETE FROM daily_transactions WHERE id = ?')
+      .run(id)
+
+    if (result.changes === 0) {
+      throw new Error('Transaction not found')
+    }
+
+    return { success: true }
+  })
+
+  // Delete an individual expense
+  ipcMain.handle('expenses:delete', (_event, rawId: unknown) => {
+    const id = Number(rawId)
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new Error('Invalid expense ID')
+    }
+
+    const result = db
+      .prepare('DELETE FROM daily_expenses WHERE id = ?')
+      .run(id)
+
+    if (result.changes === 0) {
+      throw new Error('Expense not found')
+    }
+
+    return { success: true }
+  })
+
+
+  // Get all expenses
+  ipcMain.handle('expenses:get-all', () => {
+    return db
+      .prepare(
+        `
+      SELECT
+        e.id,
+        e.business_day_id,
+        e.entry_order,
+        e.used_for AS usedFor,
+        e.cost,
+        b.ethiopian_year AS year,
+        b.ethiopian_month AS month,
+        b.ethiopian_day AS day
+      FROM daily_expenses e
+      JOIN business_days b ON b.id = e.business_day_id
+      ORDER BY
+        b.ethiopian_year DESC,
+        b.ethiopian_month DESC,
+        b.ethiopian_day DESC,
+        e.entry_order ASC
+    `
+      )
+      .all()
+  })
+
+  // Save an expense
+  ipcMain.handle('expenses:save', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const date = validateDate(data)
+
+    const usedForValue = data.usedFor
+
+    if (typeof usedForValue !== 'string') {
+      throw new Error('Used For must be text')
+    }
+
+    const usedFor = usedForValue.trim()
+
+    if (usedFor.length === 0 || usedFor.length > 500) {
+      throw new Error('Used For must be between 1 and 500 characters')
+    }
+
+    const cost = getNumber(data.cost, 'Cost')
+
+    const dayId = getBusinessDayId(db, date)
+    const order = getNextEntryOrder(db, 'daily_expenses', dayId)
+
+    const result = db
+      .prepare(
+        `
+      INSERT INTO daily_expenses
+        (business_day_id, entry_order, used_for, cost)
+      VALUES (?, ?, ?, ?)
+    `
+      )
+      .run(dayId, order, usedFor, cost)
+
+    return { id: Number(result.lastInsertRowid) }
+  })
+
+  // Save complete daily accounting record
+  ipcMain.handle('accounting:save-daily', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const date = validateDate(data)
+
+    if (!Array.isArray(data.income) || !Array.isArray(data.expenses)) {
+      throw new Error('Invalid daily accounting data')
+    }
+
+    const incomeItems = data.income.map((rawItem) => {
+      const item = getObject(rawItem)
+
+      if (
+        typeof item.category !== 'string' ||
+        !categories.includes(item.category as TransactionCategory)
+      ) {
+        throw new Error('Invalid income category')
+      }
+
+      return {
+        category: item.category,
+        unit: getNumber(item.unit, 'Unit'),
+        price: getNumber(item.price, 'Price')
+      }
+    })
+
+    if (incomeItems.length !== 8) {
+      throw new Error('All eight income categories are required')
+    }
+
+    if (new Set(incomeItems.map((item) => item.category)).size !== 8) {
+      throw new Error('Duplicate income categories')
+    }
+
+    const expenseItems = data.expenses.map((rawItem) => {
+      const item = getObject(rawItem)
+
+      if (typeof item.usedFor !== 'string') {
+        throw new Error('Invalid expense description')
+      }
+
+      const usedFor = item.usedFor.trim()
+
+      if (!usedFor || usedFor.length > 500) {
+        throw new Error('Expense description must be 1–500 characters')
+      }
+
+      return {
+        usedFor,
+        cost: getNumber(item.cost, 'Cost')
+      }
+    })
+
+    const saveRecord = db.transaction(() => {
+      const dayId = getBusinessDayId(db, date)
+
+      db.prepare(
+        `
+        DELETE FROM daily_transactions
+        WHERE business_day_id = ?
+      `
+      ).run(dayId)
+
+      db.prepare(
+        `
+        DELETE FROM daily_expenses
+        WHERE business_day_id = ?
+      `
+      ).run(dayId)
+
+      const insertIncome = db.prepare(`
+        INSERT INTO daily_transactions
+          (business_day_id, entry_order, category, unit, price)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+
+      incomeItems.forEach((item, index) => {
+        insertIncome.run(dayId, index + 1, item.category, item.unit, item.price)
+      })
+
+      const insertExpense = db.prepare(`
+        INSERT INTO daily_expenses
+          (business_day_id, entry_order, used_for, cost)
+        VALUES (?, ?, ?, ?)
+      `)
+
+      expenseItems.forEach((item, index) => {
+        insertExpense.run(dayId, index + 1, item.usedFor, item.cost)
+      })
+
+      const totalIncome = incomeItems.reduce((sum, item) => sum + item.price, 0)
+
+      const totalExpenses = expenseItems.reduce((sum, item) => sum + item.cost, 0)
+
+      return {
+        success: true,
+        totalIncome,
+        totalExpenses,
+        netIncome: totalIncome - totalExpenses
+      }
+    })
+
+    return saveRecord()
+  })
+}

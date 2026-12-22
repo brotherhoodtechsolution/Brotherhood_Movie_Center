@@ -1,0 +1,78 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+const api = {
+  getDashboardStats: (dateRange?: {
+    from: { year: number; month: number; day: number }
+    to: { year: number; month: number; day: number }
+  }) => ipcRenderer.invoke('dashboard:get-stats', dateRange),
+
+  getTransactions: () => ipcRenderer.invoke('transactions:get-all'),
+
+  saveTransaction: (data: unknown) => ipcRenderer.invoke('transactions:save', data),
+
+  deleteTransaction: (id) => ipcRenderer.invoke('transactions:delete', id),
+
+  getExpenses: () => ipcRenderer.invoke('expenses:get-all'),
+
+  saveExpense: (data: unknown) => ipcRenderer.invoke('expenses:save', data),
+
+  deleteExpense: (id) => ipcRenderer.invoke('expenses:delete', id),
+
+  getMonthlyAccounting: (year: number, month: number) =>
+    ipcRenderer.invoke('accounting:get-monthly', { year, month }),
+
+  getMonthlyReport: (year: number, month: number) =>
+  ipcRenderer.invoke('reports:get-monthly', { year, month }),
+
+  getYearlyReport: (year: number) =>
+  ipcRenderer.invoke('reports:get-yearly', { year }),
+
+    // Excel Import
+  previewExcelImport: () => ipcRenderer.invoke('excel:import-preview'),
+  confirmExcelImport: () => ipcRenderer.invoke('excel:import-confirm'),
+  exportExcel: (year: number, month: number) =>
+    ipcRenderer.invoke('excel:export', year, month),
+
+  getDailyAccounting: (year: number, month: number, day: number) =>
+    ipcRenderer.invoke('accounting:get-daily', { year, month, day }),
+
+  saveDailyAccounting: (data: unknown) => ipcRenderer.invoke('accounting:save-daily', data),
+
+  selectBusinessLogo: () => ipcRenderer.invoke('business:select-logo'),
+
+  getBusinessProfile: () => ipcRenderer.invoke('business:get-profile'),
+
+    // General Settings
+  getGeneralSettings: () =>
+    ipcRenderer.invoke('settings:get-general'),
+
+  saveGeneralSettings: (data: unknown) =>
+  ipcRenderer.invoke('settings:save-general', data),
+
+  // Calendar & Regional Settings
+getRegionalSettings: () =>
+  ipcRenderer.invoke('settings:get-regional'),
+
+saveRegionalSettings: (data: unknown) =>
+  ipcRenderer.invoke('settings:save-regional', data),
+
+// Excel & Documents Settings
+getDocumentSettings: () =>
+  ipcRenderer.invoke('settings:get-documents'),
+
+saveDocumentSettings: (data: unknown) =>
+  ipcRenderer.invoke('settings:save-documents', data),
+
+  getBusinessLogo: () => ipcRenderer.invoke('business:get-logo'),
+
+  saveBusinessProfile: (data: unknown) =>
+  ipcRenderer.invoke('business:save-profile', data),
+
+  createDatabaseBackup: () =>
+  ipcRenderer.invoke('backup:create'),
+
+restoreDatabaseBackup: () =>
+  ipcRenderer.invoke('backup:restore')
+}
+
+contextBridge.exposeInMainWorld('api', api)

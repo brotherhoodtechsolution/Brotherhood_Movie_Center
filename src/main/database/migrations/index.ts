@@ -1,0 +1,46 @@
+
+import type Database from 'better-sqlite3'
+import { syncFoundationMigration } from './001_sync_foundation'
+
+export interface Migration {
+  version: number
+  name: string
+  up: (db: Database.Database) => void
+}
+
+const migrations: Migration[] = [
+  syncFoundationMigration
+]
+
+export function runMigrations(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+
+  const appliedRows = db.prepare(
+    'SELECT version FROM schema_migrations'
+  ).all() as { version: number }[]
+
+  const appliedVersions = new Set(
+    appliedRows.map((row) => row.version)
+  )
+
+  for (const migration of migrations) {
+    if (appliedVersions.has(migration.version)) continue
+
+    const applyMigration = db.transaction(() => {
+      migration.up(db)
+
+      db.prepare(`
+        INSERT INTO schema_migrations (version, name)
+        VALUES (?, ?)
+      `).run(migration.version, migration.name)
+    })
+
+    applyMigration()
+  }
+}
