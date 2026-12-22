@@ -336,7 +336,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
               <input
                 type="number"
                 min="1"
-                max="30"
+                max={getEthiopianDaysInMonth(Number(year), Number(month))}
                 required
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
