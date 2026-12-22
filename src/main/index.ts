@@ -1,6 +1,6 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
 import { join } from 'path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -78,8 +78,11 @@ function createSplashWindow(): void {
     }
   })
 
-  // The ?asset import may already be a file URL in some build modes.
-  const logoUrl = icon.startsWith('file://') ? icon : pathToFileURL(icon).href
+  // Convert the imported asset to an embedded image so the splash does not depend on
+  // Chromium resolving an Electron/Vite asset path from a data: document.
+  const logoPath = icon.startsWith('file://') ? fileURLToPath(icon) : icon
+  const logoImage = nativeImage.createFromPath(logoPath)
+  const logoUrl = logoImage.toDataURL()
   const splashHtml = `<!doctype html>
 <html>
 <head>
