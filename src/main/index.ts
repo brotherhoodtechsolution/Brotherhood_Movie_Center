@@ -137,7 +137,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('ready-to-show', () => {
-    const remainingSplashTime = Math.max(0, 1400 - (Date.now() - splashStartedAt))
+    const remainingSplashTime = Math.max(0, 3000 - (Date.now() - splashStartedAt))
     setTimeout(() => {
       if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close()
       if (!mainWindow.isDestroyed()) mainWindow.show()
