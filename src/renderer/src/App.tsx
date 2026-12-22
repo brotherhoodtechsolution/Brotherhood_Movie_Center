@@ -227,6 +227,7 @@ useEffect(() => {
 
       const allowedPages = [
         'Dashboard',
+        'Year Management',
         'Income Management',
         'Expense Management',
         'Monthly Accounting',
