@@ -545,7 +545,7 @@ const workbook = new ExcelJS.Workbook()
 const businessLogoImageId =
   logoBuffer && logoExtension
     ? workbook.addImage({
-        buffer: logoBuffer,
+        base64: logoBuffer.toString('base64'),
         extension: logoExtension
       })
     : null
@@ -878,7 +878,7 @@ sheet.getCell('A1').value = includeBusinessName
 
       sheet.pageSetup = {
         orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-        paperSize: paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9,
+        paperSize: paperSize === 'A5' ? ExcelJS.PaperSize.A5 : paperSize === 'Letter' ? undefined : ExcelJS.PaperSize.A4,
         fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 1,
@@ -1127,12 +1127,12 @@ sheet.getCell('A1').value = includeBusinessName
 
     summarySheet.autoFilter = {
       from: 'A3',
-      to: `L${grandTotalRow}`
+      to: `L${grandTotalRow - 1}`
     }
 
     summarySheet.pageSetup = {
       orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-      paperSize: paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9,
+      paperSize: paperSize === 'A5' ? ExcelJS.PaperSize.A5 : paperSize === 'Letter' ? undefined : ExcelJS.PaperSize.A4,
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,
