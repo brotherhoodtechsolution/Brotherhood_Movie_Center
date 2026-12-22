@@ -119,7 +119,7 @@ export default function Reports(): React.JSX.Element {
   }
 
   useEffect(() => {
-    void loadReport()
+    void Promise.resolve().then(loadReport)
   }, [mode, year, month])
 
   function handlePrint(): void {
