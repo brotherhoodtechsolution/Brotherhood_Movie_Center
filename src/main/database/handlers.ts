@@ -828,6 +828,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         t.category,
         t.unit,
         t.price,
+        t.customer_name AS customerName,
+        t.amount_paid AS amountPaid,
         b.ethiopian_year AS year,
         b.ethiopian_month AS month,
         b.ethiopian_day AS day
@@ -1187,6 +1189,11 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       throw new Error('Unit / Quantity is required')
     }
     const price = getNumber(data.price, 'Price')
+    const customerName = typeof data.customerName === 'string' ? data.customerName.trim() : ''
+    if (customerName.length > 200) throw new Error('Customer name cannot exceed 200 characters')
+    const amountPaid = data.amountPaid === undefined ? price : getNumber(data.amountPaid, 'Amount received')
+    if (amountPaid > price) throw new Error('Amount received cannot exceed the bill price')
+    if (amountPaid < price && !customerName) throw new Error('Customer name is required for an unpaid bill')
 
     const dayId = getBusinessDayId(db, date)
     const order = getNextEntryOrder(db, 'daily_transactions', dayId)
@@ -1195,15 +1202,46 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       .prepare(
         `
       INSERT INTO daily_transactions
-        (business_day_id, entry_order, category, unit, price)
-      VALUES (?, ?, ?, ?, ?)
+        (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `
       )
-      .run(dayId, order, data.category, unit, price)
+      .run(dayId, order, data.category, unit, price, customerName, amountPaid)
 
     return { id: Number(result.lastInsertRowid) }
   })
 
+
+  // Retrieve outstanding customer bills.
+  ipcMain.handle('unpaid-bills:get-all', () => db.prepare(`
+    SELECT t.id, t.customer_name AS customerName, t.category, t.unit, t.price,
+      t.amount_paid AS amountPaid, (t.price - t.amount_paid) AS balance,
+      b.ethiopian_year AS year, b.ethiopian_month AS month, b.ethiopian_day AS day
+    FROM daily_transactions t
+    JOIN business_days b ON b.id = t.business_day_id
+    WHERE t.price > t.amount_paid AND TRIM(t.customer_name) <> ''
+    ORDER BY LOWER(TRIM(t.customer_name)), t.category,
+      b.ethiopian_year, b.ethiopian_month, b.ethiopian_day
+  `).all())
+
+  // Record a payment and keep its history.
+  ipcMain.handle('unpaid-bills:record-payment', (_event, rawData: unknown) => {
+    const data = getObject(rawData)
+    const id = Number(data.id)
+    const amount = getNumber(data.amount, 'Payment amount')
+    if (!Number.isInteger(id) || id <= 0 || amount <= 0) throw new Error('Enter a valid bill and payment amount')
+    const savePayment = db.transaction(() => {
+      const bill = db.prepare('SELECT price, amount_paid AS amountPaid FROM daily_transactions WHERE id = ?')
+        .get(id) as { price: number; amountPaid: number } | undefined
+      if (!bill) throw new Error('Bill not found')
+      const balance = bill.price - bill.amountPaid
+      if (amount > balance) throw new Error('Payment cannot exceed the outstanding balance')
+      db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(id, amount)
+      db.prepare('UPDATE daily_transactions SET amount_paid = amount_paid + ? WHERE id = ?').run(amount, id)
+      return { success: true, remainingBalance: balance - amount }
+    })
+    return savePayment()
+  })
 
   // Delete an individual income transaction
   ipcMain.handle('transactions:delete', (_event, rawId: unknown) => {
