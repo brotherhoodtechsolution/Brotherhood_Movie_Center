@@ -32,6 +32,7 @@ npm run dev
 
 ```bash
 npm run lint
+npm test
 npm run typecheck
 npm run build
 ```
