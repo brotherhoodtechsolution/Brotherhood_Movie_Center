@@ -255,11 +255,15 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
   }
 
   async function handleDelete(id: number): Promise<void> {
-    const confirmed = window.confirm(
-      'Are you sure you want to permanently delete this income transaction?'
-    )
+    let confirmDelete = true
+    try {
+      const settings = await window.api.getGeneralSettings()
+      confirmDelete = settings.confirm_delete !== 'false'
+    } catch (error) {
+      console.warn('Could not read delete confirmation preference; confirmation remains enabled.', error)
+    }
 
-    if (!confirmed) return
+    if (confirmDelete && !window.confirm('Are you sure you want to permanently delete this income transaction?')) return
 
     setDeletingId(id)
     setMessage('')
