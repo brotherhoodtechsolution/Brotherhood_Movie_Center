@@ -78,7 +78,8 @@ function createSplashWindow(): void {
     }
   })
 
-  const logoUrl = pathToFileURL(icon).href
+  // The ?asset import may already be a file URL in some build modes.
+  const logoUrl = icon.startsWith('file://') ? icon : pathToFileURL(icon).href
   const splashHtml = `<!doctype html>
 <html>
 <head>
