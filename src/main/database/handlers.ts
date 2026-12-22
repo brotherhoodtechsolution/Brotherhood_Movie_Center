@@ -2,6 +2,7 @@ import { ipcMain, dialog, app } from 'electron'
 import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
+import { isValidEthiopianDate } from '../../shared/ethiopian-calendar'
 import {
   closeDatabase,
   getDatabase,
@@ -61,11 +62,7 @@ function validateDate(data: Record<string, unknown>): EthiopianDate {
     throw new Error('Invalid Ethiopian date')
   }
 
-  if (month === 13) {
-    if (day < 1 || day > 6) {
-      throw new Error('Pagume must have between 1 and 6 days')
-    }
-  } else if (day < 1 || day > 30) {
+  if (!isValidEthiopianDate(year, month, day)) {
     throw new Error('Invalid day for Ethiopian month')
   }
 
