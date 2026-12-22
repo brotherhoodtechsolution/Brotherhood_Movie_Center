@@ -545,7 +545,7 @@ const workbook = new ExcelJS.Workbook()
 const businessLogoImageId =
   logoBuffer && logoExtension
     ? workbook.addImage({
-        buffer: logoBuffer as any,
+        buffer: logoBuffer,
         extension: logoExtension
       })
     : null
@@ -878,7 +878,7 @@ sheet.getCell('A1').value = includeBusinessName
 
       sheet.pageSetup = {
         orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-        paperSize: (paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9) as any,        fitToPage: true,
+        paperSize: paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9,        fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 1,
         margins: {
