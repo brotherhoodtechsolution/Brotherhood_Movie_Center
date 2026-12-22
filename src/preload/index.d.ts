@@ -11,6 +11,8 @@ interface BrotherHoodAPI {
   getTransactions: () => Promise<unknown>
   saveTransaction: (data: unknown) => Promise<unknown>
   deleteTransaction: (id: number) => Promise<unknown>
+  getUnpaidBills: () => Promise<unknown>
+  recordBillPayment: (id: number, amount: number) => Promise<{ success: boolean; remainingBalance: number }>
 
   getExpenses: () => Promise<unknown>
   saveExpense: (data: unknown) => Promise<unknown>
