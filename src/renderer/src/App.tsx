@@ -453,6 +453,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       if (item.name === 'Backup & Restore') {
                         setSettingsSection('Backup & Storage')
                         setActivePage('Settings')
+                      } else if (item.name === 'User Management') {
+                        setSettingsSection('Security & Privacy')
+                        setActivePage('Settings')
                       } else {
                         setSettingsSection(undefined)
                         setActivePage(item.name)
@@ -540,6 +543,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
           ) : activePage === 'Reports' ? (
             <Reports />
+          ) : activePage === 'Year Management' ? (
+            <Reports initialMode="yearly" />
           ) : activePage === 'Excel Import / Export' ? (
             <ExcelImportExport
               onImported={() => setRefreshKey((previous) => previous + 1)}
