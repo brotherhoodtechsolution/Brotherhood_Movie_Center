@@ -120,10 +120,22 @@ Daily-accounting bulk replacement and Excel import must be refactored to emit th
 - Provide a pre-sync backup, sync status, last successful sync, queued changes, connected transports, paired devices, and unresolved conflicts.
 - Keep a local export/recovery path if cloud credentials expire or the shared folder is removed.
 
+## Local incoming-change processor
+
+The feature branch now includes a local-only incoming-change processor and a generic conflict journal. This is protocol groundwork, not a live transport.
+
+- Migration 008 creates `sync_conflict_records` for conflicts across business days, transactions, expenses, payment events, and the business profile.
+- `applyIncomingSyncChange` accepts protocol version 1 changes from an already registered, active peer. It validates identifiers and payloads, requires the next sequence from that peer, and resolves parent records by UUID rather than local integer IDs.
+- Inbox receipt, entity application, peer sequence advancement, and the local acknowledgement record share one SQLite transaction. Existing sync capture/tombstone triggers are suppressed during remote apply, so imported rows do not create a second local outbox event.
+- Repeated change IDs are idempotent. Sequence gaps, unknown peers, unsupported protocol versions, and missing parent records are rejected without committing partial inbox state.
+- Version mismatches and unsafe operations are recorded as pending generic conflicts; the local record is left unchanged. Conflicts consume the received peer sequence so later independent changes can proceed while review remains outstanding.
+- Payment events can only be inserted. Remote payment updates/deletes are conflicts. Edits to a transaction with payment history are also conflicts when financial or identifying fields differ. Deleted entities are not automatically resurrected.
+- The current processor supports business-day, transaction, and expense inserts/updates/deletes, payment inserts, and business-profile updates. Bootstrap import, conflict resolution UI, pairing, transports, and recovery workflow remain future work.
+
 ## Implementation sequence
 
 1. **Audit and harden the local protocol:** map every mutation path (normal entry, payments, deletes, daily replacement, Excel import, profile changes); add forward migrations for payment UUIDs, inbox/deduplication, acknowledgements, tombstones, and transactional outbox capture; preserve existing migration history.
-2. **Local-only protocol tests:** test idempotency, foreign-key resolution, duplicate delivery, offline queueing, concurrent edits, tombstones, payment immutability, legacy bootstrap accounting, and restore/recovery with two temporary SQLite databases.
+2. **Local-only protocol tests:** exercise the production incoming processor with independent SQLite databases; verify idempotency, UUID parent resolution, sequence ordering, version conflicts, tombstones, payment immutability, legacy bootstrap accounting, and restore/recovery. Add retry, concurrency, and conflict-resolution acceptance coverage before enabling transports.
 3. **LAN transport:** authenticated pairing and HTTPS package exchange using the shared protocol.
 4. **Google Drive transport:** OAuth authorization, shared-folder setup, encrypted package upload/download, acknowledgements, retries, and credential recovery.
 5. **Telegram notifications:** secure bot configuration, allowlisted chat, test notification, minimal status alerts.
@@ -137,4 +149,4 @@ Daily-accounting bulk replacement and Excel import must be refactored to emit th
 
 ## Current limitations
 
-This document records the approved design only. The existing repository has foundational sync tables but no complete change-capture engine, transport, pairing, Drive OAuth flow, Telegram integration, or conflict-review workflow. No live synchronization is enabled by this architecture document.
+The repository now has a local outbox journal, durable tombstones, a guarded incoming processor, and generic conflict records. It still has no production pairing flow, conflict-resolution workflow, LAN/Drive transport, Google OAuth flow, Telegram integration, or completed bootstrap importer. No live synchronization is enabled.
