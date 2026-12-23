@@ -65,6 +65,7 @@ interface BootstrapBody {
   protocolVersion: 1
   snapshotId: string
   sourceDeviceId: string
+  sourceLastSequence: number
   createdAt: string
   profile: BusinessProfile
   businessDays: BusinessDay[]
@@ -247,15 +248,18 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
   ).get() as { setting_value: string } | undefined
   if (!localDevice?.setting_value) throw new Error('This computer has no registered sync identity.')
+  const sequence = db.prepare(
+    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+  ).get(localDevice.setting_value) as { next_sequence: number } | undefined
+  if (!sequence) throw new Error('This computer sync sequence is missing.')
   const pending = db.prepare(`
     SELECT
-      (SELECT COUNT(*) FROM sync_queue WHERE sync_status IN ('pending', 'processing', 'failed')) AS outgoing,
       (SELECT COUNT(*) FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')) AS incoming,
       (SELECT COUNT(*) FROM sync_conflict_records WHERE resolution_status = 'pending') AS conflicts,
       (SELECT COUNT(*) FROM sync_state WHERE device_id = ? AND sync_status IN ('recovery_required', 'bootstrap_review_required')) AS recovery
   `).get(localDevice.setting_value) as { outgoing: number; incoming: number; conflicts: number; recovery: number }
-  if (pending.outgoing || pending.incoming || pending.conflicts || pending.recovery) {
-    throw new Error('Bootstrap export is paused until this computer has no pending sync work, unresolved conflicts, or recovery review.')
+  if (pending.incoming || pending.conflicts || pending.recovery) {
+    throw new Error('Bootstrap export is paused until this computer has no unapplied incoming changes, unresolved conflicts, or recovery review.')
   }
   const read = db.transaction((): BootstrapBody => {
     const device = db.prepare(
@@ -306,6 +310,7 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
       protocolVersion: 1,
       snapshotId: randomUUID(),
       sourceDeviceId: device.setting_value,
+      sourceLastSequence: sequence.next_sequence,
       createdAt: new Date().toISOString(),
       profile, businessDays, transactions, expenses, payments, tombstones
     }
@@ -330,6 +335,7 @@ export function importSyncBootstrapSnapshot(
   if (!localIdentity?.setting_value || !localCounter) {
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
+  if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
   isEmptyReceiver(db)
 
   withSyncApplyContext(db, () => {
@@ -406,13 +412,21 @@ export function importSyncBootstrapSnapshot(
 
     const manifest = db.prepare(`
       INSERT INTO sync_bootstrap_imports(
-        snapshot_id, source_device_id, content_sha256, imported_business_days,
+        snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
         imported_transactions, imported_expenses, imported_payments, imported_tombstones
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.contentSha256,
+    manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
       body.businessDays.length, body.transactions.length, body.expenses.length,
       body.payments.length, body.tombstones.length)
+
+    db.prepare(`
+      INSERT INTO devices(id, device_name, status) VALUES (?, 'Bootstrap source', 'bootstrap_pending')
+    `).run(snapshot.sourceDeviceId)
+    db.prepare(`
+      INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
+      VALUES (?, ?, 'bootstrap_review_required')
+    `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
 
     db.prepare(`
       UPDATE sync_state SET sync_status = 'bootstrap_review_required'
