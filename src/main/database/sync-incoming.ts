@@ -30,7 +30,7 @@ export type SyncApplyResult =
 const supportedEntities = new Set<SyncEntityType>([
   'business_day', 'transaction', 'expense', 'bill_payment', 'business_profile'
 ])
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i\nconst entityIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const changeIdPattern = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -59,7 +59,7 @@ function optionalString(payload: Record<string, unknown>, key: string): string {
 function validateChange(change: IncomingSyncChange): void {
   if (!isObject(change)) throw new Error('Invalid incoming sync change.')
   if (!changeIdPattern.test(change.changeId) || !uuidPattern.test(change.originDeviceId) ||
-      !uuidPattern.test(change.entitySyncId)) throw new Error('Invalid sync identity.')
+      !entityIdPattern.test(change.entitySyncId)) throw new Error('Invalid sync identity.')
   if (!Number.isSafeInteger(change.deviceSequence) || change.deviceSequence < 1) {
     throw new Error('Invalid device sequence.')
   }
@@ -176,7 +176,7 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   }
   if (change.operation === 'INSERT' && existing) return 'The entity UUID already exists locally.'
 
-  if (change.entityType === 'business_day' && change.operation === 'INSERT') {
+  if (change.entityType === 'business_day' && change.operation !== 'DELETE') {
     const p = change.payload
     const duplicateDate = db.prepare(`
       SELECT sync_id FROM business_days
