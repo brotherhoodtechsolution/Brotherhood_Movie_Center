@@ -41,7 +41,7 @@ Foreign relationships in transport payloads use parent UUIDs. On apply, the rece
 
 Bill payments are immutable events with their own UUID and a reference to the transaction UUID. Corrections are compensating events; payment history is not silently rewritten.
 
-Deletes are represented by tombstones carrying entity UUID, version, origin device, and deletion timestamp. Physical deletion is not propagated.
+Deletes are represented by durable rows in `sync_tombstones`, carrying entity type, entity UUID, version, origin device, and deletion timestamp. SQLite `BEFORE DELETE` triggers write the tombstone in the same transaction as the physical delete; the existing outbox delete event is captured in that transaction as well. Physical deletion itself is never propagated. Tombstones must remain available until the delivery protocol can prove that every required paired device has received the delete, or an explicit reviewed retention policy permits cleanup.
 
 Business-day records and singleton business-profile data need explicit deterministic merge rules. A business profile update conflict is retained for review rather than silently replacing another device's values.
 
