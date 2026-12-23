@@ -1343,6 +1343,13 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       throw new Error('Invalid transaction ID')
     }
 
+    const paymentHistory = db.prepare(
+      'SELECT COUNT(*) AS count FROM bill_payments WHERE transaction_id = ?'
+    ).get(id) as { count: number }
+    if (paymentHistory.count > 0) {
+      throw new Error('This transaction has payment history and cannot be deleted. Record a compensating correction instead.')
+    }
+
     const result = db
       .prepare('DELETE FROM daily_transactions WHERE id = ?')
       .run(id)
@@ -1501,6 +1508,16 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       `).get(dayId) as { count: number }
       if (outstanding.count > 0) {
         throw new Error('This day contains unpaid customer bills. Record or settle those bills from Unpaid Bills before replacing the daily accounting record.')
+      }
+
+      const paymentHistory = db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM bill_payments p
+        JOIN daily_transactions t ON t.id = p.transaction_id
+        WHERE t.business_day_id = ?
+      `).get(dayId) as { count: number }
+      if (paymentHistory.count > 0) {
+        throw new Error('This day contains recorded payment history. Daily accounting replacement is blocked to protect those immutable payment records.')
       }
 
       db.prepare(

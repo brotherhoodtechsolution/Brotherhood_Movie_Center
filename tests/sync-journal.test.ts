@@ -46,9 +46,10 @@ test('local sync journal captures inserts, updates, deletes and payment events',
     const transactionSync = db.prepare('SELECT sync_id FROM daily_transactions WHERE id = ?').get(transactionId) as { sync_id: string }
     assert.match(transactionSync.sync_id, /^[0-9a-f-]{36}$/i)
 
-    db.prepare(
+    const payment = db.prepare(
       'INSERT INTO bill_payments(transaction_id, amount) VALUES (?, ?)'
     ).run(transactionId, 20)
+    const paymentId = Number(payment.lastInsertRowid)
 
     const expense = db.prepare(`
       INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
@@ -99,6 +100,19 @@ test('local sync journal captures inserts, updates, deletes and payment events',
       'SELECT sync_id FROM bill_payments WHERE transaction_id = ?'
     ).get(transactionId) as { sync_id: string }
     assert.match(payment.sync_id, /^[0-9a-f-]{36}$/i)
+
+    assert.throws(
+      () => db.prepare('UPDATE bill_payments SET amount = 25 WHERE id = ?').run(paymentId),
+      /immutable/
+    )
+    assert.throws(
+      () => db.prepare('DELETE FROM bill_payments WHERE id = ?').run(paymentId),
+      /immutable/
+    )
+    assert.throws(
+      () => db.prepare('DELETE FROM daily_transactions WHERE id = ?').run(transactionId),
+      /payment history/
+    )
   } finally {
     db.close()
   }
