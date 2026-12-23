@@ -1,0 +1,123 @@
+# Multi-device synchronization architecture
+
+Status: approved architecture; implementation is staged and not yet enabled.
+
+## Decision
+
+Brotherhood Movie Center will use one synchronization protocol over three transports:
+
+- **LAN transport:** direct synchronization between paired computers on the same trusted office network.
+- **Google Drive transport:** encrypted synchronization packages in a dedicated shared Drive folder. Each computer retains its own SQLite database and authenticates independently through Google OAuth.
+- **Telegram notifications:** a bot sends administrator-only operational notices (sync completed, device offline, repeated failure, or conflict awaiting review). Telegram is not a data transport and must never receive accounting records, customer details, database backups, access tokens, or encryption keys.
+
+The local SQLite database remains authoritative for each device's current working copy. The shared protocol, not a shared SQLite file, reconciles changes.
+
+## Data scope
+
+Initial synchronized business data:
+
+- Ethiopian business days
+- Income transactions
+- Expenses
+- Bill-payment events
+- Business profile text fields
+
+The business logo is a separate binary asset. Sync its content by hash and transfer it as an encrypted asset package; never sync an absolute local file path.
+
+Do not synchronize:
+
+- User accounts, password hashes, password reset data, or active sessions
+- Device-local paths, machine identity secrets, or machine-specific settings
+- Authentication tokens, Telegram bot tokens, or encryption keys
+- Local UI preferences and backup locations
+
+Audit events may be synchronized later only after a privacy and retention review. They are not part of the first data-scope release.
+
+## Record identity and relationships
+
+Every synchronized entity must have an immutable globally unique identifier (UUID). Existing integer SQLite primary keys remain local implementation details and must never be used as cross-device references.
+
+Foreign relationships in transport payloads use parent UUIDs. On apply, the receiver resolves UUIDs to its local integer keys inside one database transaction.
+
+Bill payments are immutable events with their own UUID and a reference to the transaction UUID. Corrections are compensating events; payment history is not silently rewritten.
+
+Deletes are represented by tombstones carrying entity UUID, version, origin device, and deletion timestamp. Physical deletion is not propagated.
+
+Business-day records and singleton business-profile data need explicit deterministic merge rules. A business profile update conflict is retained for review rather than silently replacing another device's values.
+
+## Change log and delivery protocol
+
+1. A successful local business mutation and its outbox change records are committed in the same SQLite transaction.
+2. Each change has a stable change UUID, protocol version, entity type, entity UUID, operation, origin device UUID, per-device sequence, entity version, timestamp, and validated payload.
+3. Receivers persist an inbox/deduplication entry before acknowledging a change. Re-delivery is safe and idempotent.
+4. A receiver applies a complete dependency-ordered batch transactionally. A failed batch is rolled back and remains retryable.
+5. A sender marks changes acknowledged only after a durable acknowledgement is received. Transient errors use bounded exponential backoff.
+6. Packages are retained until required paired devices have acknowledged them or an explicit retention policy expires them. No device may infer that a missing package means a deletion.
+7. Protocol and schema versions are checked before apply. Unknown versions are quarantined and surfaced to the administrator.
+
+The existing sync foundation tables are a starting point only. A new migration must add durable inbox/acknowledgement and payment identity support, validate legacy rows, and preserve the existing migration history. It must not reuse migration versions 1-3.
+
+## Conflict policy
+
+- Independent inserts with different UUIDs can coexist.
+- Repeated delivery of the same change UUID is ignored after the first successful apply.
+- Concurrent edits to the same financial record are not last-write-wins. Both versions are retained in a conflict record for administrator review.
+- Payments are append-only. Duplicate payment events are prevented by UUID/idempotency key.
+- Deletes are tombstones. A delete conflicting with a concurrent edit is a reviewable conflict.
+- A conflict resolution is itself an auditable, versioned change propagated to all devices.
+- The application must show pending conflicts and must not report the system as fully synchronized while conflicts remain unresolved.
+
+Daily-accounting bulk replacement and Excel import must be refactored to emit the same change events as normal data-entry handlers. Existing rows must not be physically removed as a shortcut for sync.
+
+## Google Drive transport
+
+- Use Google OAuth for installed desktop applications; each device authorizes its own account.
+- The administrator chooses or creates a dedicated shared folder and grants access to the approved device accounts.
+- Upload only authenticated encrypted packages. Use AES-256-GCM with a random nonce and authenticated package metadata; use a per-business sync key distributed only during a trusted device-pairing ceremony.
+- Keep the encryption key separate from Drive. Encrypt locally stored OAuth refresh tokens and bot credentials with Electron safeStorage where available; refuse to persist secrets in plaintext when secure storage is unavailable.
+- Upload immutable package files with stable IDs and metadata. Use Drive change notifications/change listings or a bounded polling strategy to discover packages; do not treat a Drive folder listing as a transaction log without deduplication.
+- Keep acknowledgements and device registration metadata in the same shared folder, but do not store the encryption key there.
+- A Drive outage must not block local work or LAN sync. Retry later and show the queued count.
+
+## LAN transport
+
+- A paired device may host a local HTTPS sync endpoint while the application is running.
+- Bind only to an explicitly enabled LAN interface; do not expose the endpoint to the public internet.
+- Require pairing, device authentication, TLS, replay protection, and the same encrypted package format used by Drive.
+- LAN is an additional transport, not a different conflict or merge implementation.
+
+## Telegram notifications
+
+- Use a bot created by the business administrator and an explicitly configured destination chat.
+- Send only minimal operational messages: device name, status, timestamp, pending conflict count, and a short error category.
+- Do not send record payloads, amounts, customer names, database files, OAuth tokens, or encryption keys.
+- Store the bot token encrypted using Electron safeStorage. Provide a test-notification action and allow notifications to be disabled without disabling synchronization.
+- Telegram failure must never block a sync operation.
+
+## Device pairing, recovery, and administration
+
+- Pairing is initiated by an administrator and requires an expiring one-time code or QR secret exchanged out-of-band.
+- New devices are not trusted merely because they can access the shared Drive folder.
+- Revoking a device stops future package access and invalidates its device credentials.
+- A restored backup must be reconciled with the current device identity and sequence state. If it would roll back identity or acknowledgements, pause sync and require recovery/pairing rather than guessing.
+- Provide a pre-sync backup, sync status, last successful sync, queued changes, connected transports, paired devices, and unresolved conflicts.
+- Keep a local export/recovery path if cloud credentials expire or the shared folder is removed.
+
+## Implementation sequence
+
+1. **Audit and harden the local protocol:** map every mutation path (normal entry, payments, deletes, daily replacement, Excel import, profile changes); design migration 004; add UUID identity for payments, inbox/deduplication, acknowledgements, tombstones, and transactional outbox capture.
+2. **Local-only protocol tests:** test idempotency, foreign-key resolution, duplicate delivery, offline queueing, concurrent edits, tombstones, payment immutability, and restore/recovery with two temporary SQLite databases.
+3. **LAN transport:** authenticated pairing and HTTPS package exchange using the shared protocol.
+4. **Google Drive transport:** OAuth authorization, shared-folder setup, encrypted package upload/download, acknowledgements, retries, and credential recovery.
+5. **Telegram notifications:** secure bot configuration, allowlisted chat, test notification, minimal status alerts.
+6. **Administration UI and release testing:** device management, connection status, conflict review, logs, backup/restore scenarios, and multi-computer acceptance testing.
+
+## External setup required before live cloud testing
+
+- Google Cloud project with the Google Drive API enabled and an OAuth client configured for a desktop application. The business must choose the shared Drive folder and grant each computer's Google account access.
+- Telegram bot token from BotFather and the destination administrator chat ID.
+- These secrets must be entered locally in the application; they must not be committed to GitHub or pasted into source files.
+
+## Current limitations
+
+This document records the approved design only. The existing repository has foundational sync tables but no complete change-capture engine, transport, pairing, Drive OAuth flow, Telegram integration, or conflict-review workflow. No live synchronization is enabled by this architecture document.
