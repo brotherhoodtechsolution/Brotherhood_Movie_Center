@@ -1,5 +1,19 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
+interface PairingPeerPreview {
+  deviceId: string
+  keyFingerprint: string
+  pendingApprovalRequired: true
+}
+
+interface PairingRegistrationResult {
+  deviceId: string
+  credentialId: string
+  keyFingerprint: string
+  status: 'pending'
+  approvalRequired: true
+}
+
 interface BrotherHoodAPI {
   getAuthStatus: () => Promise<{ setupRequired: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } | null; locked: boolean }>
   reportActivity: () => Promise<{ success: boolean; locked: boolean }>
@@ -26,6 +40,38 @@ interface BrotherHoodAPI {
   }[]>
   approveSyncDevice: (credentialId: string) => Promise<{ success: boolean }>
   revokeSyncDevice: (data: { deviceId: string; reason: string }) => Promise<{ success: boolean }>
+  createSyncPairingOffer: () => Promise<{
+    offer: unknown
+    pairingCode: string
+    localDeviceId: string
+    expiresAt: number
+  }>
+  createSyncPairingResponse: (data: { offer: unknown; pairingCode: string }) => Promise<{
+    response: unknown
+    peer: PairingPeerPreview
+    expiresAt: number
+  }>
+  acceptSyncPairingResponse: (data: { offerId: string; response: unknown }) => Promise<{
+    confirmation: unknown
+    peer: PairingPeerPreview
+    expiresAt: number
+  }>
+  verifySyncPairingConfirmation: (data: {
+    offerId: string
+    confirmation: unknown
+    deviceName: string
+    confirmedFingerprint: string
+  }) => Promise<{
+    acknowledgement: unknown
+    registration: PairingRegistrationResult
+  }>
+  completeSyncPairing: (data: {
+    offerId: string
+    acknowledgement: unknown
+    deviceName: string
+    confirmedFingerprint: string
+  }) => Promise<PairingRegistrationResult>
+  cancelSyncPairing: (offerId: string) => Promise<{ success: boolean }>
   getUsers: () => Promise<{ id: number; username: string; role: 'admin' | 'manager' | 'cashier'; isActive: number; createdAt: string }[]>
   createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => Promise<{ success: boolean }>
   updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => Promise<{ success: boolean }>
