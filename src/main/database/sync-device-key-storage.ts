@@ -1,0 +1,259 @@
+import type Database from 'better-sqlite3'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomUUID,
+  type KeyObject
+} from 'node:crypto'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
+import { join } from 'node:path'
+
+export interface SecureStorageAdapter {
+  isEncryptionAvailable(): boolean
+  encryptString(value: string): Buffer
+  decryptString(value: Buffer): string
+}
+
+interface StoredDeviceKeyEnvelope {
+  version: 1
+  deviceId: string
+  publicKeyDerBase64: string
+  encryptedPrivateKeyBase64: string
+}
+
+export interface LocalDeviceKeyInfo {
+  deviceId: string
+  publicKeyDerBase64: string
+  keyFingerprint: string
+  credentialId: string
+  storage: 'electron-safe-storage'
+}
+
+const KEY_FILE_NAME = 'device-signing-key.json'
+const MAX_ENVELOPE_BYTES = 16 * 1024
+
+function getLocalDeviceId(db: Database.Database): string {
+  const setting = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!setting?.setting_value) throw new Error('Local device identity is missing.')
+  return setting.setting_value
+}
+
+function validatePublicKey(encoded: string): { key: KeyObject; fingerprint: string } {
+  if (typeof encoded !== 'string' || encoded.length > 2048 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    throw new Error('Stored device public key encoding is invalid.')
+  }
+  const der = Buffer.from(encoded, 'base64')
+  if (!der.length || der.toString('base64') !== encoded) {
+    throw new Error('Stored device public key encoding is invalid.')
+  }
+  const key = createPublicKey({ key: der, format: 'der', type: 'spki' })
+  if (key.asymmetricKeyType !== 'ed25519') {
+    throw new Error('Stored device key is not Ed25519.')
+  }
+  return { key, fingerprint: createHash('sha256').update(der).digest('hex') }
+}
+
+function assertSafeDirectory(directory: string): void {
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const stat = lstatSync(directory)
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error('Device key storage directory is not a safe directory.')
+  }
+}
+
+function readEnvelope(filePath: string, deviceId: string): StoredDeviceKeyEnvelope | null {
+  if (!existsSync(filePath)) return null
+  const stat = lstatSync(filePath)
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_ENVELOPE_BYTES) {
+    throw new Error('Stored device key file is not a valid regular file.')
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+  } catch {
+    throw new Error('Stored device key file is corrupt.')
+  }
+  if (!parsed || typeof parsed !== 'object') throw new Error('Stored device key file is invalid.')
+  const value = parsed as Record<string, unknown>
+  if (value.version !== 1 || value.deviceId !== deviceId ||
+      typeof value.publicKeyDerBase64 !== 'string' ||
+      typeof value.encryptedPrivateKeyBase64 !== 'string' ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.encryptedPrivateKeyBase64)) {
+    throw new Error('Stored device key file has an unsupported or mismatched format.')
+  }
+  const encrypted = Buffer.from(value.encryptedPrivateKeyBase64, 'base64')
+  if (!encrypted.length || encrypted.toString('base64') !== value.encryptedPrivateKeyBase64) {
+    throw new Error('Stored device key ciphertext is invalid.')
+  }
+  validatePublicKey(value.publicKeyDerBase64)
+  return value as unknown as StoredDeviceKeyEnvelope
+}
+
+function createEncryptedEnvelope(
+  deviceId: string,
+  safeStorage: SecureStorageAdapter
+): StoredDeviceKeyEnvelope {
+  const pair = generateKeyPairSync('ed25519')
+  const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+  try {
+    const encrypted = safeStorage.encryptString(privateKeyPem)
+    if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
+      throw new Error('Secure storage did not return encrypted key data.')
+    }
+    return {
+      version: 1,
+      deviceId,
+      publicKeyDerBase64: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      encryptedPrivateKeyBase64: encrypted.toString('base64')
+    }
+  } finally {
+    // Best-effort cleanup of the mutable key export buffer is not possible after toString();
+    // the PEM string remains local to this function and is never written to disk or SQLite.
+    pair.privateKey = undefined as never
+  }
+}
+
+function validateKeyPair(envelope: StoredDeviceKeyEnvelope, safeStorage: SecureStorageAdapter): void {
+  let privatePem: string
+  try {
+    privatePem = safeStorage.decryptString(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
+  } catch {
+    throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.')
+  }
+  let privateKey: KeyObject
+  try {
+    privateKey = createPrivateKey(privatePem)
+  } catch {
+    throw new Error('Decrypted device private key is invalid.')
+  }
+  if (privateKey.asymmetricKeyType !== 'ed25519') {
+    throw new Error('Decrypted device private key is not Ed25519.')
+  }
+  const derivedPublic = createPublicKey(privateKey).export({ format: 'der', type: 'spki' })
+  const expectedPublic = Buffer.from(envelope.publicKeyDerBase64, 'base64')
+  if (!derivedPublic.equals(expectedPublic)) {
+    throw new Error('Stored device public and private keys do not match.')
+  }
+}
+
+function persistEnvelope(directory: string, envelope: StoredDeviceKeyEnvelope): void {
+  const filePath = join(directory, KEY_FILE_NAME)
+  if (existsSync(filePath)) throw new Error('Device key file already exists; refusing to replace it.')
+  const temporaryPath = join(directory, `.device-key-${randomUUID()}.tmp`)
+  const content = JSON.stringify(envelope)
+  if (Buffer.byteLength(content, 'utf8') > MAX_ENVELOPE_BYTES) {
+    throw new Error('Encrypted device key envelope is unexpectedly large.')
+  }
+  try {
+    writeFileSync(temporaryPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+    renameSync(temporaryPath, filePath)
+  } catch (error) {
+    try {
+      if (existsSync(temporaryPath)) {
+        const { unlinkSync } = require('node:fs') as typeof import('node:fs')
+        unlinkSync(temporaryPath)
+      }
+    } catch {
+      // Preserve the original storage error.
+    }
+    throw error
+  }
+}
+
+function registerLocalCredential(
+  db: Database.Database,
+  deviceId: string,
+  publicKeyDerBase64: string
+): string {
+  const parsed = validatePublicKey(publicKeyDerBase64)
+  const device = db.prepare('SELECT status FROM devices WHERE id = ?').get(deviceId) as
+    { status: string } | undefined
+  if (!device || device.status === 'revoked') {
+    throw new Error('Local device is missing or revoked; refusing to create a signing identity.')
+  }
+  const credentials = db.prepare(`
+    SELECT credential_id, key_fingerprint_sha256, status
+    FROM device_credentials WHERE device_id = ?
+  `).all(deviceId) as { credential_id: string; key_fingerprint_sha256: string; status: string }[]
+  const active = credentials.find((item) => item.status === 'active')
+  if (active) {
+    if (active.key_fingerprint_sha256 !== parsed.fingerprint) {
+      throw new Error('Local signing key does not match the registered active credential.')
+    }
+    return active.credential_id
+  }
+  const matchingPending = credentials.find((item) =>
+    item.status === 'pending' && item.key_fingerprint_sha256 === parsed.fingerprint
+  )
+  if (credentials.some((item) => item.status === 'revoked') ||
+      credentials.some((item) => item.status === 'pending' && item.key_fingerprint_sha256 !== parsed.fingerprint)) {
+    throw new Error('Existing local credential state requires administrator recovery review.')
+  }
+  if (matchingPending) {
+    db.prepare(`
+      UPDATE device_credentials SET status = 'active', activated_at = CURRENT_TIMESTAMP
+      WHERE credential_id = ? AND status = 'pending'
+    `).run(matchingPending.credential_id)
+    return matchingPending.credential_id
+  }
+  const credentialId = randomUUID()
+  db.prepare(`
+    INSERT INTO device_credentials (
+      credential_id, device_id, algorithm, public_key_der_base64,
+      key_fingerprint_sha256, status, activated_at
+    ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+  `).run(credentialId, deviceId, publicKeyDerBase64, parsed.fingerprint)
+  return credentialId
+}
+
+/**
+ * Creates or loads this installation's Ed25519 identity. The private key is
+ * encrypted by Electron safeStorage and never returned or written to SQLite.
+ * If encryption is unavailable, this function fails closed.
+ */
+export function ensureLocalDeviceSigningKey(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  storageDirectory: string
+): LocalDeviceKeyInfo {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
+  }
+  const deviceId = getLocalDeviceId(db)
+  assertSafeDirectory(storageDirectory)
+  const filePath = join(storageDirectory, KEY_FILE_NAME)
+  let envelope = readEnvelope(filePath, deviceId)
+  if (!envelope) {
+    const existing = db.prepare(`
+      SELECT credential_id FROM device_credentials
+      WHERE device_id = ? AND status IN ('active', 'pending', 'revoked')
+    `).get(deviceId)
+    if (existing) {
+      throw new Error('Registered local credential exists but its private key file is missing. Recovery review is required.')
+    }
+    envelope = createEncryptedEnvelope(deviceId, safeStorage)
+    persistEnvelope(storageDirectory, envelope)
+  }
+  validateKeyPair(envelope, safeStorage)
+  const parsed = validatePublicKey(envelope.publicKeyDerBase64)
+  const credentialId = registerLocalCredential(db, deviceId, envelope.publicKeyDerBase64)
+  return {
+    deviceId,
+    publicKeyDerBase64: envelope.publicKeyDerBase64,
+    keyFingerprint: parsed.fingerprint,
+    credentialId,
+    storage: 'electron-safe-storage'
+  }
+}
