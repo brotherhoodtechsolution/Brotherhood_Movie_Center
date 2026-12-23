@@ -2,13 +2,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { initializeDatabase } from '../src/main/database/schema.ts'
-import { runMigrations } from '../src/main/database/migrations/index.ts'
+import { syncFoundationMigration } from '../src/main/database/migrations/001_sync_foundation.ts'
+import { unpaidBillsMigration } from '../src/main/database/migrations/002_unpaid_bills.ts'
+import { userRolesMigration } from '../src/main/database/migrations/003_user_roles.ts'
+import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
 
 function createDatabase(): Database.Database {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
-  runMigrations(db)
+  db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration]) {
+    const apply = db.transaction(() => {
+      migration.up(db)
+      db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
+    })
+    apply()
+  }
   return db
 }
 
