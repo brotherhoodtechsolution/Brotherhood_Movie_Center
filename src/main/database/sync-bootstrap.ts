@@ -1,0 +1,399 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type Database from 'better-sqlite3'
+import { withSyncApplyContext } from './sync-apply-context.ts'
+
+type BusinessDay = {
+  syncId: string
+  ethiopianYear: number
+  ethiopianMonth: number
+  ethiopianDay: number
+  gregorianDate: string | null
+  version: number
+  updatedAt: string | null
+}
+type Transaction = {
+  syncId: string
+  businessDaySyncId: string
+  entryOrder: number
+  category: string
+  unit: number
+  price: number
+  customerName: string
+  amountPaid: number
+  openingPaidBalance: number
+  version: number
+  updatedAt: string | null
+  deletedAt: string | null
+}
+type Expense = {
+  syncId: string
+  businessDaySyncId: string
+  entryOrder: number
+  usedFor: string
+  cost: number
+  version: number
+  updatedAt: string | null
+  deletedAt: string | null
+}
+type Payment = {
+  syncId: string
+  transactionSyncId: string
+  amount: number
+  paidAt: string
+  version: number
+  updatedAt: string | null
+}
+type Tombstone = {
+  entityType: string
+  entitySyncId: string
+  originDeviceId: string
+  entityVersion: number
+  deletedAt: string
+}
+type BusinessProfile = {
+  syncId: string
+  businessName: string
+  phone: string
+  email: string
+  address: string
+  registrationNumber: string
+  version: number
+  updatedAt: string | null
+}
+
+interface BootstrapBody {
+  protocolVersion: 1
+  snapshotId: string
+  sourceDeviceId: string
+  createdAt: string
+  profile: BusinessProfile
+  businessDays: BusinessDay[]
+  transactions: Transaction[]
+  expenses: Expense[]
+  payments: Payment[]
+  tombstones: Tombstone[]
+}
+export interface SyncBootstrapSnapshot extends BootstrapBody {
+  contentSha256: string
+}
+export interface SyncBootstrapImportResult {
+  snapshotId: string
+  businessDays: number
+  transactions: number
+  expenses: number
+  payments: number
+  tombstones: number
+}
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const categories = new Set([
+  'series_movies', 'amharic_movie', 'hind_eng_movies', 'copy',
+  'print', 'scan_music', 'repair', 'ps'
+])
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize)
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(object).sort().map((key) => [key, canonicalize(object[key])]))
+  }
+  return value
+}
+function digest(body: BootstrapBody): string {
+  return createHash('sha256').update(JSON.stringify(canonicalize(body))).digest('hex')
+}
+function assertUuid(value: unknown, label: string): asserts value is string {
+  if (typeof value !== 'string' || !uuidPattern.test(value)) throw new Error('Invalid bootstrap identity: ' + label)
+}
+function assertNonNegative(value: number, label: string): void {
+  if (!Number.isFinite(value) || value < 0) throw new Error('Invalid bootstrap amount: ' + label)
+}
+function count(db: Database.Database, table: string): number {
+  const row = db.prepare('SELECT COUNT(*) AS count FROM "' + table + '"').get() as { count: number }
+  return row.count
+}
+function isEmptyReceiver(db: Database.Database): void {
+  if (count(db, 'business_days') || count(db, 'daily_transactions') ||
+      count(db, 'daily_expenses') || count(db, 'bill_payments') ||
+      count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports')) {
+    throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
+  }
+  const profile = db.prepare(`
+    SELECT business_name, phone, email, address, registration_number
+    FROM business_profile WHERE id = 1
+  `).get() as {
+    business_name: string; phone: string; email: string
+    address: string; registration_number: string
+  } | undefined
+  if (!profile || (profile.business_name !== 'Brother Hood Movie Center' &&
+      profile.business_name !== '' ) || profile.phone || profile.email ||
+      profile.address || profile.registration_number) {
+    throw new Error('Initial bootstrap is blocked because this computer already has business profile data.')
+  }
+}
+
+function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
+  if (!snapshot || snapshot.protocolVersion !== 1) throw new Error('Unsupported bootstrap snapshot version.')
+  assertUuid(snapshot.snapshotId, 'snapshotId')
+  assertUuid(snapshot.sourceDeviceId, 'sourceDeviceId')
+  if (typeof snapshot.createdAt !== 'string' || !Number.isFinite(Date.parse(snapshot.createdAt))) {
+    throw new Error('Invalid bootstrap creation timestamp.')
+  }
+  if (!Array.isArray(snapshot.businessDays) || !Array.isArray(snapshot.transactions) ||
+      !Array.isArray(snapshot.expenses) || !Array.isArray(snapshot.payments) ||
+      !Array.isArray(snapshot.tombstones) || !snapshot.profile) {
+    throw new Error('Bootstrap snapshot is incomplete.')
+  }
+  const { contentSha256, ...body } = snapshot
+  if (typeof contentSha256 !== 'string' || digest(body) !== contentSha256) {
+    throw new Error('Bootstrap snapshot integrity check failed.')
+  }
+  assertUuid(body.profile.syncId, 'business profile')
+  const ids = new Set<string>()
+  const addId = (id: string, kind: string): void => {
+    assertUuid(id, kind)
+    if (ids.has(id)) throw new Error('Duplicate bootstrap record identity: ' + id)
+    ids.add(id)
+  }
+  const days = new Set<string>()
+  for (const day of body.businessDays) {
+    addId(day.syncId, 'business day')
+    if (!Number.isSafeInteger(day.ethiopianYear) || day.ethiopianYear < 1 ||
+        !Number.isSafeInteger(day.ethiopianMonth) || day.ethiopianMonth < 1 || day.ethiopianMonth > 13 ||
+        !Number.isSafeInteger(day.ethiopianDay) || day.ethiopianDay < 1 ||
+        day.ethiopianDay > (day.ethiopianMonth === 13 ? (day.ethiopianYear % 4 === 3 ? 6 : 5) : 30) ||
+        !Number.isSafeInteger(day.version) || day.version < 1) throw new Error('Invalid business-day record in bootstrap.')
+    days.add(day.syncId)
+  }
+  const transactions = new Map<string, Transaction>()
+  for (const item of body.transactions) {
+    addId(item.syncId, 'transaction')
+    if (!days.has(item.businessDaySyncId) || !Number.isSafeInteger(item.entryOrder) || item.entryOrder < 1 ||
+        !categories.has(item.category) || !Number.isSafeInteger(item.version) || item.version < 1) {
+      throw new Error('Invalid transaction relationship or metadata in bootstrap.')
+    }
+    assertNonNegative(item.unit, 'unit'); assertNonNegative(item.price, 'price')
+    assertNonNegative(item.amountPaid, 'amountPaid'); assertNonNegative(item.openingPaidBalance, 'openingPaidBalance')
+    if (item.amountPaid > item.price || item.openingPaidBalance > item.amountPaid) {
+      throw new Error('Invalid transaction paid balance in bootstrap.')
+    }
+    transactions.set(item.syncId, item)
+  }
+  for (const item of body.expenses) {
+    addId(item.syncId, 'expense')
+    if (!days.has(item.businessDaySyncId) || !Number.isSafeInteger(item.entryOrder) ||
+        item.entryOrder < 1 || !Number.isSafeInteger(item.version) || item.version < 1) {
+      throw new Error('Invalid expense relationship or metadata in bootstrap.')
+    }
+    if (typeof item.usedFor !== 'string') throw new Error('Invalid expense description in bootstrap.')
+    assertNonNegative(item.cost, 'expense cost')
+  }
+  const paymentTotals = new Map<string, number>()
+  for (const item of body.payments) {
+    addId(item.syncId, 'payment')
+    if (!transactions.has(item.transactionSyncId) || !Number.isSafeInteger(item.version) || item.version < 1 ||
+        typeof item.paidAt !== 'string' || !item.paidAt) throw new Error('Invalid payment relationship in bootstrap.')
+    if (!Number.isFinite(item.amount) || item.amount <= 0) throw new Error('Invalid payment amount in bootstrap.')
+    paymentTotals.set(item.transactionSyncId, (paymentTotals.get(item.transactionSyncId) ?? 0) + item.amount)
+  }
+  for (const [transactionId, item] of transactions) {
+    const total = (paymentTotals.get(transactionId) ?? 0) + item.openingPaidBalance
+    if (Math.abs(total - item.amountPaid) > 0.000001) {
+      throw new Error('Payment history does not reconcile with transaction paid balance: ' + transactionId)
+    }
+  }
+  const tombstoneKeys = new Set<string>()
+  for (const item of body.tombstones) {
+    assertUuid(item.entitySyncId, 'tombstone entity')
+    assertUuid(item.originDeviceId, 'tombstone origin')
+    if (!['business_day', 'transaction', 'expense'].includes(item.entityType) ||
+        !Number.isSafeInteger(item.entityVersion) || item.entityVersion < 1 || !item.deletedAt) {
+      throw new Error('Invalid tombstone in bootstrap.')
+    }
+    const key = item.entityType + ':' + item.entitySyncId
+    if (tombstoneKeys.has(key)) throw new Error('Duplicate bootstrap tombstone: ' + key)
+    tombstoneKeys.add(key)
+  }
+  return body
+}
+
+/** Creates a consistent, portable snapshot. Local integer IDs, credentials and file paths are excluded. */
+export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstrapSnapshot {
+  const read = db.transaction((): BootstrapBody => {
+    const device = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!device?.setting_value) throw new Error('This computer has no registered sync identity.')
+    const profile = db.prepare(`
+      SELECT sync_id AS syncId, business_name AS businessName, phone, email, address,
+        registration_number AS registrationNumber, version, updated_at AS updatedAt
+      FROM business_profile WHERE id = 1
+    `).get() as BusinessProfile | undefined
+    if (!profile) throw new Error('Business profile is missing; bootstrap export is unavailable.')
+    const businessDays = db.prepare(`
+      SELECT sync_id AS syncId, ethiopian_year AS ethiopianYear,
+        ethiopian_month AS ethiopianMonth, ethiopian_day AS ethiopianDay,
+        gregorian_date AS gregorianDate, version, updated_at AS updatedAt
+      FROM business_days ORDER BY sync_id
+    `).all() as BusinessDay[]
+    const transactions = db.prepare(`
+      SELECT t.sync_id AS syncId, d.sync_id AS businessDaySyncId,
+        t.entry_order AS entryOrder, t.category, t.unit, t.price,
+        t.customer_name AS customerName, t.amount_paid AS amountPaid,
+        t.opening_paid_balance AS openingPaidBalance, t.version,
+        t.updated_at AS updatedAt, t.deleted_at AS deletedAt
+      FROM daily_transactions t JOIN business_days d ON d.id = t.business_day_id
+      ORDER BY t.sync_id
+    `).all() as Transaction[]
+    const expenses = db.prepare(`
+      SELECT e.sync_id AS syncId, d.sync_id AS businessDaySyncId,
+        e.entry_order AS entryOrder, e.used_for AS usedFor, e.cost,
+        e.version, e.updated_at AS updatedAt, e.deleted_at AS deletedAt
+      FROM daily_expenses e JOIN business_days d ON d.id = e.business_day_id
+      ORDER BY e.sync_id
+    `).all() as Expense[]
+    const payments = db.prepare(`
+      SELECT p.sync_id AS syncId, t.sync_id AS transactionSyncId,
+        p.amount, p.paid_at AS paidAt, p.version, p.updated_at AS updatedAt
+      FROM bill_payments p JOIN daily_transactions t ON t.id = p.transaction_id
+      ORDER BY p.sync_id
+    `).all() as Payment[]
+    const tombstones = db.prepare(`
+      SELECT entity_type AS entityType, entity_sync_id AS entitySyncId,
+        origin_device_id AS originDeviceId, entity_version AS entityVersion,
+        deleted_at AS deletedAt
+      FROM sync_tombstones ORDER BY entity_type, entity_sync_id
+    `).all() as Tombstone[]
+    return {
+      protocolVersion: 1,
+      snapshotId: randomUUID(),
+      sourceDeviceId: device.setting_value,
+      createdAt: new Date().toISOString(),
+      profile, businessDays, transactions, expenses, payments, tombstones
+    }
+  })
+  const body = read()
+  validateSnapshot({ ...body, contentSha256: digest(body) })
+  return { ...body, contentSha256: digest(body) }
+}
+
+/** Imports once into a genuinely empty receiver, atomically and without local outbox events. */
+export function importSyncBootstrapSnapshot(
+  db: Database.Database,
+  snapshot: SyncBootstrapSnapshot
+): SyncBootstrapImportResult {
+  const body = validateSnapshot(snapshot)
+  const localIdentity = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  const localCounter = localIdentity ? db.prepare(
+    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+  ).get(localIdentity.setting_value) as { next_sequence: number } | undefined : undefined
+  if (!localIdentity?.setting_value || !localCounter) {
+    throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
+  }
+  isEmptyReceiver(db)
+
+  withSyncApplyContext(db, () => {
+    isEmptyReceiver(db)
+    const insertDay = db.prepare(`
+      INSERT INTO business_days(
+        ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date,
+        sync_id, version, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    const dayIds = new Map<string, number>()
+    for (const day of body.businessDays) {
+      const result = insertDay.run(day.ethiopianYear, day.ethiopianMonth, day.ethiopianDay,
+        day.gregorianDate, day.syncId, day.version, day.updatedAt)
+      dayIds.set(day.syncId, Number(result.lastInsertRowid))
+    }
+
+    const insertTransaction = db.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price, customer_name,
+        amount_paid, opening_paid_balance, sync_id, version, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const transactionIds = new Map<string, number>()
+    for (const item of body.transactions) {
+      const dayId = dayIds.get(item.businessDaySyncId)
+      if (!dayId) throw new Error('Bootstrap transaction references a missing business day.')
+      const result = insertTransaction.run(dayId, item.entryOrder, item.category, item.unit,
+        item.price, item.customerName, item.amountPaid, item.openingPaidBalance,
+        item.syncId, item.version, item.updatedAt, item.deletedAt)
+      transactionIds.set(item.syncId, Number(result.lastInsertRowid))
+    }
+
+    const insertExpense = db.prepare(`
+      INSERT INTO daily_expenses(
+        business_day_id, entry_order, used_for, cost, sync_id, version, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    for (const item of body.expenses) {
+      const dayId = dayIds.get(item.businessDaySyncId)
+      if (!dayId) throw new Error('Bootstrap expense references a missing business day.')
+      insertExpense.run(dayId, item.entryOrder, item.usedFor, item.cost,
+        item.syncId, item.version, item.updatedAt, item.deletedAt)
+    }
+
+    const insertPayment = db.prepare(`
+      INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    for (const item of body.payments) {
+      const transactionId = transactionIds.get(item.transactionSyncId)
+      if (!transactionId) throw new Error('Bootstrap payment references a missing transaction.')
+      insertPayment.run(transactionId, item.amount, item.paidAt, item.syncId, item.version, item.updatedAt)
+    }
+
+    const insertTombstone = db.prepare(`
+      INSERT INTO sync_tombstones(
+        entity_type, entity_sync_id, origin_device_id, entity_version, deleted_at
+      ) VALUES (?, ?, ?, ?, ?)
+    `)
+    for (const item of body.tombstones) {
+      insertTombstone.run(item.entityType, item.entitySyncId, item.originDeviceId,
+        item.entityVersion, item.deletedAt)
+    }
+
+    db.prepare(`
+      UPDATE business_profile SET
+        business_name = ?, phone = ?, email = ?, address = ?,
+        registration_number = ?, sync_id = ?, version = ?, updated_at = ?
+      WHERE id = 1
+    `).run(body.profile.businessName, body.profile.phone, body.profile.email,
+      body.profile.address, body.profile.registrationNumber, body.profile.syncId,
+      body.profile.version, body.profile.updatedAt)
+
+    const manifest = db.prepare(`
+      INSERT INTO sync_bootstrap_imports(
+        snapshot_id, source_device_id, content_sha256, imported_business_days,
+        imported_transactions, imported_expenses, imported_payments, imported_tombstones
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.contentSha256,
+      body.businessDays.length, body.transactions.length, body.expenses.length,
+      body.payments.length, body.tombstones.length)
+  })
+
+  if ((db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value !== localIdentity.setting_value) {
+    throw new Error('Bootstrap unexpectedly changed the receiving computer identity.')
+  }
+  const afterCounter = db.prepare(
+    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+  ).get(localIdentity.setting_value) as { next_sequence: number }
+  if (afterCounter.next_sequence !== localCounter.next_sequence) {
+    throw new Error('Bootstrap unexpectedly changed the receiving computer sequence.')
+  }
+  if (count(db, 'sync_queue') !== 0) throw new Error('Bootstrap unexpectedly generated local sync events.')
+
+  return {
+    snapshotId: snapshot.snapshotId,
+    businessDays: body.businessDays.length,
+    transactions: body.transactions.length,
+    expenses: body.expenses.length,
+    payments: body.payments.length,
+    tombstones: body.tombstones.length
+  }
+}
