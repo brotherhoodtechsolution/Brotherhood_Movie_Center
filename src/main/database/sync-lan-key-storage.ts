@@ -1,7 +1,5 @@
 import type Database from 'better-sqlite3'
-import {
-  randomUUID
-} from 'node:crypto'
+import { createHash, createPublicKey, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -91,7 +89,8 @@ function assertPeerReady(
   assertUuid(deviceId, 'peer identity')
   const row = db.prepare(`
     SELECT d.status AS device_status, s.sync_status,
-           c.credential_id, c.key_fingerprint_sha256, c.status AS credential_status
+           c.credential_id, c.public_key_der_base64,
+           c.key_fingerprint_sha256, c.status AS credential_status
     FROM devices d
     LEFT JOIN sync_state s ON s.device_id = d.id
     LEFT JOIN device_credentials c ON c.device_id = d.id AND c.status = 'active'
@@ -101,11 +100,12 @@ function assertPeerReady(
     device_status: string
     sync_status: string | null
     credential_id: string | null
+    public_key_der_base64: string | null
     key_fingerprint_sha256: string | null
     credential_status: string | null
   } | undefined
   if (!row || row.device_status !== 'active' || row.credential_status !== 'active' ||
-      !row.credential_id || !row.key_fingerprint_sha256 ||
+      !row.credential_id || !row.public_key_der_base64 || !row.key_fingerprint_sha256 ||
       !['idle', 'synced'].includes(row.sync_status ?? '')) {
     throw new Error('LAN transport requires an approved, active device outside bootstrap or recovery review.')
   }
@@ -114,6 +114,22 @@ function assertPeerReady(
   }
   if (!FINGERPRINT_PATTERN.test(row.key_fingerprint_sha256)) {
     throw new Error('LAN transport peer credential fingerprint is invalid.')
+  }
+  let publicKeyDer: Buffer
+  try {
+    publicKeyDer = Buffer.from(row.public_key_der_base64, 'base64')
+    if (!publicKeyDer.length || publicKeyDer.toString('base64') !== row.public_key_der_base64) {
+      throw new Error('invalid encoding')
+    }
+    const publicKey = createPublicKey({ key: publicKeyDer, format: 'der', type: 'spki' })
+    if (publicKey.asymmetricKeyType !== 'ed25519' ||
+        createHash('sha256').update(publicKeyDer).digest('hex') !== row.key_fingerprint_sha256) {
+      throw new Error('fingerprint mismatch')
+    }
+  } catch {
+    throw new Error('LAN transport peer credential public key or fingerprint is invalid.')
+  } finally {
+    publicKeyDer?.fill(0)
   }
   return { credentialId: row.credential_id, fingerprint: row.key_fingerprint_sha256 }
 }
@@ -216,19 +232,47 @@ async function readVault(
     if (!encrypted.length || encrypted.toString('base64') !== value.encryptedVaultBase64) {
       throw new Error('Stored LAN transport key ciphertext is invalid.')
     }
-    let plaintext: string
+    let decrypted: { result: string; shouldReEncrypt: boolean }
     try {
-      plaintext = (await safeStorage.decryptStringAsync(encrypted)).result
+      decrypted = await safeStorage.decryptStringAsync(encrypted)
     } catch {
       throw new Error('Stored LAN transport keys cannot be decrypted by this computer.')
     }
     let parsed: unknown
     try {
-      parsed = JSON.parse(plaintext)
+      parsed = JSON.parse(decrypted.result)
     } catch {
       throw new Error('Decrypted LAN transport key vault is corrupt.')
     }
-    return validateVault(parsed, deviceId)
+    const vault = validateVault(parsed, deviceId)
+    if (decrypted.shouldReEncrypt) {
+      const rotated = await safeStorage.encryptStringAsync(decrypted.result)
+      if (!Buffer.isBuffer(rotated) || rotated.length === 0) {
+        throw new Error('OS secure storage could not rotate the LAN transport key vault.')
+      }
+      const rotatedEnvelope = JSON.stringify({
+        version: 1,
+        deviceId,
+        encryptedVaultBase64: rotated.toString('base64')
+      })
+      rotated.fill(0)
+      if (Buffer.byteLength(rotatedEnvelope, 'utf8') > MAX_FILE_BYTES) {
+        throw new Error('Rotated LAN transport key vault exceeds its maximum size.')
+      }
+      const temporaryPath = join(directory, '.lan-transport-rotate-' + randomUUID() + '.tmp')
+      try {
+        writeFileSync(temporaryPath, rotatedEnvelope, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+        renameSync(temporaryPath, filePath)
+      } catch (error) {
+        try {
+          if (existsSync(temporaryPath)) unlinkSync(temporaryPath)
+        } catch {
+          // Preserve the original storage error.
+        }
+        throw error
+      }
+    }
+    return vault
   } finally {
     encrypted.fill(0)
   }
