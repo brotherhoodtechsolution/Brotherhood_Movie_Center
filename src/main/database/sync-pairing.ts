@@ -224,7 +224,7 @@ export function createSyncPairingResponse(
   const sourcePublicKey = encode(pair.publicKey.export({ format: 'der', type: 'spki' }))
   const sourceNonce = encode(randomBytes(NONCE_BYTES))
   const unsignedResponse = {
-    version: PAIRING_VERSION,
+    version: PAIRING_VERSION as typeof PAIRING_VERSION,
     offerId: offer.offerId,
     sourceDeviceId,
     sourcePublicKey,
