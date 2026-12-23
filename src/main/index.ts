@@ -155,7 +155,14 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    try {
+      const target = new URL(details.url)
+      if (target.protocol === 'https:' || target.protocol === 'http:') {
+        void shell.openExternal(target.toString())
+      }
+    } catch {
+      // Ignore malformed or unsupported external URLs.
+    }
     return { action: 'deny' }
   })
 
