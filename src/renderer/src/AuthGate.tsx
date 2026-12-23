@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Cpu, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { LockKeyhole, ShieldCheck } from 'lucide-react'
 
 type UserRole = 'admin' | 'manager' | 'cashier'
 interface AuthSession { id: number; username: string; role: UserRole }
@@ -70,7 +70,6 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
       <div className="auth-tech-floater auth-tech-floater-two" aria-hidden="true"><span>SECURE</span><i /></div>
       <div className="auth-tech-floater auth-tech-floater-three" aria-hidden="true"><span>CORE</span><i /></div>
       <div className="auth-card">
-        <div className="auth-brand-mark"><Cpu size={30} /></div>
         <p className="auth-eyebrow">BROTHERHOOD TECH SOLUTION</p>
         <h1>{setupRequired ? 'Set up your administrator' : 'Welcome back'}</h1>
         <p className="auth-description">
