@@ -47,10 +47,10 @@ test('local sync journal captures inserts, updates, deletes and payment events',
     const transactionSync = db.prepare('SELECT sync_id FROM daily_transactions WHERE id = ?').get(transactionId) as { sync_id: string }
     assert.match(transactionSync.sync_id, /^[0-9a-f-]{36}$/i)
 
-    const payment = db.prepare(
+    const paymentInsertResult = db.prepare(
       'INSERT INTO bill_payments(transaction_id, amount) VALUES (?, ?)'
     ).run(transactionId, 20)
-    const paymentId = Number(payment.lastInsertRowid)
+    const paymentId = Number(paymentInsertResult.lastInsertRowid)
 
     const expense = db.prepare(`
       INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
