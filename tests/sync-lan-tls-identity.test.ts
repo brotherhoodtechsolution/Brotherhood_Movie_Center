@@ -88,6 +88,6 @@ test('LAN TLS CA attestation rejects malformed and non-CA certificate material',
       CA_CERTIFICATE + CA_CERTIFICATE,
       async () => 'A'.repeat(86)
     ),
-    /one valid self-signed CA certificate/
+    /not valid X.509 PEM/
   )
 })
