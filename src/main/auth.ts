@@ -67,6 +67,22 @@ function enforceLoginLimit(): void {
   }
 }
 
+
+export function requireRole(...allowedRoles: UserRole[]): AuthSession {
+  if (!currentSession) throw new Error('Please sign in to continue')
+  if (!allowedRoles.includes(currentSession.role)) {
+    throw new Error('You do not have permission to perform this action')
+  }
+  return currentSession
+}
+
+function validateRole(value: unknown): UserRole {
+  if (value !== 'admin' && value !== 'manager' && value !== 'cashier') {
+    throw new Error('Select a valid user role')
+  }
+  return value
+}
+
 export function getCurrentSession(): AuthSession | null {
   return currentSession
 }
@@ -115,6 +131,70 @@ export function registerAuthHandlers(): void {
     currentSession = { id: user.id, username: user.username, role: user.role }
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'login', 'users', ?)").run(user.id, user.id)
     return { success: true, session: currentSession }
+  })
+
+
+  ipcMain.handle('users:list', () => {
+    requireRole('admin')
+    return db.prepare(`
+      SELECT id, username, app_role AS role, is_active AS isActive, created_at AS createdAt
+      FROM users ORDER BY username COLLATE NOCASE
+    `).all()
+  })
+
+  ipcMain.handle('users:create', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const username = normalizeUsername(data?.username)
+    const password = validatePassword(data?.password)
+    const role = validateRole(data?.role)
+    const result = db.prepare(`
+      INSERT INTO users (username, password_hash, role, app_role, is_active)
+      VALUES (?, ?, ?, ?, 1)
+    `).run(username, hashPassword(password), role === 'admin' ? 'admin' : 'staff', role)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'create', 'users', ?, ?)")
+      .run(actor.id, Number(result.lastInsertRowid), `Created ${role} account: ${username}`)
+    return { success: true }
+  })
+
+  ipcMain.handle('users:update', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const id = Number(data?.id)
+    const role = validateRole(data?.role)
+    const isActive = data?.isActive === true
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select a valid user')
+    if (id === actor.id && (!isActive || role !== 'admin')) {
+      throw new Error('You cannot disable or change the role of your own administrator account')
+    }
+    const target = db.prepare('SELECT id, app_role AS role, is_active AS isActive FROM users WHERE id = ?')
+      .get(id) as { id: number; role: UserRole; isActive: number } | undefined
+    if (!target) throw new Error('User account was not found')
+    if (target.role === 'admin' && (role !== 'admin' || !isActive)) {
+      const activeAdmins = db.prepare("SELECT COUNT(*) AS count FROM users WHERE app_role = 'admin' AND is_active = 1").get() as { count: number }
+      if (activeAdmins.count <= 1) throw new Error('The last active administrator cannot be removed or downgraded')
+    }
+    db.prepare(`
+      UPDATE users SET app_role = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(role, role === 'admin' ? 'admin' : 'staff', isActive ? 1 : 0, id)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'update', 'users', ?, ?)")
+      .run(actor.id, id, `Updated account role to ${role}; active: ${isActive}`)
+    return { success: true }
+  })
+
+  ipcMain.handle('users:reset-password', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const id = Number(data?.id)
+    const password = validatePassword(data?.password)
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select a valid user')
+    const result = db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(hashPassword(password), id)
+    if (result.changes !== 1) throw new Error('User account was not found')
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-reset', 'users', ?, 'Administrator reset account password')")
+      .run(actor.id, id)
+    return { success: true }
   })
 
   ipcMain.handle('auth:logout', () => {

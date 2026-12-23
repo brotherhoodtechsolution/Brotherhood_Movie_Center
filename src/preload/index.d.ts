@@ -5,6 +5,10 @@ interface BrotherHoodAPI {
   setupAdmin: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   logout: () => Promise<{ success: boolean }>
+  getUsers: () => Promise<{ id: number; username: string; role: 'admin' | 'manager' | 'cashier'; isActive: number; createdAt: string }[]>
+  createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => Promise<{ success: boolean }>
+  updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => Promise<{ success: boolean }>
+  resetUserPassword: (data: { id: number; password: string }) => Promise<{ success: boolean }>
   getRecentActivity: () => Promise<unknown>
 
   getDashboardStats: (dateRange?: {

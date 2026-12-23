@@ -7,6 +7,7 @@ import DailyAccounting from './DailyAccounting'
 import Reports from './Reports'
 import ExcelImportExport from './ExcelImportExport'
 import SettingsPage from './Settings'
+import UserManagement from './UserManagement'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -414,8 +415,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                         setSettingsSection('Backup & Storage')
                         setActivePage('Settings')
                       } else if (item.name === 'User Management') {
-                        setSettingsSection('Security & Privacy')
-                        setActivePage('Settings')
+                        setSettingsSection(undefined)
+                        setActivePage('User Management')
                       } else {
                         setSettingsSection(undefined)
                         setActivePage(item.name)
@@ -511,6 +512,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <ExcelImportExport
               onImported={() => setRefreshKey((previous) => previous + 1)}
             />
+          ) : activePage === 'User Management' ? (
+            <UserManagement />
           ) : activePage === 'Settings' ? (
             <SettingsPage
               theme={theme}

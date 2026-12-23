@@ -5,6 +5,10 @@ const api = {
   setupAdmin: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:setup-admin', data),
   login: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:login', data),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  getUsers: () => ipcRenderer.invoke('users:list'),
+  createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => ipcRenderer.invoke('users:create', data),
+  updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => ipcRenderer.invoke('users:update', data),
+  resetUserPassword: (data: { id: number; password: string }) => ipcRenderer.invoke('users:reset-password', data),
   getRecentActivity: () => ipcRenderer.invoke('dashboard:get-recent-activity'),
 
   getDashboardStats: (dateRange?: {
