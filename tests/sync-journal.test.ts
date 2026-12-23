@@ -25,6 +25,7 @@ import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/
 import { generateKeyPairSync } from 'node:crypto'
 import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage, verifyDeviceMessage, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
+import { createPairingIdentityProof, verifyPairingIdentityProof, verifyRegisteredPairingIdentityProof } from '../src/main/database/sync-pairing-identity.ts'
 import {
   acceptSyncPairingResponse,
   completeSyncPairing,
@@ -1604,6 +1605,88 @@ test('local signing key setup rejects weak storage backends and tampered key fil
     )
   } finally {
     db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+
+test('pairing identity proofs bind the device, stage and exact transcript', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-identity-'))
+  try {
+    const storage = createMockSecureStorage()
+    const identity = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'source'))
+    const transcript = Buffer.from(JSON.stringify([
+      'BMC-SYNC-PAIRING', 1, 'offer-123', identity.deviceId,
+      'source-device', 'receiver-nonce', 'source-nonce'
+    ]), 'utf8')
+    const proof = await createPairingIdentityProof(
+      db, storage, join(directory, 'source'), 'response', transcript
+    )
+
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript, identity.deviceId),
+      true
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'offer', transcript, identity.deviceId),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', Buffer.from('altered transcript'), identity.deviceId),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript),
+      false
+    )
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('registered pairing identity proofs require an active matching credential', async () => {
+  const sourceDb = createDatabase()
+  const receiverDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-trusted-pairing-identity-'))
+  try {
+    const storage = createMockSecureStorage()
+    const identity = await ensureLocalDeviceSigningKey(sourceDb, storage, join(directory, 'source'))
+    const transcript = Buffer.from('complete pairing transcript', 'utf8')
+    const proof = await createPairingIdentityProof(
+      sourceDb, storage, join(directory, 'source'), 'confirmation', transcript
+    )
+
+    receiverDb.prepare(
+      "INSERT INTO devices(id, device_name, status) VALUES (?, 'New Peer', 'active')"
+    ).run(identity.deviceId)
+    const credential = registerDeviceCredential(
+      receiverDb, identity.deviceId, identity.publicKeyDerBase64
+    )
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      false
+    )
+
+    activateDeviceCredential(receiverDb, credential.credentialId)
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      true
+    )
+    revokeDevice(receiverDb, identity.deviceId, 'Pairing trust revoked')
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      false
+    )
+  } finally {
+    sourceDb.close()
+    receiverDb.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })
