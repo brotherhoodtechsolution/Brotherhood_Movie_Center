@@ -13,6 +13,7 @@ interface IncomeItem {
 }
 
 interface ExpenseItem {
+  id?: number
   usedFor: string
   cost: number
 }
@@ -132,6 +133,7 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps): Reac
       setExpenses(
         Array.isArray(result.expenses)
           ? result.expenses.map((item) => ({
+              id: item.id,
               usedFor: item.usedFor || '',
               cost: Number(item.cost) || 0
             }))
