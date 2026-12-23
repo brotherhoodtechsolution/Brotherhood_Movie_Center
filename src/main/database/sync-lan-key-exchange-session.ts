@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
+import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
-import { signLocalDeviceMessage, verifyDeviceMessage } from './sync-device-key-storage.ts'
+import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
 import {
   clearLanKeyExchangeState,
   createLanKeyExchangeOffer,
@@ -108,14 +109,43 @@ function verifyApprovedPeer(
   message: Uint8Array,
   signature: string
 ): boolean {
+  let publicKeyDer: Buffer | undefined
+  let signatureBytes: Buffer | undefined
+  let payload: Buffer | undefined
   try {
     const current = getApprovedIdentity(db, deviceId)
-    // Credential IDs are database-local. The public-key fingerprint is the
-    // cross-device identity binding; use the local ID only for vault storage.
-    if (!UUID_PATTERN.test(credentialId) || current.keyFingerprint !== fingerprint) return false
-    return verifyDeviceMessage(db, deviceId, message, signature)
+    // Credential IDs are database-local; the stable cross-device identity
+    // binding is the Ed25519 public-key fingerprint.
+    if (!UUID_PATTERN.test(credentialId) || current.keyFingerprint !== fingerprint ||
+        typeof signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(signature)) return false
+    const row = db.prepare(`
+      SELECT c.public_key_der_base64, c.key_fingerprint_sha256
+      FROM device_credentials c
+      INNER JOIN devices d ON d.id = c.device_id
+      WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+      LIMIT 1
+    `).get(deviceId) as {
+      public_key_der_base64: string
+      key_fingerprint_sha256: string
+    } | undefined
+    if (!row) return false
+    publicKeyDer = Buffer.from(row.public_key_der_base64, 'base64')
+    if (publicKeyDer.toString('base64') !== row.public_key_der_base64 ||
+        createHash('sha256').update(publicKeyDer).digest('hex') !== fingerprint) return false
+    const publicKey = createPublicKey({ key: publicKeyDer, format: 'der', type: 'spki' })
+    signatureBytes = Buffer.from(signature, 'base64url')
+    if (signatureBytes.toString('base64url') !== signature || signatureBytes.length !== 64) return false
+    payload = Buffer.concat([
+      Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8'),
+      Buffer.from(message)
+    ])
+    return cryptoVerify(null, payload, publicKey, signatureBytes)
   } catch {
     return false
+  } finally {
+    publicKeyDer?.fill(0)
+    signatureBytes?.fill(0)
+    payload?.fill(0)
   }
 }
 
