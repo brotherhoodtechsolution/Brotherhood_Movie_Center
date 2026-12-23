@@ -200,7 +200,14 @@ async function readExcelWorkbook(
     const income: ImportedIncome[] = []
     const expenses: ImportedExpense[] = []
 
-    for (let row = 4; row <= 28; row++) {
+    // Read all exported data rows, not just the original 25-row template.
+    // Stop at the generated daily-total row so totals are never re-imported as transactions.
+    for (let row = 4; row <= sheet.rowCount; row++) {
+      const firstCell = getCellValue(sheet.getCell(row, 1).value)
+      if (typeof firstCell === 'string' && firstCell.trim().toUpperCase() === 'DAILY TOTAL') {
+        break
+      }
+
       for (let index = 0; index < incomeCategories.length; index++) {
         const unitColumn = index * 2 + 1
         const priceColumn = index * 2 + 2
@@ -296,6 +303,8 @@ async function readExcelWorkbook(
 export function registerExcelHandlers(): void {
   registerSecureIpcHandler('excel:import-preview', async () => {
     requireRole('admin', 'manager')
+    // A canceled or failed new preview must not leave an older workbook confirmable.
+    pendingImport = null
     const result = await dialog.showOpenDialog({
       title: 'Select Brother Hood Excel Workbook',
       properties: ['openFile'],
