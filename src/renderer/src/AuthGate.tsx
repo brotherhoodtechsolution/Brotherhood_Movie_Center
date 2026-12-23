@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Clapperboard, LockKeyhole, ShieldCheck } from 'lucide-react'
 
 type UserRole = 'admin' | 'manager' | 'cashier'
