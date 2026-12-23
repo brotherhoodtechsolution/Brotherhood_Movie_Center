@@ -128,13 +128,22 @@ export class SyncPairingSessionManager {
   private readonly responses = new Map<string, AuthenticatedPairingResponseState>()
   private readonly confirmations = new Map<string, AuthenticatedPairingConfirmationState>()
   private readonly confirmedPeerFingerprints = new Set<string>()
+  private readonly db: Database.Database
+  private readonly safeStorage: SecureStorageAdapter
+  private readonly storageDirectory: string
+  private readonly platform: NodeJS.Platform
 
   constructor(
-    private readonly db: Database.Database,
-    private readonly safeStorage: SecureStorageAdapter,
-    private readonly storageDirectory: string,
-    private readonly platform: NodeJS.Platform = process.platform
-  ) {}
+    db: Database.Database,
+    safeStorage: SecureStorageAdapter,
+    storageDirectory: string,
+    platform: NodeJS.Platform = process.platform
+  ) {
+    this.db = db
+    this.safeStorage = safeStorage
+    this.storageDirectory = storageDirectory
+    this.platform = platform
+  }
 
   private cleanupExpired(now: number): void {
     for (const [id, state] of this.offers) {
