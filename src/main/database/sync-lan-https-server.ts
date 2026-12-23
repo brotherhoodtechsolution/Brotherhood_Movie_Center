@@ -1,6 +1,6 @@
 import { createServer, type Server, type ServerOptions } from 'node:https'
 import type { PeerCertificate } from 'node:tls'
-import { networkInterfaces } from 'node:os'
+import { networkInterfaces } from 'node:os'\nimport type { TLSSocket } from 'node:tls'
 import {
   selectPrivateLanBindAddress,
   validateLanPort
@@ -129,7 +129,7 @@ export async function startLanMutualTlsServer(options: LanHttpsServerOptions): P
         return
       }
 
-      const socket = request.socket
+      const socket = request.socket as TLSSocket
       if (!socket.authorized) {
         sendJson(response, 401, { error: 'client_certificate_required' })
         return
