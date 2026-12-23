@@ -195,6 +195,16 @@ export class LanKeyExchangeSessionManager {
     if (!row?.setting_value) throw new Error('Local device identity is missing.')
     const identity = getApprovedIdentity(this.db, row.setting_value)
     const created = await createLanKeyExchangeOffer(identity, this.sign, now)
+    try {
+      const current = getApprovedIdentity(this.db, identity.deviceId)
+      if (current.credentialId !== identity.credentialId ||
+          current.keyFingerprint !== identity.keyFingerprint) {
+        throw new Error('Local device credential changed during LAN key exchange setup.')
+      }
+    } catch (error) {
+      clearLanKeyExchangeState(created.state)
+      throw error
+    }
     this.offers.set(created.offer.exchangeId, created.state)
     return { offer: created.offer, localDeviceId: identity.deviceId }
   }
@@ -218,6 +228,19 @@ export class LanKeyExchangeSessionManager {
     const created = await createLanKeyExchangeResponse(
       offer, identity, this.verify, this.sign, now
     )
+    try {
+      const currentLocal = getApprovedIdentity(this.db, identity.deviceId)
+      const currentPeer = getApprovedIdentity(this.db, created.state.peer.deviceId)
+      if (currentLocal.credentialId !== identity.credentialId ||
+          currentLocal.keyFingerprint !== identity.keyFingerprint ||
+          currentPeer.credentialId !== created.state.peer.credentialId ||
+          currentPeer.keyFingerprint !== created.state.peer.keyFingerprint) {
+        throw new Error('A device credential changed during LAN key exchange setup.')
+      }
+    } catch (error) {
+      clearLanKeyExchangeState(created.state)
+      throw error
+    }
     this.responses.set(offer.exchangeId, created.state)
     return {
       response: created.response,
@@ -248,6 +271,19 @@ export class LanKeyExchangeSessionManager {
       const accepted = await acceptLanKeyExchangeResponse(
         state, response, this.verify, this.sign, now
       )
+      try {
+        const currentLocal = getApprovedIdentity(this.db, state.offer.initiator.deviceId)
+        const currentPeer = getApprovedIdentity(this.db, accepted.state.peer.deviceId)
+        if (currentLocal.credentialId !== state.offer.initiator.credentialId ||
+            currentLocal.keyFingerprint !== state.offer.initiator.keyFingerprint ||
+            currentPeer.credentialId !== accepted.state.peer.credentialId ||
+            currentPeer.keyFingerprint !== accepted.state.peer.keyFingerprint) {
+          throw new Error('A device credential changed during LAN key exchange confirmation.')
+        }
+      } catch (error) {
+        clearLanKeyExchangeState(accepted.state)
+        throw error
+      }
       this.confirmations.set(exchangeId, accepted.state)
       return {
         confirmation: accepted.confirmation,
