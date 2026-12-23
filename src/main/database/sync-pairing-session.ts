@@ -246,8 +246,8 @@ export class SyncPairingSessionManager {
     }
   }
 
-  confirmResponseFingerprint(offerId: string, confirmedFingerprint: string): AuthenticatedSyncPairingConfirmation {
-    this.cleanupExpired(Date.now())
+  confirmResponseFingerprint(offerId: string, confirmedFingerprint: string, now = Date.now()): AuthenticatedSyncPairingConfirmation {
+    this.cleanupExpired(now)
     validateOfferId(offerId)
     const state = this.confirmations.get(offerId)
     if (!state) throw new Error('Pairing confirmation was not found or has expired. Start pairing again.')
