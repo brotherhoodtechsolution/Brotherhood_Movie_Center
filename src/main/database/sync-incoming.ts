@@ -210,9 +210,17 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     if (paymentHistory) {
       const protectedFields = [
         'businessDaySyncId', 'entryOrder', 'category', 'unit',
-        'price', 'customerName', 'amountPaid', 'openingPaidBalance'
+        'price', 'customerName', 'amountPaid'
       ]
-      if (protectedFields.some((field) => existing.payload[field] !== change.payload[field])) {
+      const protectedFieldChanged = protectedFields.some(
+        (field) => existing.payload[field] !== change.payload[field]
+      )
+      // Protocol-1 records created before migration 010 omit this optional field.
+      // Treat an omitted opening balance as zero for backward compatibility.
+      const openingBalanceChanged =
+        optionalNumber(existing.payload, 'openingPaidBalance') !==
+        optionalNumber(change.payload, 'openingPaidBalance')
+      if (protectedFieldChanged || openingBalanceChanged) {
         return 'This transaction has payment history; automatic edits are blocked pending review.'
       }
     }
