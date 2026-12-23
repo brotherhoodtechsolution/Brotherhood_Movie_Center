@@ -2043,6 +2043,12 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
       /fingerprint was not confirmed/
     )
     assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+    const retried = await source.verifyConfirmation(
+      offered.offer.offer.offerId, receiverConfirmation, 'Receiver computer',
+      receiverIdentity.keyFingerprint, sourceAdmin, now
+    )
+    assert.equal(retried.registration.deviceId, receiverIdentity.deviceId)
+    assert.equal(retried.registration.status, 'pending')
   } finally {
     receiverDb.close()
     sourceDb.close()
