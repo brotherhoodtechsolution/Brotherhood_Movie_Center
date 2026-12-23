@@ -8,6 +8,7 @@ import {
   getDatabase,
   getDatabasePath
 } from './connection'
+import { requireRole } from '../auth'
 
 const categories = [
   'series_movies',
