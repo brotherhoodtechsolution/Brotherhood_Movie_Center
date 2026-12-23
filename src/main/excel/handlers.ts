@@ -79,21 +79,38 @@ function getCellValue(value: unknown): unknown {
 function parseNumber(value: unknown): number | null {
   const actualValue = getCellValue(value)
 
-  if (
-    actualValue === null ||
-    actualValue === undefined ||
-    actualValue === ''
-  ) {
+  if (actualValue === null || actualValue === undefined) {
     return null
   }
 
-  const number = Number(actualValue)
-
-  if (!Number.isFinite(number) || number < 0) {
+  // Excel dates and booleans can be coerced to numbers by JavaScript.
+  // They are not valid monetary amounts or quantities for this import.
+  if (typeof actualValue === 'boolean' || actualValue instanceof Date) {
     return null
   }
 
-  return number
+  if (typeof actualValue !== 'number' && typeof actualValue !== 'string') {
+    return null
+  }
+
+  if (typeof actualValue === 'string') {
+    const trimmedValue = actualValue.trim()
+
+    // Do not silently turn blank/whitespace cells into zero, or accept
+    // arbitrary text that JavaScript's Number() would coerce.
+    if (!trimmedValue || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmedValue)) {
+      return null
+    }
+
+    const number = Number(trimmedValue)
+    return Number.isFinite(number) ? number : null
+  }
+
+  if (!Number.isFinite(actualValue) || actualValue < 0) {
+    return null
+  }
+
+  return actualValue
 }
 
 function getWorkbookDate(fileName: string): {
