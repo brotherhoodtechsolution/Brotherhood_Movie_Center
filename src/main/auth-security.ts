@@ -33,7 +33,14 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, stored: string): boolean {
   const [algorithm, saltHex, hashHex] = stored.split(':')
-  if (algorithm !== 'scrypt' || !saltHex || !hashHex) return false
+  if (
+    algorithm !== 'scrypt' ||
+    !saltHex ||
+    !hashHex ||
+    !/^[a-f0-9]{32}$/i.test(saltHex) ||
+    !/^[a-f0-9]{128}$/i.test(hashHex)
+  ) return false
+
   try {
     const expected = Buffer.from(hashHex, 'hex')
     const actual = scryptSync(password, Buffer.from(saltHex, 'hex'), expected.length)
