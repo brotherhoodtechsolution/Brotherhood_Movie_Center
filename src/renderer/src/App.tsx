@@ -10,6 +10,7 @@ import ExcelImportExport from './ExcelImportExport'
 import SettingsPage from './Settings'
 import UserManagement from './UserManagement'
 import OrdersPage from './Orders'
+import OrderAcceptanceNotifications from './OrderAcceptanceNotifications'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -549,10 +550,11 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           </div>
         )}
 
+        <OrderAcceptanceNotifications />
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
-            <OrdersPage username={session.username} />
+            <OrdersPage />
           ) : activePage === 'Year Management' ? (
             <YearManagement />
           ) : activePage === 'Daily Accounting' ? (
