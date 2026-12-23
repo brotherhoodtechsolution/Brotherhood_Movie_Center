@@ -1,6 +1,7 @@
 import { createServer, type Server, type ServerOptions } from 'node:https'
 import type { PeerCertificate } from 'node:tls'
-import { networkInterfaces } from 'node:os'\nimport type { TLSSocket } from 'node:tls'
+import { networkInterfaces } from 'node:os'
+import type { TLSSocket } from 'node:tls'
 import {
   selectPrivateLanBindAddress,
   validateLanPort
@@ -32,7 +33,10 @@ export interface LanHttpsServerOptions {
 function validPemMaterial(value: unknown): boolean {
   if (typeof value === 'string') return value.length > 0 && Buffer.byteLength(value, 'utf8') <= 128 * 1024
   if (Buffer.isBuffer(value)) return value.length > 0 && value.length <= 128 * 1024
-  if (Array.isArray(value)) return value.length > 0 && value.length <= 4 && value.every((item) =>\n    (typeof item === 'string' && item.length > 0 && Buffer.byteLength(item, 'utf8') <= 128 * 1024) ||\n    (Buffer.isBuffer(item) && item.length > 0 && item.length <= 128 * 1024)\n  )
+  if (Array.isArray(value)) return value.length > 0 && value.length <= 4 && value.every((item) =>
+    (typeof item === 'string' && item.length > 0 && Buffer.byteLength(item, 'utf8') <= 128 * 1024) ||
+    (Buffer.isBuffer(item) && item.length > 0 && item.length <= 128 * 1024)
+  )
   return false
 }
 
