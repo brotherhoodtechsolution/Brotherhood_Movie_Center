@@ -146,7 +146,12 @@ function formatMoney(value: number): string {
   })
 }
 
-function App(): React.JSX.Element {
+interface AppProps {
+  session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }
+  onLogout: () => void
+}
+
+function App({ session, onLogout }: AppProps): React.JSX.Element {
   const [activePage, setActivePage] = useState('Dashboard')
   const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined)
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
@@ -475,14 +480,14 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               <Bell size={19} />
             </button>
 
-            <div className="profile">
-              <div className="profile-avatar">BH</div>
+            <button className="profile profile-logout" onClick={onLogout} title="Sign out" aria-label="Sign out">
+              <div className="profile-avatar">{session.username.slice(0, 2).toUpperCase()}</div>
               <div className="profile-info">
-                <strong>Administrator</strong>
-                <span>System Admin</span>
+                <strong>{session.username}</strong>
+                <span>{session.role.charAt(0).toUpperCase() + session.role.slice(1)}</span>
               </div>
-              <ChevronDown size={16} />
-            </div>
+              <span className="profile-signout">Sign out</span>
+            </button>
           </div>
         </header>
 
