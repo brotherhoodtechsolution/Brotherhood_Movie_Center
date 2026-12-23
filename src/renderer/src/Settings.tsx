@@ -109,6 +109,7 @@ const [documentMessage, setDocumentMessage] = useState('')
 const [outstandingAlerts, setOutstandingAlerts] = useState<OutstandingBillAlert[]>([])
 const [alertsLoading, setAlertsLoading] = useState(false)
 const [alertsError, setAlertsError] = useState('')
+const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
 
 
   useEffect(() => {
@@ -126,7 +127,7 @@ const [alertsError, setAlertsError] = useState('')
       })
       .finally(() => { if (active) setAlertsLoading(false) })
     return () => { active = false }
-  }, [activeSection])
+  }, [activeSection, alertsRefreshKey])
 
   useEffect(() => {
     const loadBusinessProfile = async (): Promise<void> => {
@@ -962,7 +963,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         ))}
       </div>
     )}
-    <button className="profile-save-button" type="button" onClick={() => setActiveSection('Notifications')}>Refresh Alerts</button>
+    <button className="profile-save-button" type="button" onClick={() => setAlertsRefreshKey((current) => current + 1)} disabled={alertsLoading}>Refresh Alerts</button>
   </div>
 ) : activeSection === 'System Information' ? (
   <div className="system-information-settings">
