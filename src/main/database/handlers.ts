@@ -698,13 +698,14 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
     const income = db
       .prepare(
         `
-      SELECT category, unit, price
+      SELECT id, category, unit, price
       FROM daily_transactions
       WHERE business_day_id = ?
       ORDER BY entry_order ASC
     `
       )
       .all(businessDay.id) as Array<{
+      id: number
       category: string
       unit: number | string
       price: number
@@ -713,13 +714,14 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
     const expenses = db
       .prepare(
         `
-      SELECT used_for AS usedFor, cost
+      SELECT id, used_for AS usedFor, cost
       FROM daily_expenses
       WHERE business_day_id = ?
       ORDER BY entry_order ASC
     `
       )
       .all(businessDay.id) as Array<{
+      id: number
       usedFor: string
       cost: number
     }>
@@ -1513,7 +1515,13 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         throw new Error('Expense description must be 1–500 characters')
       }
 
+      const id = item.id === undefined ? undefined : Number(item.id)
+      if (id !== undefined && (!Number.isSafeInteger(id) || id <= 0)) {
+        throw new Error('Invalid expense ID')
+      }
+
       return {
+        id,
         usedFor,
         cost: getNumber(item.cost, 'Cost')
       }
@@ -1540,20 +1548,18 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         throw new Error('This day contains recorded payment history. Daily accounting replacement is blocked to protect those immutable payment records.')
       }
 
-      db.prepare(
-        `
-        DELETE FROM daily_transactions
+      const existingIncome = db.prepare(`
+        SELECT id, category, unit, price
+        FROM daily_transactions
         WHERE business_day_id = ?
-      `
-      ).run(dayId)
+      `).all(dayId) as Array<{ id: number; category: string; unit: number; price: number }>
+      const incomeByCategory = new Map(existingIncome.map((item) => [item.category, item]))
 
-      db.prepare(
-        `
-        DELETE FROM daily_expenses
-        WHERE business_day_id = ?
-      `
-      ).run(dayId)
-
+      const updateIncome = db.prepare(`
+        UPDATE daily_transactions
+        SET unit = ?, price = ?
+        WHERE id = ? AND (unit IS NOT ? OR price IS NOT ?)
+      `)
       const insertIncome = db.prepare(`
         INSERT INTO daily_transactions
           (business_day_id, entry_order, category, unit, price)
@@ -1561,9 +1567,34 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       `)
 
       incomeItems.forEach((item, index) => {
-        insertIncome.run(dayId, index + 1, item.category, item.unit, item.price)
+        const existing = incomeByCategory.get(item.category)
+        if (existing) {
+          updateIncome.run(item.unit, item.price, existing.id, item.unit, item.price)
+        } else {
+          insertIncome.run(dayId, index + 1, item.category, item.unit, item.price)
+        }
       })
 
+      const existingExpenses = db.prepare(`
+        SELECT id FROM daily_expenses WHERE business_day_id = ?
+      `).all(dayId) as Array<{ id: number }>
+      const existingExpenseIds = new Set(existingExpenses.map((item) => item.id))
+      const submittedExpenseIds = expenseItems
+        .filter((item): item is typeof item & { id: number } => item.id !== undefined)
+        .map((item) => item.id)
+
+      if (new Set(submittedExpenseIds).size !== submittedExpenseIds.length) {
+        throw new Error('Duplicate expense IDs')
+      }
+      if (submittedExpenseIds.some((id) => !existingExpenseIds.has(id))) {
+        throw new Error('An expense does not belong to the selected day or no longer exists. Reload the record and try again.')
+      }
+
+      const updateExpense = db.prepare(`
+        UPDATE daily_expenses
+        SET used_for = ?, cost = ?
+        WHERE id = ? AND (used_for IS NOT ? OR cost IS NOT ?)
+      `)
       const insertExpense = db.prepare(`
         INSERT INTO daily_expenses
           (business_day_id, entry_order, used_for, cost)
@@ -1571,8 +1602,22 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       `)
 
       expenseItems.forEach((item, index) => {
-        insertExpense.run(dayId, index + 1, item.usedFor, item.cost)
+        if (item.id !== undefined) {
+          updateExpense.run(item.usedFor, item.cost, item.id, item.usedFor, item.cost)
+        } else {
+          insertExpense.run(dayId, index + 1, item.usedFor, item.cost)
+        }
       })
+
+      const deleteRemovedExpenses = db.prepare(`
+        DELETE FROM daily_expenses
+        WHERE business_day_id = ? AND id = ?
+      `)
+      for (const id of existingExpenseIds) {
+        if (!submittedExpenseIds.includes(id)) {
+          deleteRemovedExpenses.run(dayId, id)
+        }
+      }
 
       const totalIncome = incomeItems.reduce((sum, item) => sum + item.price, 0)
 
