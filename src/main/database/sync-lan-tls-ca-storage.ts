@@ -16,7 +16,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { join, parse, resolve, sep } from 'node:path'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 
 const FILE_NAME = 'lan-tls-ca.json'
@@ -113,12 +113,27 @@ function validateMaterial(
 }
 
 function safeDirectory(directory: string, platform: NodeJS.Platform): void {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const stat = lstatSync(directory)
-  if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    throw new Error('LAN TLS CA storage directory is not a safe directory.')
+  if (typeof directory !== 'string' || !directory.trim()) {
+    throw new Error('LAN TLS CA storage directory path is invalid.')
   }
-  if (platform !== 'win32') chmodSync(directory, 0o700)
+  const absoluteDirectory = resolve(directory)
+  const root = parse(absoluteDirectory).root
+  const segments = absoluteDirectory.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+
+  for (const segment of segments) {
+    current = join(current, segment)
+    try {
+      mkdirSync(current, { mode: 0o700 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    const stat = lstatSync(current)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new Error('LAN TLS CA storage path contains an unsafe directory or symbolic link.')
+    }
+    if (platform !== 'win32') chmodSync(current, 0o700)
+  }
 }
 
 function readEnvelope(filePath: string, deviceId: string, platform: NodeJS.Platform): StoredLanTlsCa | null {
