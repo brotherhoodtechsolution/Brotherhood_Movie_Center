@@ -120,6 +120,7 @@ export function registerDatabaseHandlers(): void {
 
     // Get General Settings
   ipcMain.handle('settings:get-general', () => {
+    requireRole('admin', 'manager', 'cashier')
     const rows = db
       .prepare('SELECT setting_key, setting_value FROM app_settings')
       .all() as { setting_key: string; setting_value: string }[]
@@ -131,6 +132,7 @@ export function registerDatabaseHandlers(): void {
 
   // Get Calendar & Regional Settings
 ipcMain.handle('settings:get-regional', () => {
+    requireRole('admin')
   const rows = db
     .prepare(`
       SELECT setting_key, setting_value
@@ -151,6 +153,7 @@ ipcMain.handle('settings:get-regional', () => {
 
 // Save Calendar & Regional Settings
 ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
+    requireRole('admin')
   const data = getObject(value)
 
   const allowedCalendar = ['Ethiopian']
@@ -193,6 +196,7 @@ ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
 
 // Get Excel & Documents Settings
 ipcMain.handle('settings:get-documents', () => {
+    requireRole('admin')
   console.log('GET DOCUMENT SETTINGS: handler called')
   const rows = db
     .prepare(`
@@ -214,6 +218,7 @@ ipcMain.handle('settings:get-documents', () => {
 
 // Save Excel & Documents Settings
 ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
+    requireRole('admin')
   console.log('SAVE DOCUMENT SETTINGS: handler called', value)
   const data = getObject(value)
 
@@ -253,6 +258,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Save General Settings
   ipcMain.handle('settings:save-general', (_event, value: unknown) => {
+    requireRole('admin')
     const data = getObject(value)
 
     if (
@@ -300,6 +306,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     // Create database backup
   ipcMain.handle('backup:create', async () => {
+    requireRole('admin')
     const defaultName = `BrotherHood_Backup_${new Date()
       .toISOString()
       .replace(/[:.]/g, '-')}.db`
@@ -326,6 +333,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     // Restore database from a backup
   ipcMain.handle('backup:restore', async () => {
+    requireRole('admin')
     const result = await dialog.showOpenDialog({
       title: 'Select Database Backup',
       properties: ['openFile'],
@@ -447,6 +455,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     // Select business logo
     ipcMain.handle('business:select-logo', async () => {
+    requireRole('admin')
       const result = await dialog.showOpenDialog({
         title: 'Select Business Logo',
         properties: ['openFile'],
@@ -470,6 +479,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     // Get business profile
   ipcMain.handle('business:get-profile', () => {
+    requireRole('admin')
     return db
       .prepare(`
         SELECT
@@ -487,6 +497,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     // Get business logo image
   ipcMain.handle('business:get-logo', async () => {
+    requireRole('admin', 'manager', 'cashier')
     const profile = db
       .prepare('SELECT logo_path AS logoPath FROM business_profile WHERE id = 1')
       .get() as { logoPath: string } | undefined
@@ -521,6 +532,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Save business profile
   ipcMain.handle('business:save-profile', (_event, rawData: unknown) => {
+    requireRole('admin')
     const data = getObject(rawData)
 
     const fields = [
@@ -573,6 +585,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get daily accounting record
   ipcMain.handle('accounting:get-daily', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -644,6 +657,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get dashboard statistics (all-time or selected Ethiopian date range)
   ipcMain.handle('dashboard:get-stats', (_event, rawData?: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     let dateFilter = ''
     const params: number[] = []
 
@@ -782,6 +796,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get the latest five income and expense records for the dashboard.
   ipcMain.handle('dashboard:get-recent-activity', () => {
+    requireRole('admin', 'manager', 'cashier')
     return db.prepare(`
       SELECT
         'income-' || daily_transactions.id AS id,
@@ -818,6 +833,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get all transactions
   ipcMain.handle('transactions:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
         `
@@ -847,6 +863,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Monthly accounting report
   ipcMain.handle('accounting:get-monthly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
 
     const year = Number(data.year)
@@ -948,6 +965,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get monthly Z-Report
   ipcMain.handle('reports:get-monthly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
     const month = Number(data.month)
@@ -1065,6 +1083,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get yearly Z-Report
   ipcMain.handle('reports:get-yearly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
 
@@ -1171,6 +1190,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Save a transaction
   ipcMain.handle('transactions:save', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -1217,7 +1237,9 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Retrieve outstanding customer bills.
-  ipcMain.handle('unpaid-bills:get-all', () => db.prepare(`
+  ipcMain.handle('unpaid-bills:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
+    return db.prepare(`
     SELECT t.id, t.customer_name AS customerName, t.category, t.unit, t.price,
       t.amount_paid AS amountPaid, (t.price - t.amount_paid) AS balance,
       b.ethiopian_year AS year, b.ethiopian_month AS month, b.ethiopian_day AS day
@@ -1226,10 +1248,12 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     WHERE t.price > t.amount_paid AND TRIM(t.customer_name) <> ''
     ORDER BY LOWER(TRIM(t.customer_name)), t.category,
       b.ethiopian_year, b.ethiopian_month, b.ethiopian_day
-  `).all())
+  `).all()
+  })
 
   // Record a payment and keep its history.
   ipcMain.handle('unpaid-bills:record-payment', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const id = Number(data.id)
     const amount = getNumber(data.amount, 'Payment amount')
@@ -1249,6 +1273,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Delete an individual income transaction
   ipcMain.handle('transactions:delete', (_event, rawId: unknown) => {
+    requireRole('admin', 'manager')
     const id = Number(rawId)
 
     if (!Number.isInteger(id) || id <= 0) {
@@ -1268,6 +1293,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Delete an individual expense
   ipcMain.handle('expenses:delete', (_event, rawId: unknown) => {
+    requireRole('admin', 'manager')
     const id = Number(rawId)
 
     if (!Number.isInteger(id) || id <= 0) {
@@ -1288,6 +1314,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Get all expenses
   ipcMain.handle('expenses:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
         `
@@ -1314,6 +1341,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Save an expense
   ipcMain.handle('expenses:save', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -1349,6 +1377,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
   // Save complete daily accounting record
   ipcMain.handle('accounting:save-daily', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
 

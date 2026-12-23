@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs'
 import { basename, extname } from 'path'
 import { readFile } from 'node:fs/promises'
 import { getDatabase } from '../database/connection'
+import { requireRole } from '../auth'
 
 const ethiopianMonths = [
   'Meskerem',
@@ -276,6 +277,7 @@ async function readExcelWorkbook(
 
 export function registerExcelHandlers(): void {
   ipcMain.handle('excel:import-preview', async () => {
+    requireRole('admin', 'manager')
     const result = await dialog.showOpenDialog({
       title: 'Select Brother Hood Excel Workbook',
       properties: ['openFile'],
@@ -321,6 +323,7 @@ export function registerExcelHandlers(): void {
   })
 
   ipcMain.handle('excel:import-confirm', () => {
+    requireRole('admin', 'manager')
     if (!pendingImport) {
       throw new Error('Please select and preview an Excel workbook first')
     }
@@ -431,6 +434,7 @@ export function registerExcelHandlers(): void {
 
   // Excel Export
   ipcMain.handle('excel:export', async (_event, year: unknown, month: unknown) => {
+    requireRole('admin', 'manager')
     if (
       !Number.isInteger(year) ||
       Number(year) < 1 ||

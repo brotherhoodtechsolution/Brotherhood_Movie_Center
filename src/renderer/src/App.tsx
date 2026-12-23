@@ -38,6 +38,12 @@ import {
 type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 
 
+const canAccessPage = (page: string, role: 'admin' | 'manager' | 'cashier'): boolean => {
+  if (role === 'admin') return true
+  if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings'].includes(page)
+  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills'].includes(page)
+}
+
 const navigation = [
   {
     title: 'MAIN MENU',
@@ -153,7 +159,7 @@ interface AppProps {
 }
 
 function App({ session, onLogout }: AppProps): React.JSX.Element {
-  const [activePage, setActivePage] = useState('Dashboard')
+  const [activePage, setActivePage] = useState(session.role === 'cashier' ? 'Income Management' : 'Dashboard')
   const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined)
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
 
@@ -226,7 +232,8 @@ useEffect(() => {
 
       if (
         typeof settings.startup_page === 'string' &&
-        allowedPages.includes(settings.startup_page)
+        allowedPages.includes(settings.startup_page) &&
+        canAccessPage(settings.startup_page, session.role)
       ) {
         setActivePage(settings.startup_page)
       }
@@ -398,7 +405,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         <div className="sidebar-divider" />
 
         <div className="navigation">
-          {navigation.map((group) => (
+          {navigation.map((group) => ({ ...group, items: group.items.filter((item) => canAccessPage(item.name, session.role)) })).filter((group) => group.items.length > 0).map((group) => (
             <div className="nav-group" key={group.title}>
               <p className="nav-heading">{group.title}</p>
 
