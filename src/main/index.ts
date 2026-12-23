@@ -171,7 +171,7 @@ function createWindow(): void {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   createSplashWindow()
 
   // Initialize the local SQLite database
@@ -183,7 +183,7 @@ app.whenReady().then(() => {
   // Keep the per-installation signing private key outside SQLite and backups.
   // If OS-backed encryption is unavailable, leave synchronization disabled.
   try {
-    const signingIdentity = ensureLocalDeviceSigningKey(
+    const signingIdentity = await ensureLocalDeviceSigningKey(
       database,
       safeStorage,
       join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
