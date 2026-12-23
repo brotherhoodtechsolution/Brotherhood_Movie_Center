@@ -30,6 +30,9 @@ export function withSyncApplyContext<T>(
     ).run()
 
     const result = apply()
+    if (result !== null && typeof result === 'object' && 'then' in result) {
+      throw new Error('Sync apply callback must be synchronous.')
+    }
 
     db.prepare(
       'UPDATE sync_apply_context SET active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
