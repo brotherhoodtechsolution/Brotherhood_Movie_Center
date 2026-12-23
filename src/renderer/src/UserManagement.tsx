@@ -72,7 +72,7 @@ export default function UserManagement(): React.JSX.Element {
     try {
       await window.api.updateUser({ id: user.id, role: nextRole, isActive })
       setMessage('Account updated.')
-      await loadUsers()
+      await loadManagementData()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to update account') }
     finally { setBusy(false) }
   }
