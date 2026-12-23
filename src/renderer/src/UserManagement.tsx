@@ -155,7 +155,7 @@ export default function UserManagement(): React.JSX.Element {
       </section>
       <section className="panel user-list-panel device-management-panel">
         <div className="user-section-heading"><ShieldCheck size={18} /><h3>Registered devices</h3><span>{devices.length} total</span></div>
-        <p className="user-empty-state">Review devices already registered on this computer. New-device pairing is not enabled from this screen yet.</p>
+        <p className="user-empty-state">Review devices registered on this computer. Use the pairing wizard below to add another computer; each side must approve its pending device.</p>
         {loading ? <p className="user-empty-state">Loading devices…</p> : devices.length === 0 ? (
           <p className="user-empty-state">No paired or registered devices.</p>
         ) : (
