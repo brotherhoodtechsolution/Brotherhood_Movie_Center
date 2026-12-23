@@ -4690,7 +4690,7 @@ button {
   overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 14px;
-  background: var(--card-bg);
+  background: var(--panel-bg);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
 }
 
