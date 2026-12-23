@@ -13,6 +13,7 @@ import { openingPaidBalanceMigration } from './010_opening_paid_balance'
 import { syncBootstrapManifestMigration } from './011_sync_bootstrap_manifest'
 import { deviceCredentialsMigration } from './012_device_credentials'
 import { manualOrdersMigration } from './013_manual_orders'
+import { lanTlsCaTrustMigration } from './014_lan_tls_ca_trust'
 
 export interface Migration {
   version: number
@@ -33,7 +34,8 @@ const migrations: Migration[] = [
   openingPaidBalanceMigration,
   syncBootstrapManifestMigration,
   deviceCredentialsMigration,
-  manualOrdersMigration
+  manualOrdersMigration,
+  lanTlsCaTrustMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
