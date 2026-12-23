@@ -280,17 +280,21 @@ export function acceptSyncPairingResponse(
     const sharedSecret = diffieHellman({ privateKey: offerState.privateKey, publicKey: sourcePublicKey })
     try {
       const keys = deriveKeys(sharedSecret, pairingCode, transcript)
-      verifyProof(keys.proofKey, 'source-proof:', transcript, response.proof)
-      const confirmation = {
-        offerId: offer.offerId,
-        proof: encodedProof(keys.proofKey, 'receiver-proof:', transcript)
+      try {
+        verifyProof(keys.proofKey, 'source-proof:', transcript, response.proof)
+        const confirmation = {
+          offerId: offer.offerId,
+          proof: encodedProof(keys.proofKey, 'receiver-proof:', transcript)
+        }
+        return {
+          confirmation,
+          state: { offerId: offer.offerId, transcript, ...keys, consumed: false }
+        }
+      } catch (error) {
+        keys.sessionKey.fill(0)
+        keys.proofKey.fill(0)
+        throw error
       }
-      return {
-        confirmation,
-        state: { offerId: offer.offerId, transcript, ...keys, consumed: false }
-      }
-    } catch (error) {
-      throw error
     } finally {
       sharedSecret.fill(0)
     }
