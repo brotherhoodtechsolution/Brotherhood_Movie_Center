@@ -181,6 +181,8 @@ function App({ session, onLogout }: AppProps): React.JSX.Element {
   })
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
 
   const [businessLogo, setBusinessLogo] = useState('')
 
@@ -481,11 +483,24 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               OFFLINE
             </div>
 
-            <button className="icon-button" aria-label="Search">
+            <button className="icon-button" aria-label="Search" title="Search pages" onClick={() => { setSearchQuery(''); setSearchOpen(true) }}>
               <Search size={19} />
             </button>
 
-            <button className="icon-button" aria-label="Notifications">
+            <button
+              className="icon-button"
+              aria-label="Notifications"
+              title="Business alerts"
+              onClick={() => {
+                if (session.role === 'admin') {
+                  setSettingsSection('Notifications')
+                  setActivePage('Settings')
+                } else {
+                  setSettingsSection(undefined)
+                  setActivePage('Unpaid Bills')
+                }
+              }}
+            >
               <Bell size={19} />
             </button>
 
@@ -499,6 +514,38 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             </button>
           </div>
         </header>
+
+        {searchOpen && (
+          <div className="dashboard-search-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
+            <section className="dashboard-search-dialog" role="dialog" aria-modal="true" aria-label="Search pages">
+              <div className="dashboard-search-input-wrap">
+                <Search size={18} />
+                <input
+                  autoFocus
+                  type="search"
+                  placeholder="Search pages..."
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Escape') setSearchOpen(false) }}
+                />
+                <button type="button" onClick={() => setSearchOpen(false)} aria-label="Close search">Esc</button>
+              </div>
+              <div className="dashboard-search-results">
+                {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((item) => (
+                  <button key={item.name} type="button" onClick={() => {
+                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : undefined)
+                    setActivePage(item.name === 'Backup & Restore' ? 'Settings' : item.name)
+                    setSearchOpen(false)
+                  }}>
+                    <span>{item.name}</span>
+                    <span>Open</span>
+                  </button>
+                ))}
+                {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && <p>No matching pages found.</p>}
+              </div>
+            </section>
+          </div>
+        )}
 
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
@@ -728,13 +775,11 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       <h3>Financial Performance</h3>
                       <p>Income and expenses overview</p>
                     </div>
-                    <button className="period-button">
-  {dateFrom.year === dateTo.year &&
-  dateFrom.month === dateTo.month
+                    <div className="period-button" aria-label="Selected chart period">
+  {dateFrom.year === dateTo.year && dateFrom.month === dateTo.month
     ? `${ethiopianMonths[dateFrom.month - 1]} ${dateFrom.year}`
     : 'Selected Period'}
-  <ChevronDown size={15} />
-</button>
+</div>
                   </div>
 
                   <div className="chart-placeholder">
@@ -800,7 +845,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       <h3>Recent Activity</h3>
                       <p>Latest business transactions</p>
                     </div>
-                    <button className="more-button">•••</button>
+
                   </div>
 
                   {recentActivity.length === 0 ? (
