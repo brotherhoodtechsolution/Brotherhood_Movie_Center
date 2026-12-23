@@ -6,6 +6,7 @@ import { approvePairedDevice } from './database/sync-pairing-approval'
 import { revokeDevice } from './database/sync-device-credentials'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { SyncPairingSessionManager } from './database/sync-pairing-session'
+import { LanKeyExchangeSessionManager } from './database/sync-lan-key-exchange-session'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -149,6 +150,9 @@ export function getCurrentSession(): AuthSession | null {
 export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter; syncStorageDirectory: string }): void {
   const db = getDatabase()
   const pairingSessions = new SyncPairingSessionManager(
+    db, options.safeStorage, options.syncStorageDirectory
+  )
+  const lanKeyExchanges = new LanKeyExchangeSessionManager(
     db, options.safeStorage, options.syncStorageDirectory
   )
 
@@ -317,6 +321,75 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const data = raw as Record<string, unknown>
     pairingSessions.cancel(data?.offerId as string)
+    return { success: true }
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:create-offer', () => {
+    requireRole('admin')
+    return lanKeyExchanges.createOffer()
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:create-response', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await lanKeyExchanges.createResponse(data?.offer as never)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-key-exchange-response-created', 'devices', ?)")
+      .run(actor.id, JSON.stringify({
+        peerDeviceId: result.peerDeviceId,
+        peerFingerprint: result.peerFingerprint
+      }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:accept-response', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await lanKeyExchanges.acceptResponse(
+      data?.exchangeId as string, data?.response as never
+    )
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-key-exchange-confirmation-created', 'devices', ?)")
+      .run(actor.id, JSON.stringify({
+        exchangeId: data?.exchangeId,
+        peerDeviceId: result.peerDeviceId,
+        peerFingerprint: result.peerFingerprint
+      }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:complete-response', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await lanKeyExchanges.completeResponse(
+      data?.exchangeId as string, data?.confirmation as never
+    )
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-transport-key-provisioned', 'devices', ?)")
+      .run(actor.id, JSON.stringify({
+        exchangeId: data?.exchangeId,
+        peerDeviceId: result.stored.peerDeviceId,
+        keyId: result.stored.keyId
+      }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:verify-acknowledgement', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await lanKeyExchanges.verifyAcknowledgement(
+      data?.exchangeId as string, data?.acknowledgement as never
+    )
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-transport-key-provisioned', 'devices', ?)")
+      .run(actor.id, JSON.stringify({
+        exchangeId: data?.exchangeId,
+        peerDeviceId: result.peerDeviceId,
+        keyId: result.keyId
+      }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-lan-key-exchange:cancel', (_event, raw: unknown) => {
+    requireRole('admin')
+    const data = raw as Record<string, unknown>
+    lanKeyExchanges.cancel(data?.exchangeId as string)
     return { success: true }
   })
 
