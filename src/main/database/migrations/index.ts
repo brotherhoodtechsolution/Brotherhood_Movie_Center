@@ -7,6 +7,7 @@ import { localSyncJournalMigration } from './004_local_sync_journal'
 import { immutableBillPaymentsMigration } from './005_immutable_bill_payments'
 import { durableSyncTombstonesMigration } from './006_durable_sync_tombstones'
 import { syncApplyContextMigration } from './007_sync_apply_context'
+import { genericSyncConflictsMigration } from './008_generic_sync_conflicts'
 
 export interface Migration {
   version: number
@@ -21,7 +22,8 @@ const migrations: Migration[] = [
   localSyncJournalMigration,
   immutableBillPaymentsMigration,
   durableSyncTombstonesMigration,
-  syncApplyContextMigration
+  syncApplyContextMigration,
+  genericSyncConflictsMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
