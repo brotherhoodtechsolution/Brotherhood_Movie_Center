@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { verifyDeviceMessageForCredential } from '../src/main/database/sync-device-key-storage.ts'
 import { lanTlsCaTrustMigration } from '../src/main/database/migrations/014_lan_tls_ca_trust.ts'
 import { createLanTlsCaAttestation } from '../src/main/database/sync-lan-tls-identity.ts'
 import {
@@ -94,6 +93,32 @@ test('LAN TLS CA trust rejects devices in bootstrap or recovery review and suppo
       () => revokeLanTlsCaTrust(db, approved.certificateSha256, 1, 'Repeated revoke'),
       /Only an active/
     )
+  } finally {
+    db.close()
+  }
+})
+
+
+test('LAN TLS CA trust rejects an attestation signed by a different device credential', async () => {
+  const registeredPair = generateKeyPairSync('ed25519')
+  const unregisteredPair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = registeredPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const db = database(publicKeyDerBase64)
+  try {
+    const attestation = await createLanTlsCaAttestation(
+      DEVICE_ID,
+      CA_CERTIFICATE,
+      async (message) => sign(
+        null,
+        Buffer.concat([Buffer.from('BMC-DEVICE-SIGNATURE-V1:'), Buffer.from(message)]),
+        unregisteredPair.privateKey
+      ).toString('base64url')
+    )
+    assert.throws(
+      () => approveAttestedLanTlsCa(db, attestation, 1),
+      /not signed by the claimed active device identity/
+    )
+    assert.equal(listActiveLanTlsCaTrust(db).length, 0)
   } finally {
     db.close()
   }
