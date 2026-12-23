@@ -157,6 +157,66 @@ test('local sync journal captures inserts, updates, deletes and payment events',
   }
 })
 
+test('outbox events and tombstones roll back with failed local transactions', () => {
+  const db = createDatabase()
+  try {
+    const device = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+    const initialSequence = db.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(device.setting_value) as { next_sequence: number }
+
+    const rollbackInsert = db.transaction(() => {
+      db.prepare(
+        'INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2019, 1, 1)'
+      ).run()
+      throw new Error('forced insert rollback')
+    })
+    assert.throws(() => rollbackInsert(), /forced insert rollback/)
+
+    const dayCount = db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }
+    const queueAfterRollback = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+    const sequenceAfterRollback = db.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(device.setting_value) as { next_sequence: number }
+    assert.equal(dayCount.count, 0)
+    assert.equal(queueAfterRollback.count, 0)
+    assert.equal(sequenceAfterRollback.next_sequence, initialSequence.next_sequence)
+
+    db.prepare(
+      'INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2019, 1, 1)'
+    ).run()
+    const day = db.prepare(
+      'SELECT id FROM business_days WHERE ethiopian_year = 2019 AND ethiopian_month = 1 AND ethiopian_day = 1'
+    ).get() as { id: number }
+    const expense = db.prepare(
+      "INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Rollback test', 5)"
+    ).run(day.id)
+    const expenseId = Number(expense.lastInsertRowid)
+    const queueBeforeDelete = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+
+    const rollbackDelete = db.transaction(() => {
+      db.prepare('DELETE FROM daily_expenses WHERE id = ?').run(expenseId)
+      throw new Error('forced delete rollback')
+    })
+    assert.throws(() => rollbackDelete(), /forced delete rollback/)
+
+    const retainedExpense = db.prepare(
+      'SELECT COUNT(*) AS count FROM daily_expenses WHERE id = ?'
+    ).get(expenseId) as { count: number }
+    const tombstoneCount = db.prepare(
+      "SELECT COUNT(*) AS count FROM sync_tombstones WHERE entity_type = 'expense'"
+    ).get() as { count: number }
+    const queueAfterDeleteRollback = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+    assert.equal(retainedExpense.count, 1)
+    assert.equal(tombstoneCount.count, 0)
+    assert.equal(queueAfterDeleteRollback.count, queueBeforeDelete.count)
+  } finally {
+    db.close()
+  }
+})
+
 test('legacy financial records receive stable IDs but are not silently queued as a bootstrap', () => {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
@@ -194,6 +254,7 @@ test('sync inbox deduplicates a received change and acknowledgements are idempot
     `)
     assert.equal(insertInbox.run('change-1', 'peer-1', 1).changes, 1)
     assert.equal(insertInbox.run('change-1', 'peer-1', 1).changes, 0)
+    assert.equal(insertInbox.run('different-change-id', 'peer-1', 1).changes, 0)
 
     const acknowledge = db.prepare(`
       INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id)
