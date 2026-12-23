@@ -1,6 +1,10 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 interface BrotherHoodAPI {
+  getAuthStatus: () => Promise<{ setupRequired: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } | null }>
+  setupAdmin: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
+  login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
+  logout: () => Promise<{ success: boolean }>
   getRecentActivity: () => Promise<unknown>
 
   getDashboardStats: (dateRange?: {

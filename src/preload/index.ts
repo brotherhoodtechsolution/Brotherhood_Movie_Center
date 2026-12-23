@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  getAuthStatus: () => ipcRenderer.invoke('auth:get-status'),
+  setupAdmin: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:setup-admin', data),
+  login: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:login', data),
+  logout: () => ipcRenderer.invoke('auth:logout'),
   getRecentActivity: () => ipcRenderer.invoke('dashboard:get-recent-activity'),
 
   getDashboardStats: (dateRange?: {

@@ -9,6 +9,7 @@ import { initializeDatabase } from './database/schema'
 import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
+import { registerAuthHandlers } from './auth'
 
 async function runAutomaticBackup(): Promise<void> {
   const database = getDatabase()
@@ -182,6 +183,9 @@ app.whenReady().then(() => {
       console.error('Automatic database backup failed:', error)
     })
   }, 60 * 60 * 1000)
+
+  // Register authentication before application data handlers.
+  registerAuthHandlers()
 
   // Register database communication handlers
   registerDatabaseHandlers()
