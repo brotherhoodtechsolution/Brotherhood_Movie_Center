@@ -951,3 +951,111 @@ test('incoming edits cannot silently change a transaction with payment history',
     db.close()
   }
 })
+
+
+test('incoming payment events keep the paid balance in sync with later transaction updates', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const daySyncId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const transactionSyncId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    registerSyncPeer(db, peerId)
+
+    const day = incomingDayChange()
+    assert.equal(applyIncomingSyncChange(db, day).status, 'applied')
+
+    const transaction: IncomingSyncChange = {
+      changeId: '66666666666646668666666666666666',
+      originDeviceId: peerId,
+      deviceSequence: 2,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionSyncId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: transactionSyncId,
+        version: 1,
+        businessDaySyncId: daySyncId,
+        entryOrder: 1,
+        category: 'copy',
+        unit: 1,
+        price: 40,
+        customerName: 'Customer',
+        amountPaid: 10
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, transaction).status, 'applied')
+
+    const firstPayment: IncomingSyncChange = {
+      changeId: '77777777777747778777777777777777',
+      originDeviceId: peerId,
+      deviceSequence: 3,
+      protocolVersion: 1,
+      entityType: 'bill_payment',
+      entitySyncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        version: 1,
+        transactionSyncId,
+        amount: 10,
+        paidAt: '2026-12-23 10:00:00'
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, firstPayment).status, 'applied')
+
+    const secondPayment: IncomingSyncChange = {
+      ...firstPayment,
+      changeId: '88888888888848888888888888888888',
+      deviceSequence: 4,
+      entitySyncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      payload: {
+        syncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        version: 1,
+        transactionSyncId,
+        amount: 5,
+        paidAt: '2026-12-23 11:00:00'
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, secondPayment).status, 'applied')
+
+    const transactionUpdate: IncomingSyncChange = {
+      changeId: '99999999999949998999999999999999',
+      originDeviceId: peerId,
+      deviceSequence: 5,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionSyncId,
+      operation: 'UPDATE',
+      entityVersion: 2,
+      payload: {
+        syncId: transactionSyncId,
+        version: 2,
+        businessDaySyncId: daySyncId,
+        entryOrder: 1,
+        category: 'copy',
+        unit: 1,
+        price: 40,
+        customerName: 'Customer',
+        amountPaid: 15
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, transactionUpdate).status, 'applied')
+
+    const local = db.prepare('SELECT amount_paid, version FROM daily_transactions WHERE sync_id = ?')
+      .get(transactionSyncId) as { amount_paid: number; version: number }
+    const payments = db.prepare('SELECT COUNT(*) AS count, SUM(amount) AS total FROM bill_payments WHERE transaction_id = (SELECT id FROM daily_transactions WHERE sync_id = ?)')
+      .get(transactionSyncId) as { count: number; total: number }
+    const conflicts = db.prepare('SELECT COUNT(*) AS count FROM sync_conflict_records').get() as { count: number }
+
+    assert.equal(local.amount_paid, 15)
+    assert.equal(local.version, 2)
+    assert.equal(payments.count, 2)
+    assert.equal(payments.total, 15)
+    assert.equal(conflicts.count, 0)
+  } finally {
+    db.close()
+  }
+})
