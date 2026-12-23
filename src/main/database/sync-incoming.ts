@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
-import { withSyncApplyContext } from './sync-apply-context'
+import { withSyncApplyContext } from './sync-apply-context.ts'
 
 export type SyncOperation = 'INSERT' | 'UPDATE' | 'DELETE'
 export type SyncEntityType =
