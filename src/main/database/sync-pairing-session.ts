@@ -217,6 +217,7 @@ export class SyncPairingSessionManager {
   async acceptResponse(
     offerId: string,
     response: AuthenticatedSyncPairingResponse,
+    confirmedFingerprint: string,
     now = Date.now()
   ): Promise<PairingConfirmationResult> {
     this.cleanupExpired(now)
@@ -229,6 +230,7 @@ export class SyncPairingSessionManager {
       const accepted = await acceptAuthenticatedSyncPairingResponse(
         this.db, this.safeStorage, this.storageDirectory, state, response, now, this.platform
       )
+      validateFingerprint(confirmedFingerprint, accepted.state.peerIdentity.keyFingerprint)
       this.confirmations.set(offerId, accepted.state)
       return {
         confirmation: accepted.confirmation,
@@ -237,6 +239,11 @@ export class SyncPairingSessionManager {
       }
     } catch (error) {
       clearOfferState(state)
+      const confirmation = this.confirmations.get(offerId)
+      if (confirmation) {
+        clearConfirmationState(confirmation)
+        this.confirmations.delete(offerId)
+      }
       throw error
     }
   }
