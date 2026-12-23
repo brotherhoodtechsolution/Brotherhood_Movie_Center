@@ -10,6 +10,7 @@ import {
   type KeyObject
 } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -45,6 +46,23 @@ export interface LocalDeviceKeyInfo {
 const KEY_FILE_NAME = 'device-signing-key.json'
 const MAX_ENVELOPE_BYTES = 16 * 1024
 
+async function assertSecureStorageAvailable(
+  safeStorage: SecureStorageAdapter,
+  platform: NodeJS.Platform
+): Promise<void> {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) {
+    throw new Error('OS-backed secure storage is unavailable. Device signing is disabled.')
+  }
+  if (platform === 'linux') {
+    const backend = safeStorage.getSelectedStorageBackend()
+    if (!['gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
+      throw new Error('The selected secure-storage backend is not sufficiently protected. Device signing is disabled.')
+    }
+  } else if (platform !== 'win32' && platform !== 'darwin') {
+    throw new Error('This operating system does not have a supported secure-storage provider.')
+  }
+}
+
 function getLocalDeviceId(db: Database.Database): string {
   const setting = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
@@ -75,6 +93,7 @@ function assertSafeDirectory(directory: string): void {
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
     throw new Error('Device key storage directory is not a safe directory.')
   }
+  if (process.platform !== 'win32') chmodSync(directory, 0o700)
 }
 
 function readEnvelope(filePath: string, deviceId: string): StoredDeviceKeyEnvelope | null {
@@ -83,6 +102,7 @@ function readEnvelope(filePath: string, deviceId: string): StoredDeviceKeyEnvelo
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_ENVELOPE_BYTES) {
     throw new Error('Stored device key file is not a valid regular file.')
   }
+  if (process.platform !== 'win32') chmodSync(filePath, 0o600)
   let parsed: unknown
   try {
     parsed = JSON.parse(readFileSync(filePath, 'utf8'))
@@ -235,17 +255,7 @@ export async function ensureLocalDeviceSigningKey(
   storageDirectory: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<LocalDeviceKeyInfo> {
-  if (!await safeStorage.isAsyncEncryptionAvailable()) {
-    throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
-  }
-  if (platform === 'linux') {
-    const backend = safeStorage.getSelectedStorageBackend()
-    if (!['gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
-      throw new Error('The selected secure-storage backend is not sufficiently protected. Device signing key was not created or saved.')
-    }
-  } else if (platform !== 'win32' && platform !== 'darwin') {
-    throw new Error('This operating system does not have a supported secure-storage provider.')
-  }
+  await assertSecureStorageAvailable(safeStorage, platform)
   const deviceId = getLocalDeviceId(db)
   assertSafeDirectory(storageDirectory)
   const filePath = join(storageDirectory, KEY_FILE_NAME)
@@ -297,11 +307,10 @@ export async function signLocalDeviceMessage(
   db: Database.Database,
   safeStorage: SecureStorageAdapter,
   storageDirectory: string,
-  message: Uint8Array
+  message: Uint8Array,
+  platform: NodeJS.Platform = process.platform
 ): Promise<string> {
-  if (!await safeStorage.isAsyncEncryptionAvailable()) {
-    throw new Error('OS-backed secure storage is unavailable.')
-  }
+  await assertSecureStorageAvailable(safeStorage, platform)
   const deviceId = getLocalDeviceId(db)
   const envelope = readEnvelope(join(storageDirectory, KEY_FILE_NAME), deviceId)
   if (!envelope) throw new Error('Local device signing key is missing; recovery review is required.')
