@@ -2023,7 +2023,7 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
     const offered = await receiver.createOffer(now)
     const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
-    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, '0'.repeat(64), now)
+    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, sourceIdentity.keyFingerprint, now)
 
     await assert.rejects(
       () => source.verifyConfirmation(
