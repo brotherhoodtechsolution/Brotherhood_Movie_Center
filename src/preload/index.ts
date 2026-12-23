@@ -2,6 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
   getAuthStatus: () => ipcRenderer.invoke('auth:get-status'),
+  reportActivity: () => ipcRenderer.invoke('auth:activity'),
+  unlock: (password: string) => ipcRenderer.invoke('auth:unlock', { password }),
+  getAutoLockSettings: () => ipcRenderer.invoke('auth:get-lock-settings'),
+  saveAutoLockSettings: (data: { enabled: boolean; minutes: number }) => ipcRenderer.invoke('auth:save-lock-settings', data),
+  onSessionLocked: (callback: () => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('auth:locked', listener)
+    return () => ipcRenderer.removeListener('auth:locked', listener)
+  },
   setupAdmin: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:setup-admin', data),
   login: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:login', data),
   logout: () => ipcRenderer.invoke('auth:logout'),

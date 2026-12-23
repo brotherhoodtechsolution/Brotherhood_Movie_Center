@@ -1,4 +1,5 @@
 import { registerSecureIpcHandler } from './ipc-security'
+import { BrowserWindow } from 'electron'
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { getDatabase } from './database/connection'
 
@@ -11,6 +12,9 @@ export interface AuthSession {
 }
 
 let currentSession: AuthSession | null = null
+let sessionLocked = false
+let inactivityTimer: ReturnType<typeof setTimeout> | null = null
+const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
 const failedLoginTimes: number[] = []
 const MAX_LOGIN_ATTEMPTS = 10
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
@@ -68,6 +72,37 @@ function enforceLoginLimit(): void {
 }
 
 
+function getAutoLockSettings(): { enabled: boolean; minutes: number } {
+  const rows = getDatabase().prepare(`
+    SELECT setting_key AS key, setting_value AS value FROM app_settings
+    WHERE setting_key IN ('auto_lock_enabled', 'auto_lock_minutes')
+  `).all() as { key: string; value: string }[]
+  const settings = new Map(rows.map((row) => [row.key, row.value]))
+  const minutes = Number(settings.get('auto_lock_minutes') || 5)
+  return { enabled: settings.get('auto_lock_enabled') !== 'false', minutes: AUTO_LOCK_MINUTES.includes(minutes as (typeof AUTO_LOCK_MINUTES)[number]) ? minutes : 5 }
+}
+
+function clearInactivityTimer(): void {
+  if (inactivityTimer) clearTimeout(inactivityTimer)
+  inactivityTimer = null
+}
+
+function lockCurrentSession(): void {
+  if (!currentSession || sessionLocked) return
+  clearInactivityTimer()
+  sessionLocked = true
+  getDatabase().prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'auto-lock', 'users', ?, 'Application locked after inactivity')").run(currentSession.id, currentSession.id)
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send('auth:locked')
+  }
+}
+
+function resetInactivityTimer(): void {
+  clearInactivityTimer()
+  if (!currentSession || sessionLocked) return
+  const settings = getAutoLockSettings()
+  if (settings.enabled) inactivityTimer = setTimeout(lockCurrentSession, settings.minutes * 60 * 1000)
+}
 function refreshCurrentSession(): AuthSession | null {
   if (!currentSession) return null
   const account = getDatabase().prepare(`
@@ -76,7 +111,9 @@ function refreshCurrentSession(): AuthSession | null {
   `).get(currentSession.id) as { role: UserRole; isActive: number } | undefined
 
   if (!account || account.isActive !== 1) {
+    clearInactivityTimer()
     currentSession = null
+    sessionLocked = false
     return null
   }
 
@@ -87,6 +124,7 @@ function refreshCurrentSession(): AuthSession | null {
 export function requireRole(...allowedRoles: UserRole[]): AuthSession {
   const session = refreshCurrentSession()
   if (!session) throw new Error('Your session has expired. Please sign in again.')
+  if (sessionLocked) throw new Error('The application is locked. Unlock it to continue.')
   if (!allowedRoles.includes(session.role)) {
     throw new Error('You do not have permission to perform this action')
   }
@@ -109,7 +147,8 @@ export function registerAuthHandlers(): void {
 
   registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
-    return { setupRequired: result.count === 0, session: refreshCurrentSession() }
+    const session = refreshCurrentSession()
+    return { setupRequired: result.count === 0, session, locked: Boolean(session && sessionLocked) }
   })
 
   registerSecureIpcHandler('auth:setup-admin', (_event, raw: unknown) => {
@@ -123,8 +162,57 @@ export function registerAuthHandlers(): void {
       VALUES (?, ?, 'admin', 'admin', 1)
     `).run(username, hashPassword(password))
     currentSession = { id: Number(result.lastInsertRowid), username, role: 'admin' }
+    sessionLocked = false
+    resetInactivityTimer()
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'setup', 'users', ?, 'Initial administrator account created')").run(currentSession.id, currentSession.id)
     return { success: true, session: currentSession }
+  })
+
+  registerSecureIpcHandler('auth:activity', () => {
+    const session = refreshCurrentSession()
+    if (session && !sessionLocked) resetInactivityTimer()
+    return { success: true, locked: Boolean(session && sessionLocked) }
+  })
+
+  registerSecureIpcHandler('auth:unlock', (_event, raw: unknown) => {
+    const session = refreshCurrentSession()
+    if (!session) throw new Error('Your session has expired. Please sign in again.')
+    const data = raw as Record<string, unknown>
+    const password = validatePassword(data?.password)
+    const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?').get(session.id) as { passwordHash: string } | undefined
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      recordFailedLogin()
+      enforceLoginLimit()
+      throw new Error('Incorrect password. Please try again.')
+    }
+    failedLoginTimes.length = 0
+    sessionLocked = false
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'unlock', 'users', ?, 'User unlocked the application')").run(session.id, session.id)
+    resetInactivityTimer()
+    return { success: true }
+  })
+
+  registerSecureIpcHandler('auth:get-lock-settings', () => {
+    requireRole('admin')
+    return getAutoLockSettings()
+  })
+
+  registerSecureIpcHandler('auth:save-lock-settings', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    if (typeof data?.enabled !== 'boolean') throw new Error('Choose whether automatic locking is enabled')
+    const minutes = Number(data?.minutes)
+    if (!AUTO_LOCK_MINUTES.includes(minutes as (typeof AUTO_LOCK_MINUTES)[number])) throw new Error('Choose a valid inactivity period')
+    const save = db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP
+    `)
+    save.run('auto_lock_enabled', String(data.enabled))
+    save.run('auto_lock_minutes', String(minutes))
+    const details = 'Automatic lock ' + (data.enabled ? 'enabled' : 'disabled') + '; timeout: ' + minutes + ' minutes'
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'security-settings', 'app_settings', NULL, ?)").run(actor.id, details)
+    resetInactivityTimer()
+    return { success: true, enabled: data.enabled, minutes }
   })
 
   registerSecureIpcHandler('auth:login', (_event, raw: unknown) => {
@@ -146,6 +234,8 @@ export function registerAuthHandlers(): void {
 
     failedLoginTimes.length = 0
     currentSession = { id: user.id, username: user.username, role: user.role }
+    sessionLocked = false
+    resetInactivityTimer()
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'login', 'users', ?)").run(user.id, user.id)
     return { success: true, session: currentSession }
   })
@@ -228,6 +318,8 @@ export function registerAuthHandlers(): void {
   })
 
 registerSecureIpcHandler('auth:logout', () => {
+    clearInactivityTimer()
+    sessionLocked = false
     if (currentSession) {
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'logout', 'users', ?)").run(currentSession.id, currentSession.id)
     }

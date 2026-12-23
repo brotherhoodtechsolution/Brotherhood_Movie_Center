@@ -74,6 +74,12 @@ function Settings({ theme, onThemeChange, initialSection }: SettingsProps): Reac
   const [passwordSaving, setPasswordSaving] = useState(false)
   const [passwordMessage, setPasswordMessage] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const [autoLockEnabled, setAutoLockEnabled] = useState(true)
+  const [autoLockMinutes, setAutoLockMinutes] = useState(5)
+  const [autoLockLoading, setAutoLockLoading] = useState(false)
+  const [autoLockSaving, setAutoLockSaving] = useState(false)
+  const [autoLockMessage, setAutoLockMessage] = useState('')
+  const [autoLockError, setAutoLockError] = useState('')
 
   const [generalSettings, setGeneralSettings] = useState({
   confirmDelete: true,
@@ -112,7 +118,7 @@ const [alertsError, setAlertsError] = useState('')
 const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
 
 
-  useEffect(() => {
+function () { [native code] }  useEffect(() => {
     if (activeSection !== 'Notifications') return
     let active = true
     setAlertsLoading(true)
@@ -224,6 +230,19 @@ useEffect(() => {
   void loadGeneralSettings()
 }, [])
 
+const handleSaveAutoLockSettings = async (): Promise<void> => {
+  setAutoLockSaving(true)
+  setAutoLockMessage('')
+  setAutoLockError('')
+  try {
+    await window.api.saveAutoLockSettings({ enabled: autoLockEnabled, minutes: autoLockMinutes })
+    setAutoLockMessage('Automatic application lock settings saved successfully.')
+  } catch (error) {
+    setAutoLockError(error instanceof Error ? error.message : 'Failed to save automatic lock settings.')
+  } finally {
+    setAutoLockSaving(false)
+  }
+}
     const handleSaveBusinessProfile = async (): Promise<void> => {
     setProfileSaving(true)
     setProfileMessage('')
@@ -801,7 +820,33 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <h4>Automatic Application Lock</h4>
         <p>Automatically lock the application after inactivity.</p>
       </div>
-      <span className="security-status">Coming soon</span>
+      <span className="security-status">{autoLockEnabled ? 'Enabled' : 'Disabled'}</span>
+    </div>
+    <div className="security-lock-controls">
+      {autoLockLoading ? <p>Loading automatic lock settings...</p> : (
+        <>
+          <label className="security-lock-toggle">
+            <input type="checkbox" checked={autoLockEnabled} onChange={(event) => setAutoLockEnabled(event.target.checked)} />
+            <span>Enable automatic locking when the application is inactive</span>
+          </label>
+          <label className="security-lock-timeout">
+            Lock after
+            <select value={autoLockMinutes} onChange={(event) => setAutoLockMinutes(Number(event.target.value))} disabled={!autoLockEnabled}>
+              <option value={1}>1 minute</option>
+              <option value={5}>5 minutes</option>
+              <option value={10}>10 minutes</option>
+              <option value={15}>15 minutes</option>
+              <option value={30}>30 minutes</option>
+            </select>
+            of inactivity
+          </label>
+          <button className="profile-save-button" type="button" onClick={() => void handleSaveAutoLockSettings()} disabled={autoLockSaving || autoLockLoading}>
+            {autoLockSaving ? 'Saving...' : 'Save Lock Settings'}
+          </button>
+        </>
+      )}
+      {autoLockError && <p className="database-error" role="alert">{autoLockError}</p>}
+      {autoLockMessage && <p className="user-success-message" role="status">{autoLockMessage}</p>}
     </div>
 
     <div className="security-setting-item">

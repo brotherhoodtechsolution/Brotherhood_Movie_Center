@@ -4879,3 +4879,15 @@ button {
   color: var(--text-secondary);
   font-size: 12px;
 }
+
+
+/* Automatic application lock overlay and settings */
+.auth-lock-overlay { position: fixed; z-index: 3000; inset: 0; overflow: auto; background: #07111d; }
+.auth-lock-overlay .auth-screen { min-height: 100vh; width: 100%; }
+.security-lock-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding: 17px 20px; border: 1px solid var(--border-color, #e5e7eb); border-radius: 9px; background: var(--panel-bg); }
+.security-lock-toggle, .security-lock-timeout { display: inline-flex; align-items: center; gap: 9px; color: var(--text-primary); font-size: 12px; }
+.security-lock-toggle input { width: 16px; height: 16px; accent-color: var(--accent-color); }
+.security-lock-timeout select { min-width: 125px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--input-bg); color: var(--text-primary); font: inherit; }
+.security-lock-timeout select:disabled { opacity: .5; }
+.security-lock-controls .profile-save-button { margin-left: auto; }
+@media (max-width: 600px) { .security-lock-controls { align-items: flex-start; flex-direction: column; } .security-lock-controls .profile-save-button { margin-left: 0; } }
