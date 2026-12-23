@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
@@ -82,5 +82,30 @@ test('LAN TLS CA storage rejects an invalid device identity', async () => {
     )
   } finally {
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('LAN TLS CA storage rejects a symbolic-link ancestor directory', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-lan-ca-link-'))
+  const realDirectory = join(root, 'real')
+  const linkedDirectory = join(root, 'linked')
+  try {
+    mkdirSync(realDirectory)
+    try {
+      symlinkSync(realDirectory, linkedDirectory, 'dir')
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'EACCES' || code === 'ENOTSUP') {
+        t.skip('The current operating system does not permit creating directory symbolic links.')
+        return
+      }
+      throw error
+    }
+    await assert.rejects(
+      () => loadLanTlsCaMaterial(storage(), join(linkedDirectory, 'secure-sync'), DEVICE_ID, 'win32'),
+      /unsafe directory or symbolic link/
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
