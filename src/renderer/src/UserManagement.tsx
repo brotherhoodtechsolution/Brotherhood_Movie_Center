@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { KeyRound, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react'
 import DevicePairingPanel from './DevicePairingPanel'
+import LanKeyExchangePanel from './LanKeyExchangePanel'
 
 type Role = 'admin' | 'manager' | 'cashier'
 interface UserRow { id: number; username: string; role: Role; isActive: number; createdAt: string }
@@ -174,6 +175,7 @@ export default function UserManagement(): React.JSX.Element {
         )}
       </section>
       <DevicePairingPanel onRefresh={loadManagementData} />
+      <LanKeyExchangePanel />
       {resetId !== null && <div className="user-modal-backdrop"><form className="user-reset-modal" onSubmit={(event) => void resetPassword(event)}><h3>Reset account password</h3><p>Set a new password for {users.find((user) => user.id === resetId)?.username ?? 'this account'}.</p><label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={6} maxLength={128} required autoFocus /></label><div><button type="button" onClick={() => setResetId(null)} disabled={busy}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>Save password</button></div></form></div>}
     </div>
   )
