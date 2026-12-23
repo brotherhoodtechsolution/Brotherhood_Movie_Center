@@ -37,7 +37,6 @@ function UnpaidBills(): React.JSX.Element {
   const [refresh, setRefresh] = useState(0)
 
   const loadBills = useCallback(async (): Promise<void> => {
-    setLoading(true)
     try {
       const result = await window.api.getUnpaidBills()
       setBills(Array.isArray(result) ? result as UnpaidBill[] : [])

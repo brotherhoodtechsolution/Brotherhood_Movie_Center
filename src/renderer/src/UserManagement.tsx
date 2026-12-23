@@ -23,7 +23,6 @@ export default function UserManagement(): React.JSX.Element {
   const [newPassword, setNewPassword] = useState('')
 
   const loadUsers = useCallback(async (): Promise<void> => {
-    setLoading(true)
     try { setUsers(await window.api.getUsers()); setError('') }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to load accounts') }
     finally { setLoading(false) }
@@ -68,7 +67,7 @@ export default function UserManagement(): React.JSX.Element {
       <section className="user-management-intro">
         <ShieldCheck size={25} />
         <div><h2>User accounts & permissions</h2><p>Administrator access is required to manage accounts and roles.</p></div>
-        <button className="user-refresh-button" onClick={() => void loadUsers()} disabled={loading}><RefreshCw size={15} /> Refresh</button>
+        <button className="user-refresh-button" onClick={() => { setLoading(true); void loadUsers() }} disabled={loading}><RefreshCw size={15} /> Refresh</button>
       </section>
       <section className="panel user-create-panel">
         <div className="user-section-heading"><Plus size={18} /><h3>Create account</h3></div>
