@@ -51,7 +51,7 @@ test('LAN TLS CA trust requires administrator approval and binds the active devi
       CA_CERTIFICATE,
       async (message) => sign(null, message, pair.privateKey).toString('base64url')
     )
-    const verifier = (deviceId: string, message: Uint8Array, signature: string) =>
+    const verifier = (deviceId: string, message: Uint8Array, signature: string): boolean =>
       deviceId === DEVICE_ID && verify(null, message, pair.publicKey, Buffer.from(signature, 'base64url'))
 
     assert.throws(
@@ -80,7 +80,7 @@ test('LAN TLS CA trust rejects devices in bootstrap or recovery review and suppo
       CA_CERTIFICATE,
       async (message) => sign(null, message, pair.privateKey).toString('base64url')
     )
-    const verifier = (_deviceId: string, message: Uint8Array, signature: string) =>
+    const verifier = (_deviceId: string, message: Uint8Array, signature: string): boolean =>
       verify(null, message, pair.publicKey, Buffer.from(signature, 'base64url'))
 
     db.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id = ?').run('recovery_required', DEVICE_ID)
