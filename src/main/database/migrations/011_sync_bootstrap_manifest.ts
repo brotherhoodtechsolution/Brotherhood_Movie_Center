@@ -9,6 +9,7 @@ export const syncBootstrapManifestMigration: Migration = {
       CREATE TABLE IF NOT EXISTS sync_bootstrap_imports (
         snapshot_id TEXT PRIMARY KEY,
         source_device_id TEXT NOT NULL,
+        source_last_sequence INTEGER NOT NULL CHECK (source_last_sequence >= 0),
         content_sha256 TEXT NOT NULL,
         imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         imported_business_days INTEGER NOT NULL,
