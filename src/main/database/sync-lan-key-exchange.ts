@@ -96,6 +96,13 @@ export interface LanKeyExchangeConfirmationState {
   consumed: boolean
 }
 
+function assertExactKeys(value: unknown, keys: string[], label: string): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).sort().join(',') !== [...keys].sort().join(',')) {
+    throw new Error(label + ' has an invalid message shape.')
+  }
+}
+
 function assertIdentity(value: unknown, label: string): asserts value is LanKeyExchangeIdentity {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(label + ' identity is invalid.')
@@ -169,6 +176,10 @@ function transcriptDigest(offer: LanKeyExchangeOffer, response: LanKeyExchangeRe
 }
 
 function validateOffer(offer: LanKeyExchangeOffer, now: number): void {
+  assertExactKeys(offer, [
+    'version', 'exchangeId', 'createdAt', 'expiresAt', 'initiator',
+    'ephemeralPublicKey', 'nonce', 'signature'
+  ], 'LAN key exchange offer')
   if (!offer || typeof offer !== 'object' || offer.version !== PROTOCOL_VERSION ||
       !UUID_PATTERN.test(offer.exchangeId) || !Number.isSafeInteger(offer.createdAt) ||
       !Number.isSafeInteger(offer.expiresAt) || offer.expiresAt <= offer.createdAt ||
@@ -186,6 +197,10 @@ function validateOffer(offer: LanKeyExchangeOffer, now: number): void {
 }
 
 function validateResponse(response: LanKeyExchangeResponse, offer: LanKeyExchangeOffer, now: number): void {
+  assertExactKeys(response, [
+    'version', 'exchangeId', 'createdAt', 'responder',
+    'ephemeralPublicKey', 'nonce', 'offerDigest', 'signature'
+  ], 'LAN key exchange response')
   if (!response || typeof response !== 'object' || response.version !== PROTOCOL_VERSION ||
       response.exchangeId !== offer.exchangeId || !Number.isSafeInteger(response.createdAt) ||
       response.createdAt < offer.createdAt - MAX_CLOCK_SKEW_MS ||
@@ -382,6 +397,10 @@ export async function completeLanKeyExchangeResponse(
   validateOffer(state.offer, now)
   validateResponse(state.response, state.offer, now)
   const digest = digestHex(state.offer, state.response)
+  assertExactKeys(confirmation, [
+    'version', 'exchangeId', 'transcriptDigest', 'initiatorDeviceId',
+    'responderDeviceId', 'signature'
+  ], 'LAN key exchange confirmation')
   if (!confirmation || confirmation.version !== PROTOCOL_VERSION ||
       confirmation.exchangeId !== state.offer.exchangeId ||
       confirmation.transcriptDigest !== digest ||
@@ -441,6 +460,10 @@ export function verifyLanKeyExchangeAcknowledgement(
   validateOffer(state.offer, now)
   validateResponse(state.response, state.offer, now)
   const digest = digestHex(state.offer, state.response)
+  assertExactKeys(acknowledgement, [
+    'version', 'exchangeId', 'transcriptDigest', 'responderDeviceId',
+    'initiatorDeviceId', 'signature'
+  ], 'LAN key exchange acknowledgement')
   if (!acknowledgement || acknowledgement.version !== PROTOCOL_VERSION ||
       acknowledgement.exchangeId !== state.offer.exchangeId ||
       acknowledgement.transcriptDigest !== digest ||
