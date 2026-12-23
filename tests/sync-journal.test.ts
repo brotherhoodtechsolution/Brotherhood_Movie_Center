@@ -1787,6 +1787,44 @@ test('authenticated pairing rejects an altered identity proof without releasing 
 })
 
 
+
+test('authenticated pairing expires and clears the handshake before releasing a session key', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-expiry-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const now = 1_800_000_000_000
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId, now, 30_000
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId, now
+    )
+    const accepted = await acceptAuthenticatedSyncPairingResponse(
+      receiverDb, storage, receiverDirectory, offered.state, responded.response, now
+    )
+    await assert.rejects(
+      () => verifyAuthenticatedSyncPairingConfirmation(
+        sourceDb, storage, sourceDirectory, responded.state, accepted.confirmation, now + 30_001
+      ),
+      /expired/
+    )
+    assert.equal(responded.state.responseState.consumed, true)
+    assert.equal(responded.state.responseState.sessionKey.every((byte) => byte === 0), true)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
 test('device signatures verify on another database and fail after tampering or revocation', async () => {
   const sourceDb = createDatabase()
   const receiverDb = createDatabase()
