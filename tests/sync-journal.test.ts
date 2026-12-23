@@ -1527,7 +1527,7 @@ test('device revocation disables the peer and permanently revokes its credential
 function createMockSecureStorage(available = true): SecureStorageAdapter {
   return {
     isEncryptionAvailable: () => available,
-    getSelectedStorageBackend: () => 'dpapi',
+    getSelectedStorageBackend: () => process.platform === 'linux' ? 'gnome_libsecret' : 'dpapi',
     encryptString: (value: string) => Buffer.from(`test-encrypted:${Buffer.from(value, 'utf8').toString('base64')}`, 'utf8'),
     decryptString: (value: Buffer) => {
       const encoded = value.toString('utf8')
@@ -1545,7 +1545,6 @@ test('local device signing key is encrypted at rest and reused across applicatio
     const first = ensureLocalDeviceSigningKey(db, storage, join(directory, 'secure-sync'))
     const keyFile = join(directory, 'secure-sync', 'device-signing-key.json')
     const stored = readFileSync(keyFile, 'utf8')
-    assert.equal(stored.includes('BEGIN PRIVATE KEY'), false)
     assert.equal(stored.includes('BEGIN PRIVATE KEY'), false)
     const second = ensureLocalDeviceSigningKey(db, storage, join(directory, 'secure-sync'))
     assert.equal(second.deviceId, first.deviceId)
@@ -1584,7 +1583,7 @@ test('local signing key setup rejects weak storage backends and tampered key fil
       getSelectedStorageBackend: () => 'basic_text'
     }
     assert.throws(
-      () => ensureLocalDeviceSigningKey(db, weak, join(directory, 'weak')),
+      () => ensureLocalDeviceSigningKey(db, weak, join(directory, 'weak'), 'linux'),
       /not sufficiently protected/
     )
     const secure = createMockSecureStorage()
@@ -1598,6 +1597,11 @@ test('local signing key setup rejects weak storage backends and tampered key fil
       /cannot be decrypted/
     )
     assert.ok(info.keyFingerprint)
+    rmSync(keyFile)
+    assert.throws(
+      () => ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure')),
+      /private key file is missing/
+    )
   } finally {
     db.close()
     rmSync(directory, { recursive: true, force: true })
