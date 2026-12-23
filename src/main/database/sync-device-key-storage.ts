@@ -21,10 +21,10 @@ import {
 import { join } from 'node:path'
 
 export interface SecureStorageAdapter {
-  isEncryptionAvailable(): boolean
+  isAsyncEncryptionAvailable(): Promise<boolean>
   getSelectedStorageBackend(): string
-  encryptString(value: string): Promise<Buffer>
-  decryptString(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>
+  encryptStringAsync(value: string): Promise<Buffer>
+  decryptStringAsync(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>
 }
 
 interface StoredDeviceKeyEnvelope {
@@ -111,7 +111,7 @@ async function createEncryptedEnvelope(
 ): Promise<StoredDeviceKeyEnvelope> {
   const pair = generateKeyPairSync('ed25519')
   const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
-  const encrypted = await safeStorage.encryptString(privateKeyPem)
+  const encrypted = await safeStorage.encryptStringAsync(privateKeyPem)
   if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
     throw new Error('Secure storage did not return encrypted key data.')
   }
@@ -129,7 +129,7 @@ async function decryptAndValidatePrivateKey(
 ): Promise<{ privateKey: KeyObject; rotatedCiphertext?: string }> {
   let decrypted: { result: string; shouldReEncrypt: boolean }
   try {
-    decrypted = await safeStorage.decryptString(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
+    decrypted = await safeStorage.decryptStringAsync(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
   } catch {
     throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.')
   }
@@ -235,7 +235,7 @@ export async function ensureLocalDeviceSigningKey(
   storageDirectory: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<LocalDeviceKeyInfo> {
-  if (!await safeStorage.isEncryptionAvailable()) {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) {
     throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
   }
   if (platform === 'linux') {
