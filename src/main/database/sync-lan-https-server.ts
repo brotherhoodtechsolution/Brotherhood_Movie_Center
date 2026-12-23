@@ -139,8 +139,16 @@ export async function startLanMutualTlsServer(options: LanHttpsServerOptions): P
         return
       }
       const peerCertificate = socket.getPeerCertificate()
-      if (!peerCertificate || !peerCertificate.raw || !peerCertificate.fingerprint256 ||
-          !options.authorizePeer(peerCertificate)) {
+      let peerApproved = false
+      if (peerCertificate?.raw && peerCertificate.fingerprint256) {
+        try {
+          peerApproved = options.authorizePeer(peerCertificate)
+        } catch {
+          // A registry/storage failure must reject the peer without escaping the request handler.
+          peerApproved = false
+        }
+      }
+      if (!peerApproved) {
         sendJson(response, 403, { error: 'peer_not_approved' })
         return
       }
