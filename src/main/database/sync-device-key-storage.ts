@@ -227,7 +227,7 @@ export function ensureLocalDeviceSigningKey(
     throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
   }
   const backend = safeStorage.getSelectedStorageBackend()
-  if (!['DPAPI', 'Keychain', 'gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
+  if (!['dpapi', 'keychain_access', 'gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
     throw new Error('The selected secure-storage backend is not sufficiently protected. Device signing key was not created or saved.')
   }
   const deviceId = getLocalDeviceId(db)
