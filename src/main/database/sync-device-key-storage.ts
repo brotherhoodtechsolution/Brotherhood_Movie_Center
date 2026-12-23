@@ -305,6 +305,16 @@ export async function signLocalDeviceMessage(
   const deviceId = getLocalDeviceId(db)
   const envelope = readEnvelope(join(storageDirectory, KEY_FILE_NAME), deviceId)
   if (!envelope) throw new Error('Local device signing key is missing; recovery review is required.')
+  const parsedPublicKey = validatePublicKey(envelope.publicKeyDerBase64)
+  const credential = db.prepare(`
+    SELECT c.key_fingerprint_sha256
+    FROM device_credentials c
+    INNER JOIN devices d ON d.id = c.device_id
+    WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+  `).get(deviceId) as { key_fingerprint_sha256: string } | undefined
+  if (!credential || credential.key_fingerprint_sha256 !== parsedPublicKey.fingerprint) {
+    throw new Error('Local device signing credential is not active or does not match its private key.')
+  }
   const loaded = await decryptAndValidatePrivateKey(envelope, safeStorage)
   if (loaded.rotatedCiphertext) {
     persistEnvelope(storageDirectory, {
@@ -349,20 +359,21 @@ export function verifyDeviceMessage(
   }
   try {
     const row = db.prepare(`
-      SELECT c.public_key_der_base64
+      SELECT c.public_key_der_base64, c.key_fingerprint_sha256, c.credential_id
       FROM device_credentials c
       INNER JOIN devices d ON d.id = c.device_id
       WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
       LIMIT 1
     `).get(deviceId) as { public_key_der_base64: string } | undefined
     if (!row) return false
-    const publicKey = validatePublicKey(row.public_key_der_base64).key
-    const valid = cryptoVerify(null, payload, publicKey, signature)
+    const parsedPublicKey = validatePublicKey(row.public_key_der_base64)
+    if (parsedPublicKey.fingerprint !== row.key_fingerprint_sha256) return false
+    const valid = cryptoVerify(null, payload, parsedPublicKey.key, signature)
     if (valid) {
       db.prepare(`
         UPDATE device_credentials SET last_authenticated_at = ?
-        WHERE device_id = ? AND status = 'active'
-      `).run(now, deviceId)
+        WHERE credential_id = ? AND status = 'active'
+      `).run(now, row.credential_id)
     }
     return valid
   } catch {
