@@ -148,7 +148,7 @@ async function decryptAndValidatePrivateKey(
     throw new Error('Stored device public and private keys do not match.')
   }
   if (!decrypted.shouldReEncrypt) return { privateKey }
-  const encrypted = await safeStorage.encryptString(decrypted.result)
+  const encrypted = await safeStorage.encryptStringAsync(decrypted.result)
   if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
     throw new Error('Secure storage could not rotate the encrypted device key.')
   }
