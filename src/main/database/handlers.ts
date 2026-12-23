@@ -408,11 +408,13 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       }
       validateBackupSchema(restoredDb)
 
-      // Restart the application to reload all records
+      // Relaunch only after the restore IPC response has had time to return.
+      // Use app.quit() so Electron performs its normal shutdown lifecycle
+      // (including before-quit database cleanup) before the new process starts.
       setTimeout(() => {
         app.relaunch()
-        app.exit(0)
-      }, 1000)
+        app.quit()
+      }, 1500)
 
       return {
         canceled: false,
