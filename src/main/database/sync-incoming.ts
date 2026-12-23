@@ -272,7 +272,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
       if (!parent) throw new Error('Incoming transaction references an unknown business day.')
       const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredNumber(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), optionalNumber(p, 'openingPaidBalance'), change.entitySyncId, version]
       if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid, opening_paid_balance, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
-      else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 8), version, existing!.id)
+      else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, opening_paid_balance = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 8), version, existing!.id)
       break
     }
     case 'expense': {
