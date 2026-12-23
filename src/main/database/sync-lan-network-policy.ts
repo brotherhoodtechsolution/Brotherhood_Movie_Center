@@ -13,7 +13,7 @@ export interface LanBindSelection {
   family: 'IPv4'
 }
 
-type InterfaceMap = Record<string, readonly NetworkInterfaceInfo[] | null>
+type InterfaceMap = Record<string, readonly NetworkInterfaceInfo[] | null | undefined>
 
 /**
  * LAN binding is deliberately opt-in: callers must name one interface and one
@@ -40,8 +40,7 @@ export function selectPrivateLanBindAddress(
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168)
 
-  if (!isPrivate || a === 127 || a === 169 && b === 254 ||
-      a === 0 || a >= 224 || octets.every((part) => part === 255)) {
+  if (!isPrivate) {
     throw new Error('LAN binding requires a private unicast IPv4 address; public and special-use addresses are blocked.')
   }
 
