@@ -1161,6 +1161,41 @@ test('incoming payments add to a legacy opening balance without double-counting 
   }
 })
 
+test('opening-balance migration preserves legacy balances without emitting sync changes', () => {
+  const db = new Database(':memory:')
+  db.pragma('foreign_keys = ON')
+  initializeDatabase(db)
+  const migrations = [
+    syncFoundationMigration, unpaidBillsMigration, userRolesMigration,
+    localSyncJournalMigration, immutableBillPaymentsMigration,
+    durableSyncTombstonesMigration, syncApplyContextMigration,
+    genericSyncConflictsMigration, syncInboxFingerprintMigration
+  ]
+  for (const migration of migrations) migration.up(db)
+
+  try {
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 3)').run()
+    const day = db.prepare('SELECT id FROM business_days WHERE ethiopian_year = 2018 AND ethiopian_month = 1 AND ethiopian_day = 3').get() as { id: number }
+    db.prepare(`
+      INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+      VALUES (?, 1, 'copy', 1, 30, 'Legacy customer', 30)
+    `).run(day.id)
+    db.prepare('DELETE FROM sync_queue').run()
+    db.prepare('UPDATE sync_device_counters SET next_sequence = 0').run()
+
+    const before = db.prepare('SELECT id, version FROM daily_transactions WHERE business_day_id = ?').get(day.id) as { id: number; version: number }
+    openingPaidBalanceMigration.up(db)
+
+    const after = db.prepare('SELECT amount_paid, opening_paid_balance, version FROM daily_transactions WHERE id = ?').get(before.id) as { amount_paid: number; opening_paid_balance: number; version: number }
+    assert.equal(after.amount_paid, 30)
+    assert.equal(after.opening_paid_balance, 30)
+    assert.equal(after.version, before.version)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
+  } finally {
+    db.close()
+  }
+})
+
 test('legacy-style income inserts retain their paid amount as an opening balance', () => {
   const db = createDatabase()
   try {
