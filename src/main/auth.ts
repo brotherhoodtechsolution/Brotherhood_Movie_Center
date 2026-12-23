@@ -68,12 +68,29 @@ function enforceLoginLimit(): void {
 }
 
 
+function refreshCurrentSession(): AuthSession | null {
+  if (!currentSession) return null
+  const account = getDatabase().prepare(`
+    SELECT app_role AS role, is_active AS isActive
+    FROM users WHERE id = ?
+  `).get(currentSession.id) as { role: UserRole; isActive: number } | undefined
+
+  if (!account || account.isActive !== 1) {
+    currentSession = null
+    return null
+  }
+
+  currentSession = { ...currentSession, role: account.role }
+  return currentSession
+}
+
 export function requireRole(...allowedRoles: UserRole[]): AuthSession {
-  if (!currentSession) throw new Error('Please sign in to continue')
-  if (!allowedRoles.includes(currentSession.role)) {
+  const session = refreshCurrentSession()
+  if (!session) throw new Error('Your session has expired. Please sign in again.')
+  if (!allowedRoles.includes(session.role)) {
     throw new Error('You do not have permission to perform this action')
   }
-  return currentSession
+  return session
 }
 
 function validateRole(value: unknown): UserRole {
@@ -92,7 +109,7 @@ export function registerAuthHandlers(): void {
 
   ipcMain.handle('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
-    return { setupRequired: result.count === 0, session: currentSession }
+    return { setupRequired: result.count === 0, session: refreshCurrentSession() }
   })
 
   ipcMain.handle('auth:setup-admin', (_event, raw: unknown) => {
