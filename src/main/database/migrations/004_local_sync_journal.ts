@@ -58,7 +58,6 @@ function addInsertTrigger(
   db: Database.Database,
   table: string,
   entityType: string,
-  syncId: string,
   version: string,
   payload: string
 ): void {
@@ -197,7 +196,7 @@ export const localSyncJournalMigration: Migration = {
 
     // Business-day changes are captured for stable parent references.
     addInsertTrigger(
-      db, 'business_days', 'business_day', 'NEW.sync_id', 'NEW.version',
+      db, 'business_days', 'business_day', 'NEW.version',
       `json_object('syncId', NEW.sync_id, 'ethiopianYear', NEW.ethiopian_year,
         'ethiopianMonth', NEW.ethiopian_month, 'ethiopianDay', NEW.ethiopian_day,
         'gregorianDate', NEW.gregorian_date, 'version', NEW.version)`
@@ -217,7 +216,7 @@ export const localSyncJournalMigration: Migration = {
 
     // Income records reference their business day by UUID, never by local row ID.
     addInsertTrigger(
-      db, 'daily_transactions', 'transaction', 'NEW.sync_id', 'NEW.version',
+      db, 'daily_transactions', 'transaction', 'NEW.version',
       `json_object('syncId', NEW.sync_id,
         'businessDaySyncId', (SELECT sync_id FROM business_days WHERE id = NEW.business_day_id),
         'entryOrder', NEW.entry_order, 'category', NEW.category, 'unit', NEW.unit,
@@ -241,7 +240,7 @@ export const localSyncJournalMigration: Migration = {
 
     // Expenses use the same UUID-based parent relationship and tombstone protocol.
     addInsertTrigger(
-      db, 'daily_expenses', 'expense', 'NEW.sync_id', 'NEW.version',
+      db, 'daily_expenses', 'expense', 'NEW.version',
       `json_object('syncId', NEW.sync_id,
         'businessDaySyncId', (SELECT sync_id FROM business_days WHERE id = NEW.business_day_id),
         'entryOrder', NEW.entry_order, 'usedFor', NEW.used_for,
