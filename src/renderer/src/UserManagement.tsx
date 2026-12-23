@@ -53,7 +53,7 @@ export default function UserManagement(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    void loadManagementData()
+    void Promise.resolve().then(loadManagementData)
   }, [loadManagementData])
 
   const createUser = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
