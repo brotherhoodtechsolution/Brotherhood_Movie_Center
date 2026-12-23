@@ -2164,14 +2164,16 @@ test('approved devices exchange and store matching LAN transport keys without ex
     const localA = await ensureLocalDeviceSigningKey(dbA, storageA, pathA)
     const localB = await ensureLocalDeviceSigningKey(dbB, storageB, pathB)
 
+    dbA.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Device B', 'active')").run(localB.deviceId)
+    dbB.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Device A', 'active')").run(localA.deviceId)
+    dbA.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localB.deviceId)
+    dbB.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localA.deviceId)
     const peerA = registerDeviceCredential(dbB, localA.deviceId, localA.publicKeyDerBase64)
     const peerB = registerDeviceCredential(dbA, localB.deviceId, localB.publicKeyDerBase64)
     activateDeviceCredential(dbA, peerB.credentialId)
     activateDeviceCredential(dbB, peerA.credentialId)
     dbA.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localB.deviceId)
     dbB.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localA.deviceId)
-    dbA.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localB.deviceId)
-    dbB.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localA.deviceId)
 
     const managerA = new LanKeyExchangeSessionManager(dbA, storageA, pathA)
     const managerB = new LanKeyExchangeSessionManager(dbB, storageB, pathB)
