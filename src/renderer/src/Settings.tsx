@@ -121,10 +121,10 @@ const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
   useEffect(() => {
     if (activeSection !== 'Security & Privacy') return
     let active = true
-    setAutoLockError('')
     window.api.getAutoLockSettings()
       .then((settings) => {
         if (!active) return
+        setAutoLockError('')
         setAutoLockEnabled(settings.enabled)
         setAutoLockMinutes(settings.minutes)
       })
@@ -137,10 +137,10 @@ const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
   useEffect(() => {
     if (activeSection !== 'Notifications') return
     let active = true
-    setAlertsError('')
     window.api.getUnpaidBills()
       .then((result) => {
         if (!active) return
+        setAlertsError('')
         setOutstandingAlerts(Array.isArray(result) ? result as OutstandingBillAlert[] : [])
       })
       .catch((error: unknown) => {
