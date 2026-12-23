@@ -129,7 +129,19 @@ function assertEncoded(value: unknown, length: number, label: string): Buffer {
 }
 
 function publicKeyFromBase64(value: string): KeyObject {
-  const der = assertEncoded(value, 44, 'Ephemeral public key')
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new Error('Ephemeral public key encoding is invalid.')
+  }
+  const encoded = Buffer.from(value, 'base64url')
+  if (encoded.toString('base64url') !== value ||
+      (encoded.length !== 32 && encoded.length !== 44)) {
+    encoded.fill(0)
+    throw new Error('Ephemeral public key encoding is invalid.')
+  }
+  const der = encoded.length === 32
+    ? Buffer.concat([Buffer.from('302a300506032b656e032100', 'hex'), encoded])
+    : Buffer.from(encoded)
+  encoded.fill(0)
   try {
     const key = createPublicKey({ key: der, format: 'der', type: 'spki' })
     if (key.asymmetricKeyType !== 'x25519') throw new Error('wrong key type')
