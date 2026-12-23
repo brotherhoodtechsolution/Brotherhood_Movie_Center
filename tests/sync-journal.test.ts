@@ -716,8 +716,10 @@ test('incoming version conflicts are recorded without overwriting local financia
       }
     })
     registerSyncPeer(db, change.originDeviceId)
-    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version) VALUES (2018, 2, 3, ?, 1)')
-      .run(change.entitySyncId)
+    withSyncApplyContext(db, () => {
+      db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version) VALUES (2018, 2, 3, ?, 1)')
+        .run(change.entitySyncId)
+    })
 
     const result = applyIncomingSyncChange(db, change)
     const local = db.prepare('SELECT version, ethiopian_year FROM business_days WHERE sync_id = ?')
