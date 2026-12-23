@@ -10,6 +10,7 @@ import { immutableBillPaymentsMigration } from '../src/main/database/migrations/
 import { durableSyncTombstonesMigration } from '../src/main/database/migrations/006_durable_sync_tombstones.ts'
 import { syncApplyContextMigration } from '../src/main/database/migrations/007_sync_apply_context.ts'
 import { genericSyncConflictsMigration } from '../src/main/database/migrations/008_generic_sync_conflicts.ts'
+import { syncInboxFingerprintMigration } from '../src/main/database/migrations/009_sync_inbox_fingerprint.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
@@ -19,7 +20,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1058,4 +1059,48 @@ test('incoming payment events keep the paid balance in sync with later transacti
   } finally {
     db.close()
   }
+})
+
+test('incoming retry with a reused change ID but altered payload is rejected', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange()
+    registerSyncPeer(db, change.originDeviceId)
+    assert.equal(applyIncomingSyncChange(db, change).status, 'applied')
+    const altered = { ...change, payload: { ...change.payload, ethiopianDay: 4 } }
+    assert.throws(() => applyIncomingSyncChange(db, altered), /reused with different content/)
+    const day = db.prepare('SELECT ethiopian_day FROM business_days WHERE sync_id = ?').get(change.entitySyncId) as { ethiopian_day: number }
+    assert.equal(day.ethiopian_day, 3)
+  } finally { db.close() }
+})
+
+test('incoming sync rejects invalid calendar and financial values before writing inbox state', () => {
+  const base = incomingDayChange()
+  const invalid: IncomingSyncChange[] = [
+    { ...base, payload: { ...base.payload, ethiopianMonth: 14 } },
+    { ...base, payload: { ...base.payload, ethiopianMonth: 13, ethiopianDay: 7 } },
+    { ...base, entityType: 'transaction', entitySyncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', payload: { syncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, category: 'copy', unit: 1, price: -1, customerName: 'Test', amountPaid: 0 } },
+    { ...base, entityType: 'transaction', entitySyncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', payload: { syncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, category: 'copy', unit: 1, price: 10, customerName: 'Test', amountPaid: 11 } },
+    { ...base, entityType: 'expense', entitySyncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', payload: { syncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, usedFor: 'Test', cost: -1 } }
+  ]
+  const errors = [/Invalid Ethiopian business-day date/, /Invalid Ethiopian business-day date/, /must not be negative/, /cannot exceed price/, /must not be negative/]
+  invalid.forEach((change, i) => {
+    const db = createDatabase()
+    try {
+      registerSyncPeer(db, change.originDeviceId)
+      assert.throws(() => applyIncomingSyncChange(db, change), errors[i])
+      assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_inbox').get() as { count: number }).count, 0)
+    } finally { db.close() }
+  })
+})
+
+test('incoming changes from inactive peers are rejected without inbox writes', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange()
+    registerSyncPeer(db, change.originDeviceId)
+    db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").run(change.originDeviceId)
+    assert.throws(() => applyIncomingSyncChange(db, change), /unknown or inactive device/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_inbox').get() as { count: number }).count, 0)
+  } finally { db.close() }
 })
