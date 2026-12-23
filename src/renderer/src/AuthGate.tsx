@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Clapperboard, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { Cpu, LockKeyhole, ShieldCheck } from 'lucide-react'
 
 type UserRole = 'admin' | 'manager' | 'cashier'
 interface AuthSession { id: number; username: string; role: UserRole }
@@ -67,13 +67,13 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
   return (
     <div className="auth-screen">
       <div className="auth-card">
-        <div className="auth-brand-mark"><Clapperboard size={30} /></div>
+        <div className="auth-brand-mark"><Cpu size={30} /></div>
         <p className="auth-eyebrow">BROTHERHOOD TECH SOLUTION</p>
         <h1>{setupRequired ? 'Set up your administrator' : 'Welcome back'}</h1>
         <p className="auth-description">
           {setupRequired
             ? 'Create the first administrator account to secure this local system.'
-            : 'Sign in to continue to Brother Hood Movie Center.'}
+            : 'Sign in to continue to Brotherhood Tech Solution.'}
         </p>
         {!ready ? (
           <div className="auth-loading">Checking secure sign-in…</div>
