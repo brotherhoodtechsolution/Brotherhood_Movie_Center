@@ -25,8 +25,8 @@ function normalizeUsername(value: unknown): string {
 }
 
 function validatePassword(value: unknown): string {
-  if (typeof value !== 'string' || value.length < 10 || value.length > 128) {
-    throw new Error('Password must be between 10 and 128 characters')
+  if (typeof value !== 'string' || value.length < 6 || value.length > 128) {
+    throw new Error('Password must be between 6 and 128 characters')
   }
   return value
 }
