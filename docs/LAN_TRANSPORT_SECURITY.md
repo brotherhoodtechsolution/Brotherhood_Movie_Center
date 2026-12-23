@@ -74,3 +74,12 @@ The standalone `sync-lan-key-exchange.ts` protocol now defines a separate four-m
 The exchange binds both device UUIDs, credential IDs, public-key fingerprints, ephemeral public keys, nonces, expiry, and the complete transcript. The derived 32-byte secret is returned only to trusted main-process callers; callers must pass it directly to the OS-encrypted peer-key vault and clear their buffer. It must never be sent to renderer IPC, logs, SQLite, backups, Drive, Telegram, or source control.
 
 **Current implementation boundary:** this commit adds and tests the cryptographic protocol primitives only. It does not yet connect the protocol to the pairing/device-management UI, administrator approval IPC, the encrypted key vault, or a network transport. It does not enable LAN synchronization. Main-process orchestration must re-check both local and peer approval/credential state before every exchange stage and immediately before persisting keys; session state must be memory-only, bounded, single-use, and expire within three minutes.
+
+
+## Main-process exchange orchestration
+
+`sync-lan-key-exchange-session.ts` now coordinates the four protocol messages entirely in the Electron main process. Each stage reads the current local/peer device row and active Ed25519 credential from SQLite; it rejects pending, revoked, bootstrap-review, recovery-review, and other non-ready states. Peer signatures are verified against the exact currently active credential, not merely a supplied device ID.
+
+The coordinator bounds active sessions, expires them after three minutes, makes each exchange single-use, and clears derived secret buffers on success and failure. The responder writes its encrypted peer-key entry before sending the final acknowledgement. The initiator writes its copy only after verifying that acknowledgement. The secret never crosses the IPC boundary; only the exchange message and a non-secret storage result are intended for the admin UI.
+
+The session manager is currently a tested main-process service but is not yet registered with IPC or surfaced in the renderer. Both devices must already have approved each other before an exchange can start. A successful exchange only provisions encrypted directional keys; it does not start a listener or transmit business records.
