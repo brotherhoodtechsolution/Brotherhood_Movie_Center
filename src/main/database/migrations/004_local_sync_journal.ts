@@ -62,11 +62,22 @@ function addInsertTrigger(
   version: string,
   payload: string
 ): void {
+  const generatedUuid = `lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' ||
+    lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' ||
+    lower(hex(randomblob(6)))`
+  const stableId = `(SELECT sync_id FROM "${table}" WHERE id = NEW.id)`
+  const stablePayload = payload.replaceAll('NEW.sync_id', stableId)
+
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS "trg_sync_${table}_insert"
     AFTER INSERT ON "${table}"
     BEGIN
-      ${enqueueSql(entityType, syncId, 'INSERT', version, payload)}
+      UPDATE "${table}"
+      SET sync_id = COALESCE(sync_id, ${generatedUuid}),
+          updated_at = COALESCE(updated_at, CURRENT_TIMESTAMP)
+      WHERE id = NEW.id;
+
+      ${enqueueSql(entityType, stableId, 'INSERT', version, stablePayload)}
     END;
   `)
 }
@@ -81,7 +92,7 @@ function addUpdateTrigger(
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS "trg_sync_${table}_update"
     AFTER UPDATE ON "${table}"
-    WHEN NEW.version = OLD.version
+    WHEN NEW.version = OLD.version AND OLD.sync_id IS NOT NULL
     BEGIN
       UPDATE "${table}"
       SET version = OLD.version + 1, updated_at = CURRENT_TIMESTAMP
