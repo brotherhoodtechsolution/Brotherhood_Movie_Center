@@ -55,21 +55,24 @@ export function approveAttestedLanTlsCa(
   if (db.prepare('SELECT 1 FROM device_tls_ca_trust WHERE certificate_sha256 = ?').get(verified.certificateSha256)) {
     throw new Error('This LAN TLS CA fingerprint has already been registered; rotation requires a new CA.')
   }
-  db.prepare(`
-    INSERT INTO device_tls_ca_trust (
-      certificate_sha256, device_id, credential_id, certificate_pem,
-      status, approved_by_user_id, approved_at
-    ) VALUES (?, ?, ?, ?, 'active', ?, ?)
-  `).run(verified.certificateSha256, verified.deviceId, credential.credential_id,
-    verified.certificatePem, approvedByUserId, now)
-  db.prepare(`
-    INSERT INTO audit_logs(user_id, action, entity, details, created_at)
-    VALUES (?, 'lan-tls-ca-approved', 'device_tls_ca_trust', ?, ?)
-  `).run(approvedByUserId, JSON.stringify({
-    deviceId: verified.deviceId,
-    credentialId: credential.credential_id,
-    certificateSha256: verified.certificateSha256
-  }), now)
+  const persistApproval = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO device_tls_ca_trust (
+        certificate_sha256, device_id, credential_id, certificate_pem,
+        status, approved_by_user_id, approved_at
+      ) VALUES (?, ?, ?, ?, 'active', ?, ?)
+    `).run(verified.certificateSha256, verified.deviceId, credential.credential_id,
+      verified.certificatePem, approvedByUserId, now)
+    db.prepare(`
+      INSERT INTO audit_logs(user_id, action, entity, details, created_at)
+      VALUES (?, 'lan-tls-ca-approved', 'device_tls_ca_trust', ?, ?)
+    `).run(approvedByUserId, JSON.stringify({
+      deviceId: verified.deviceId,
+      credentialId: credential.credential_id,
+      certificateSha256: verified.certificateSha256
+    }), now)
+  })
+  persistApproval()
   return {
     deviceId: verified.deviceId,
     certificateSha256: verified.certificateSha256,
