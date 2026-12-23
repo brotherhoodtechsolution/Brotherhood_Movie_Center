@@ -42,9 +42,21 @@ The timestamp window limits stale traffic but is not a substitute for the durabl
 ## Not implemented yet — do not enable a listener
 
 - The existing manual pairing manager deliberately discards its ephemeral session key after identity exchange. It does not provision or persist the pairing secret or directional transport keys.
-- A safe per-peer key lifecycle is still required: store derived directional keys only using OS-backed safeStorage, define rotation/re-pair behavior, and ensure revocation immediately disables key use. Do not put these keys in SQLite backups, Drive, or source control.
+- `src/main/database/sync-lan-key-storage.ts` now provides a main-process storage primitive for pairwise directional keys. It encrypts the complete peer-key vault with Electron safeStorage, keeps it outside SQLite/backups, binds each entry to the local device, peer UUID, active credential ID and SHA-256 fingerprint, replaces old keys on rotation, and refuses to load keys unless both devices and the exact peer credential are active and their sync states are `idle` or `synced`. Revocation and bootstrap/recovery review therefore block key retrieval immediately, even before encrypted-file cleanup. The local encrypted entry can also be explicitly removed. This module is not wired to IPC or a transport.
 - HTTPS server/client certificate provisioning and mutual TLS are not implemented. The encrypted frame is an additional application-layer protection, not a replacement for TLS.
 - No interface-selection UI, private-address validation, bind restrictions, firewall guidance, rate limiting, bounded streaming parser, listener lifecycle, retry loop, acknowledgement sender, or transport status UI exists.
 - No conflict-resolution or post-restore recovery workflow is complete. Devices in `pending_approval`, `bootstrap_review_required`, or `recovery_required` must not exchange business data.
 
 Do not bind to `0.0.0.0`, a public interface, or expose a port to the internet. A LAN listener must remain disabled until key provisioning, mutual TLS, interface binding, authorization, replay handling, backpressure, and two-computer acceptance tests are implemented.
+
+
+## Pairwise key vault primitive
+
+The local-only `sync-lan-key-storage.ts` module adds:
+- OS-backed safeStorage encryption for `lan-transport-keys.json` in the dedicated secure-sync directory; no plaintext key material is written to SQLite, backup files, Drive, Telegram, or source control.
+- Separate HKDF-derived outgoing and incoming AES-256-GCM keys, bound to the ordered sender/recipient device IDs.
+- Vault entries bound to the exact approved peer credential ID and public-key fingerprint. A credential replacement makes the old entry unusable.
+- Strict gates requiring both local and peer devices to be active, their active Ed25519 credentials to exist, and both sync states to be `idle` or `synced`. Pending approval, revocation, bootstrap review, recovery review, and other states fail closed.
+- Re-provisioning replaces the prior entry for that peer; explicit local encrypted-entry removal is available. Database revocation blocks retrieval immediately even if the encrypted entry has not yet been removed.
+
+**Important limitation:** the current pairing wizard still discards its temporary session key and does not deliver a long-lived pairwise secret. The new vault accepts a 32-byte shared secret only as an internal main-process input; it does not generate, export, transfer, or expose that secret. There is no IPC or UI entry point. A separate post-approval authenticated provisioning/rotation handshake is required before these functions can be called safely in the application.
