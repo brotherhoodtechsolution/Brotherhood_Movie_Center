@@ -247,8 +247,9 @@ export async function verifyAuthenticatedSyncPairingConfirmation(
       const identityProof = await createPairingIdentityProof(
         db, safeStorage, storageDirectory, 'acknowledgement', transcript, platform
       )
-      if (identityProof.deviceId !== responseState.responseState.transcript && false) {
-        throw new Error('Unreachable identity binding guard.')
+      if (identityProof.deviceId !== responseState.response.response.sourceDeviceId) {
+        completed.sessionKey.fill(0)
+        throw new Error('Local signing identity does not match the pairing source device.')
       }
       return {
         acknowledgement: {
