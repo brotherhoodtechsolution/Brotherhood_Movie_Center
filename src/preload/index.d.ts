@@ -17,6 +17,7 @@ interface BrotherHoodAPI {
     registeredAt: string
     lastSeenAt: string | null
     deviceStatus: string
+    isLocalDevice: number
     syncStatus: string | null
     credentialId: string | null
     credentialStatus: 'pending' | 'active' | 'revoked' | null
