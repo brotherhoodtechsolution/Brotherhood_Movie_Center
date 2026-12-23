@@ -23,21 +23,21 @@ function guardExistingSyncTriggers(db: Database.Database): void {
 
   for (const trigger of triggers) {
     let guardedSql = trigger.sql
-    const whenMatch = guardedSql.match(/\\n(\\s*)WHEN ([\\s\\S]*?)\\n(\\s*)BEGIN/i)
+    const whenMatch = guardedSql.match(/\n(\\s*)WHEN ([\\s\\S]*?)\n(\\s*)BEGIN/i)
 
     if (whenMatch) {
       guardedSql = guardedSql.replace(
         whenMatch[0],
-        \`\\n\${whenMatch[1]}WHEN (\${whenMatch[2]}) AND \${contextGuard}\\n\${whenMatch[3]}BEGIN\`
+        \`\n\${whenMatch[1]}WHEN (\${whenMatch[2]}) AND \${contextGuard}\n\${whenMatch[3]}BEGIN\`
       )
     } else {
-      const beginMatch = guardedSql.match(/\\n(\\s*)BEGIN/i)
+      const beginMatch = guardedSql.match(/\n(\\s*)BEGIN/i)
       if (!beginMatch) {
         throw new Error(\`Cannot add sync apply guard to trigger: \${trigger.name}\`)
       }
       guardedSql = guardedSql.replace(
         beginMatch[0],
-        \`\\n\${beginMatch[1]}WHEN \${contextGuard}\\n\${beginMatch[1]}BEGIN\`
+        \`\n\${beginMatch[1]}WHEN \${contextGuard}\n\${beginMatch[1]}BEGIN\`
       )
     }
 
