@@ -128,11 +128,11 @@ export function verifyPairingIdentityProof(
   value: unknown,
   expectedStage: PairingIdentityStage,
   transcript: Uint8Array,
-  expectedDeviceId?: string
+  expectedDeviceId: string
 ): boolean {
+  if (typeof expectedDeviceId !== 'string' || !DEVICE_ID_PATTERN.test(expectedDeviceId)) return false
   const proof = parseProof(value)
-  if (!proof || proof.stage !== expectedStage ||
-      (expectedDeviceId !== undefined && proof.deviceId !== expectedDeviceId)) return false
+  if (!proof || proof.stage !== expectedStage || proof.deviceId !== expectedDeviceId) return false
   let transcriptBytes: Buffer
   try {
     transcriptBytes = validateTranscript(transcript)
@@ -176,9 +176,8 @@ export function verifyRegisteredPairingIdentityProof(
   expectedStage: PairingIdentityStage,
   transcript: Uint8Array
 ): boolean {
-  if (!verifyPairingIdentityProof(value, expectedStage, transcript)) return false
   const proof = parseProof(value)
-  if (!proof) return false
+  if (!proof || !verifyPairingIdentityProof(value, expectedStage, transcript, proof.deviceId)) return false
   const credential = db.prepare(`
     SELECT key_fingerprint_sha256
     FROM device_credentials
