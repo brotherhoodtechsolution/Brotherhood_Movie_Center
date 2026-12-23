@@ -9,6 +9,7 @@ import YearManagement from './YearManagement'
 import ExcelImportExport from './ExcelImportExport'
 import SettingsPage from './Settings'
 import UserManagement from './UserManagement'
+import OrdersPage from './Orders'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -31,7 +32,8 @@ import {
   Clock,
   Menu,
   X,
-  MonitorPlay
+  MonitorPlay,
+  ShoppingBag
 } from 'lucide-react'
 
 
@@ -51,7 +53,8 @@ const navigation = [
       { name: 'Dashboard', icon: LayoutDashboard },
       { name: 'Year Management', icon: CalendarDays },
       { name: 'Monthly Accounting', icon: Calendar },
-      { name: 'Daily Accounting', icon: BookOpen }
+      { name: 'Daily Accounting', icon: BookOpen },
+      { name: 'Orders', icon: ShoppingBag }
     ]
   },
   {
@@ -548,7 +551,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
 
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
-          {activePage === 'Year Management' ? (
+          {activePage === 'Orders' ? (
+            <OrdersPage username={session.username} />
+          ) : activePage === 'Year Management' ? (
             <YearManagement />
           ) : activePage === 'Daily Accounting' ? (
             <DailyAccounting onSaved={() => setRefreshKey((previous) => previous + 1)} />
