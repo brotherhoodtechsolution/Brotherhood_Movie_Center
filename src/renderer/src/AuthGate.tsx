@@ -85,14 +85,14 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
               pattern="[A-Za-z0-9._-]+" placeholder="Enter username" disabled={busy} />
             <label htmlFor="auth-password">Password</label>
             <input id="auth-password" type="password" autoComplete={setupRequired ? 'new-password' : 'current-password'}
-              value={password} onChange={(event) => setPassword(event.target.value)} required minLength={10}
-              maxLength={128} placeholder="At least 10 characters" disabled={busy} />
+              value={password} onChange={(event) => setPassword(event.target.value)} required minLength={6}
+              maxLength={128} placeholder="At least 6 characters" disabled={busy} />
             {setupRequired && (
               <>
                 <label htmlFor="auth-confirm-password">Confirm password</label>
                 <input id="auth-confirm-password" type="password" autoComplete="new-password"
                   value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)}
-                  required minLength={10} maxLength={128} placeholder="Re-enter password" disabled={busy} />
+                  required minLength={6} maxLength={128} placeholder="Re-enter password" disabled={busy} />
               </>
             )}
             {error && <p className="auth-error" role="alert">{error}</p>}
