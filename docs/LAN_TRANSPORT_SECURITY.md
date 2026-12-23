@@ -60,3 +60,17 @@ The local-only `sync-lan-key-storage.ts` module adds:
 - Re-provisioning replaces the prior entry for that peer; explicit local encrypted-entry removal is available. Database revocation blocks retrieval immediately even if the encrypted entry has not yet been removed.
 
 **Important limitation:** the current pairing wizard still discards its temporary session key and does not deliver a long-lived pairwise secret. The new vault accepts a 32-byte shared secret only as an internal main-process input; it does not generate, export, transfer, or expose that secret. There is no IPC or UI entry point. A separate post-approval authenticated provisioning/rotation handshake is required before these functions can be called safely in the application.
+
+
+## Authenticated post-approval key exchange protocol
+
+The standalone `sync-lan-key-exchange.ts` protocol now defines a separate four-message exchange for deriving the pairwise transport master secret after device approval:
+
+1. The initiating device creates a short-lived X25519 ephemeral key and nonce, then signs the offer with its registered Ed25519 identity.
+2. The responder verifies the exact active peer credential, contributes its own X25519 ephemeral key and nonce, and signs a response bound to the offer digest.
+3. The initiator verifies the responder's active credential, derives the shared secret with X25519 + HKDF-SHA-256, and signs a transcript-bound confirmation.
+4. The responder verifies the confirmation, independently derives the same secret, and signs a final transcript-bound acknowledgement. The initiator releases its derived secret only after verifying that acknowledgement.
+
+The exchange binds both device UUIDs, credential IDs, public-key fingerprints, ephemeral public keys, nonces, expiry, and the complete transcript. The derived 32-byte secret is returned only to trusted main-process callers; callers must pass it directly to the OS-encrypted peer-key vault and clear their buffer. It must never be sent to renderer IPC, logs, SQLite, backups, Drive, Telegram, or source control.
+
+**Current implementation boundary:** this commit adds and tests the cryptographic protocol primitives only. It does not yet connect the protocol to the pairing/device-management UI, administrator approval IPC, the encrypted key vault, or a network transport. It does not enable LAN synchronization. Main-process orchestration must re-check both local and peer approval/credential state before every exchange stage and immediately before persisting keys; session state must be memory-only, bounded, single-use, and expire within three minutes.
