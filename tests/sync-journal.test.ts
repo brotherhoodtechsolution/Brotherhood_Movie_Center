@@ -17,6 +17,7 @@ import { syncInboxFingerprintMigration } from '../src/main/database/migrations/0
 import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
 import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
 import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
+import { manualOrdersMigration } from '../src/main/database/migrations/013_manual_orders.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
@@ -51,7 +52,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -2210,3 +2211,48 @@ test('approved devices exchange and store matching LAN transport keys without ex
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('manual orders require valid customer details and record acceptance identity', () => {
+  const db = createDatabase()
+  try {
+    const admin = db.prepare(
+      "INSERT INTO users (username, password_hash, role) VALUES ('orders-admin', 'test-hash', 'admin')"
+    ).run()
+    const adminId = Number(admin.lastInsertRowid)
+
+    const inserted = db.prepare(`
+      INSERT INTO orders (customer_name, item_description, quantity, created_by)
+      VALUES ('Customer One', 'Movie download', 2, ?)
+    `).run(adminId)
+    const orderId = Number(inserted.lastInsertRowid)
+    const pending = db.prepare('SELECT status, accepted_by, accepted_at FROM orders WHERE id = ?').get(orderId) as {
+      status: string; accepted_by: number | null; accepted_at: string | null
+    }
+    assert.equal(pending.status, 'pending')
+    assert.equal(pending.accepted_by, null)
+    assert.equal(pending.accepted_at, null)
+
+    assert.throws(() => db.prepare(`
+      INSERT INTO orders (customer_name, item_description, quantity, created_by)
+      VALUES ('Invalid quantity', 'Test', 0, ?)
+    `).run(adminId))
+
+    assert.throws(() => db.prepare(`
+      UPDATE orders SET status = 'accepted' WHERE id = ?
+    `).run(orderId))
+
+    db.prepare(`
+      UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'pending'
+    `).run(adminId, orderId)
+    const accepted = db.prepare('SELECT status, accepted_by, accepted_at FROM orders WHERE id = ?').get(orderId) as {
+      status: string; accepted_by: number | null; accepted_at: string | null
+    }
+    assert.equal(accepted.status, 'accepted')
+    assert.equal(accepted.accepted_by, adminId)
+    assert.ok(accepted.accepted_at)
+  } finally {
+    db.close()
+  }
+})
+
