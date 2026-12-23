@@ -111,3 +111,37 @@ The new `sync-lan-https-server.ts` module adds a fail-closed HTTPS server primit
 - No TLS key, certificate, CA, peer registry, or processing callback is loaded from renderer-controlled input. No default port or interface exists.
 
 **Not enabled in the application:** this module is intentionally not wired into app startup or renderer IPC. The project still needs a secure X.509 certificate provisioning/rotation/revocation workflow that binds each client certificate to an approved device identity, plus an HTTPS client/outbox sender, acknowledgement persistence/retry integration, administrator network settings, and two-computer acceptance tests. Until those pieces are complete, no LAN socket is started and no business data is transmitted.
+
+## TLS certificate identity and lifecycle design (not implemented)
+
+The TLS trust model must remain subordinate to the existing approved Ed25519 device identity. A certificate chain that merely validates cryptographically is not sufficient authorization to exchange business data.
+
+### Per-device certificate authority
+
+- Each installation will generate a dedicated TLS CA key pair, separate from its Ed25519 application-signing key.
+- The CA private key is encrypted with Electron OS-backed safeStorage and is never stored in SQLite, backups, Drive, Telegram, renderer state, or logs.
+- The public CA certificate and its SHA-256 fingerprint are public identity metadata. They are bound to the installation's device UUID and active Ed25519 credential by an Ed25519-signed attestation exchanged only after administrator approval.
+- The receiving installation verifies the attestation against the exact active Ed25519 credential already approved for that device, then records the CA fingerprint as that peer's TLS trust anchor. A CA fingerprint supplied without a valid identity signature is never trusted.
+- A device CA issues separate short-lived TLS leaf certificates for server and client use. Leaf certificates must carry the correct extended key usage, a bounded validity period, and the server's explicitly selected LAN IP address in its subject alternative name when used as a server certificate.
+- The peer's TLS trust bundle contains only CA certificates for currently approved peers. It must not append system-wide or public roots as a fallback for this private transport.
+
+### Connection authorization
+
+1. TLS 1.3 validates the peer's leaf certificate against the pinned peer CA.
+2. The application obtains the full presented certificate chain and identifies the exact pinned CA fingerprint that issued the leaf.
+3. The application maps that CA fingerprint to one device UUID and then re-reads that device's current status, active Ed25519 credential, and sync/recovery state from SQLite for every request.
+4. The request is rejected unless the device is active, its credential remains active, and neither side is awaiting bootstrap or recovery review.
+5. The encrypted application frame is independently signature-verified, decrypted, bound to its sender/recipient and sequence, and durably applied before an acknowledgement is returned.
+
+The TLS CA fingerprint is a transport credential, not a replacement for the Ed25519 application identity. The application frame signature and durable inbox checks remain mandatory.
+
+### Rotation and revocation
+
+- Leaf certificates are rotated before expiry. A leaf rotation under the same pinned CA does not change the device identity.
+- CA rotation requires a new Ed25519-signed attestation, explicit administrator review, and a controlled overlap period. The old CA is removed from trust only after the new CA is confirmed on both peers.
+- Device or Ed25519 credential revocation immediately blocks the corresponding CA fingerprint in application authorization. Trust-bundle cleanup is defense in depth, not the revocation authority.
+- Restoring a business backup must not silently restore or reactivate a previously revoked CA. Device identity, active credential, and revocation state must be reconciled before LAN transport can resume.
+
+### Implementation gate
+
+This section is a design contract, not working certificate code. Before enabling any listener, implement and test: CA and leaf issuance using a library supported by the app's actual Electron/Node runtime; encrypted private-key storage; signed CA attestation; peer trust registration; chain-to-device authorization; hostname/IP verification; expiry and rotation; revocation; and two-computer tests. Do not use Node's newer experimental X.509 certificate-generation API unless the packaged Electron runtime explicitly supports it. The stable TLS and X509 parsing APIs are sufficient for connection validation, but certificate issuance must use a runtime-compatible implementation.
