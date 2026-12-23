@@ -107,6 +107,11 @@ export function revokeDevice(
   if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
     throw new Error('A short revocation reason is required.')
   }
+  const localDevice = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as
+    { setting_value: string } | undefined
+  if (localDevice?.setting_value === deviceId) {
+    throw new Error('This computer cannot revoke its own local device identity.')
+  }
   const revoke = db.transaction(() => {
     const device = db.prepare('SELECT id FROM devices WHERE id = ?').get(deviceId)
     if (!device) throw new Error('Device was not found.')
