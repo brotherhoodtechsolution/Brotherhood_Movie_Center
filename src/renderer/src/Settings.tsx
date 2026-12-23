@@ -118,7 +118,24 @@ const [alertsError, setAlertsError] = useState('')
 const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
 
 
-function () { [native code] }  useEffect(() => {
+  useEffect(() => {
+    if (activeSection !== 'Security & Privacy') return
+    let active = true
+    setAutoLockLoading(true)
+    setAutoLockError('')
+    window.api.getAutoLockSettings()
+      .then((settings) => {
+        if (!active) return
+        setAutoLockEnabled(settings.enabled)
+        setAutoLockMinutes(settings.minutes)
+      })
+      .catch((error: unknown) => {
+        if (active) setAutoLockError(error instanceof Error ? error.message : 'Could not load automatic lock settings.')
+      })
+      .finally(() => { if (active) setAutoLockLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+  useEffect(() => {
     if (activeSection !== 'Notifications') return
     let active = true
     setAlertsLoading(true)
