@@ -162,6 +162,15 @@ function proof(key: Buffer, label: string, transcript: string): Buffer {
   return createHmac('sha256', key).update(label, 'utf8').update(transcript, 'utf8').digest()
 }
 
+function encodedProof(key: Buffer, label: string, transcript: string): string {
+  const value = proof(key, label, transcript)
+  try {
+    return encode(value)
+  } finally {
+    value.fill(0)
+  }
+}
+
 function verifyProof(key: Buffer, label: string, transcript: string, encodedProof: string): void {
   const supplied = decode(encodedProof, PROOF_BYTES, 'proof')
   const expected = proof(key, label, transcript)
@@ -228,7 +237,7 @@ export function createSyncPairingResponse(
     const keys = deriveKeys(sharedSecret, pairingCode, transcript)
     const response: SyncPairingResponse = {
       ...unsignedResponse,
-      proof: encode(proof(keys.proofKey, 'source-proof:', transcript))
+      proof: encodedProof(keys.proofKey, 'source-proof:', transcript)
     }
     return {
       response,
@@ -274,7 +283,7 @@ export function acceptSyncPairingResponse(
       verifyProof(keys.proofKey, 'source-proof:', transcript, response.proof)
       const confirmation = {
         offerId: offer.offerId,
-        proof: encode(proof(keys.proofKey, 'receiver-proof:', transcript))
+        proof: encodedProof(keys.proofKey, 'receiver-proof:', transcript)
       }
       return {
         confirmation,
@@ -305,7 +314,7 @@ export function verifySyncPairingConfirmation(
     return {
       acknowledgement: {
         offerId: responseState.offerId,
-        proof: encode(proof(responseState.proofKey, 'source-ack:', responseState.transcript))
+        proof: encodedProof(responseState.proofKey, 'source-ack:', responseState.transcript)
       },
       sessionKey: Buffer.from(responseState.sessionKey)
     }
