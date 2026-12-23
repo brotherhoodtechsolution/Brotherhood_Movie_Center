@@ -124,7 +124,8 @@ function count(db: Database.Database, table: string): number {
 function isEmptyReceiver(db: Database.Database): void {
   if (count(db, 'business_days') || count(db, 'daily_transactions') ||
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
-      count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports')) {
+      count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
+      count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records')) {
     throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
   }
   const profile = db.prepare(`
@@ -257,7 +258,7 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
       (SELECT COUNT(*) FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')) AS incoming,
       (SELECT COUNT(*) FROM sync_conflict_records WHERE resolution_status = 'pending') AS conflicts,
       (SELECT COUNT(*) FROM sync_state WHERE device_id = ? AND sync_status IN ('recovery_required', 'bootstrap_review_required')) AS recovery
-  `).get(localDevice.setting_value) as { outgoing: number; incoming: number; conflicts: number; recovery: number }
+  `).get(localDevice.setting_value) as { incoming: number; conflicts: number; recovery: number }
   if (pending.incoming || pending.conflicts || pending.recovery) {
     throw new Error('Bootstrap export is paused until this computer has no unapplied incoming changes, unresolved conflicts, or recovery review.')
   }
