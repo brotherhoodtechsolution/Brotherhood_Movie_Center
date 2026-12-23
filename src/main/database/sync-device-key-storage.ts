@@ -13,6 +13,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
@@ -107,21 +108,15 @@ function createEncryptedEnvelope(
 ): StoredDeviceKeyEnvelope {
   const pair = generateKeyPairSync('ed25519')
   const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
-  try {
-    const encrypted = safeStorage.encryptString(privateKeyPem)
-    if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
-      throw new Error('Secure storage did not return encrypted key data.')
-    }
-    return {
-      version: 1,
-      deviceId,
-      publicKeyDerBase64: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
-      encryptedPrivateKeyBase64: encrypted.toString('base64')
-    }
-  } finally {
-    // Best-effort cleanup of the mutable key export buffer is not possible after toString();
-    // the PEM string remains local to this function and is never written to disk or SQLite.
-    pair.privateKey = undefined as never
+  const encrypted = safeStorage.encryptString(privateKeyPem)
+  if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
+    throw new Error('Secure storage did not return encrypted key data.')
+  }
+  return {
+    version: 1,
+    deviceId,
+    publicKeyDerBase64: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    encryptedPrivateKeyBase64: encrypted.toString('base64')
   }
 }
 
@@ -162,7 +157,6 @@ function persistEnvelope(directory: string, envelope: StoredDeviceKeyEnvelope): 
   } catch (error) {
     try {
       if (existsSync(temporaryPath)) {
-        const { unlinkSync } = require('node:fs') as typeof import('node:fs')
         unlinkSync(temporaryPath)
       }
     } catch {
