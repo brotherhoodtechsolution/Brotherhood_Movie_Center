@@ -198,9 +198,6 @@ export async function storeLanTlsCaMaterial(
   return { deviceId, certificateSha256: validated.fingerprint }
 }
 
-function cryptoRandomSuffix(): string {
-  return createHash('sha256').update(String(Date.now()) + String(Math.random())).digest('hex').slice(0, 24)
-}
 
 /** Loads the CA key only into trusted main-process memory and rechecks its certificate binding. */
 export async function loadLanTlsCaMaterial(
@@ -242,7 +239,7 @@ export async function loadLanTlsCaMaterial(
       if (Buffer.byteLength(updated, 'utf8') > MAX_ENVELOPE_BYTES) {
         throw new Error('Rotated LAN TLS CA envelope exceeds its maximum size.')
       }
-      const temporaryPath = join(storageDirectory, '.lan-tls-ca-rotate-' + cryptoRandomSuffix() + '.tmp')
+      const temporaryPath = join(storageDirectory, '.lan-tls-ca-rotate-' + randomUUID() + '.tmp')
       try {
         writeFileSync(temporaryPath, updated, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
         renameSync(temporaryPath, join(storageDirectory, FILE_NAME))
