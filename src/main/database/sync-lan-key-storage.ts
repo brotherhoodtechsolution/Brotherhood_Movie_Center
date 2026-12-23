@@ -115,7 +115,7 @@ function assertPeerReady(
   if (!FINGERPRINT_PATTERN.test(row.key_fingerprint_sha256)) {
     throw new Error('LAN transport peer credential fingerprint is invalid.')
   }
-  let publicKeyDer: Buffer
+  let publicKeyDer: Buffer | undefined
   try {
     publicKeyDer = Buffer.from(row.public_key_der_base64, 'base64')
     if (!publicKeyDer.length || publicKeyDer.toString('base64') !== row.public_key_der_base64) {
