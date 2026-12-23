@@ -1562,7 +1562,7 @@ test('local signing key setup fails closed when OS encryption is unavailable', a
   const directory = mkdtempSync(join(tmpdir(), 'bmc-no-secure-store-'))
   const target = join(directory, 'secure-sync')
   try {
-    assert.throws(
+    await assert.rejects(
       async () => await ensureLocalDeviceSigningKey(db, createMockSecureStorage(false), target),
       /OS-backed secure storage is unavailable/
     )
@@ -1582,7 +1582,7 @@ test('local signing key setup rejects weak storage backends and tampered key fil
       ...createMockSecureStorage(),
       getSelectedStorageBackend: () => 'basic_text'
     }
-    assert.throws(
+    await assert.rejects(
       async () => await ensureLocalDeviceSigningKey(db, weak, join(directory, 'weak'), 'linux'),
       /not sufficiently protected/
     )
@@ -1592,14 +1592,14 @@ test('local signing key setup rejects weak storage backends and tampered key fil
     const envelope = JSON.parse(readFileSync(keyFile, 'utf8')) as { encryptedPrivateKeyBase64: string }
     envelope.encryptedPrivateKeyBase64 = Buffer.from('tampered').toString('base64')
     writeFileSync(keyFile, JSON.stringify(envelope), 'utf8')
-    assert.throws(
+    await assert.rejects(
       async () => await ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure')),
       /cannot be decrypted/
     )
     assert.ok(info.keyFingerprint)
     rmSync(keyFile)
-    assert.throws(
-      () => ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure')),
+    await assert.rejects(
+      async () => await ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure')),
       /private key file is missing/
     )
   } finally {
