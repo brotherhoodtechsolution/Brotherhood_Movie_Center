@@ -1642,7 +1642,7 @@ test('pairing identity proofs bind the device, stage and exact transcript', asyn
       false
     )
     assert.equal(
-      verifyPairingIdentityProof(proof, 'response', transcript),
+      verifyPairingIdentityProof(proof, 'response', transcript, undefined as unknown as string),
       false
     )
   } finally {
