@@ -2,7 +2,8 @@ import type Database from 'better-sqlite3'
 import {
   createHash,
   createPublicKey,
-  randomUUID
+  randomUUID,
+  type KeyObject
 } from 'node:crypto'
 
 export interface RegisteredDeviceCredential {
@@ -21,7 +22,7 @@ function parseEd25519PublicKey(encoded: string): { der: Buffer; fingerprint: str
   if (!der.length || der.toString('base64') !== encoded) {
     throw new Error('Device public key encoding is invalid.')
   }
-  let key
+  let key: KeyObject
   try {
     key = createPublicKey({ key: der, format: 'der', type: 'spki' })
   } catch {
