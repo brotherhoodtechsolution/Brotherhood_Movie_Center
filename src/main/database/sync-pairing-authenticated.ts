@@ -112,6 +112,9 @@ export async function createAuthenticatedSyncPairingOffer(
       const identityProof = await createPairingIdentityProof(
         db, safeStorage, storageDirectory, 'offer', transcript, platform
       )
+      if (identityProof.deviceId !== receiverDeviceId) {
+        throw new Error('Local signing identity does not match the pairing receiver device.')
+      }
       return {
         offer: { offer: created.offer, identityProof },
         pairingCode: created.pairingCode,
@@ -231,7 +234,6 @@ export async function verifyAuthenticatedSyncPairingConfirmation(
   storageDirectory: string,
   responseState: AuthenticatedPairingResponseState,
   confirmation: AuthenticatedSyncPairingConfirmation,
-  now?: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<{ acknowledgement: AuthenticatedSyncPairingAcknowledgement; sessionKey: Buffer }> {
   const transcript = Buffer.from(responseState.responseState.transcript, 'utf8')
