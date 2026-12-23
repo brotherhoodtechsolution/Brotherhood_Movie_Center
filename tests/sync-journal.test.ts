@@ -238,28 +238,28 @@ test('remote apply preserves source UUIDs and versions without creating local ou
     const sourceExpenseSyncId = 'source-expense-0001'
 
     withSyncApplyContext(receiver, () => {
-      receiver.prepare(\`
+      receiver.prepare(`
         INSERT INTO business_days(
           ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version, updated_at
         ) VALUES (2020, 2, 3, ?, 4, '2026-12-20 10:00:00')
-      \`).run(sourceDaySyncId)
+      `).run(sourceDaySyncId)
 
       const importedDay = receiver.prepare(
         'SELECT id FROM business_days WHERE sync_id = ?'
       ).get(sourceDaySyncId) as { id: number }
 
-      receiver.prepare(\`
+      receiver.prepare(`
         INSERT INTO daily_transactions(
           business_day_id, entry_order, category, unit, price,
           customer_name, amount_paid, sync_id, version, updated_at
         ) VALUES (?, 1, 'series_movies', 2, 120, 'Imported customer', 30, ?, 7, '2026-12-20 10:01:00')
-      \`).run(importedDay.id, sourceTransactionSyncId)
+      `).run(importedDay.id, sourceTransactionSyncId)
 
-      receiver.prepare(\`
+      receiver.prepare(`
         INSERT INTO daily_expenses(
           business_day_id, entry_order, used_for, cost, sync_id, version, updated_at
         ) VALUES (?, 1, 'Imported expense', 15, ?, 3, '2026-12-20 10:02:00')
-      \`).run(importedDay.id, sourceExpenseSyncId)
+      `).run(importedDay.id, sourceExpenseSyncId)
 
       receiver.prepare(
         'UPDATE daily_transactions SET price = 125 WHERE sync_id = ?'
@@ -270,13 +270,13 @@ test('remote apply preserves source UUIDs and versions without creating local ou
       ).run(sourceExpenseSyncId)
     })
 
-    const importedTransaction = receiver.prepare(\`
+    const importedTransaction = receiver.prepare(`
       SELECT t.sync_id, t.version, t.price, d.sync_id AS parent_sync_id,
         t.business_day_id
       FROM daily_transactions t
       JOIN business_days d ON d.id = t.business_day_id
       WHERE t.sync_id = ?
-    \`).get(sourceTransactionSyncId) as {
+    `).get(sourceTransactionSyncId) as {
       sync_id: string
       version: number
       price: number
@@ -319,11 +319,11 @@ test('failed remote apply rolls back imported rows and resets the apply guard', 
     ).get() as { count: number }
 
     assert.throws(() => withSyncApplyContext(db, () => {
-      db.prepare(\`
+      db.prepare(`
         INSERT INTO business_days(
           ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version
         ) VALUES (2021, 1, 1, 'rolled-back-source-day', 2)
-      \`).run()
+      `).run()
       throw new Error('forced remote apply failure')
     }), /forced remote apply failure/)
 
