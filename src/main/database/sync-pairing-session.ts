@@ -158,7 +158,7 @@ export class SyncPairingSessionManager {
     }
   }
 
-  private assertCapacity(map: Map<string, unknown>): void {
+  private assertCapacity(map: { size: number }): void {
     if (map.size >= MAX_ACTIVE_SESSIONS) {
       throw new Error('Too many pairing sessions are active. Cancel an existing session and try again.')
     }
@@ -225,6 +225,7 @@ export class SyncPairingSessionManager {
     validateTransfer(response, 'Pairing response')
     const state = this.offers.get(offerId)
     if (!state) throw new Error('Pairing offer was not found or has expired. Create a new offer.')
+    this.assertCapacity(this.confirmations)
     this.offers.delete(offerId)
     try {
       const accepted = await acceptAuthenticatedSyncPairingResponse(
