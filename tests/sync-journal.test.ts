@@ -32,7 +32,6 @@ import {
   acceptAuthenticatedSyncPairingResponse,
   verifyAuthenticatedSyncPairingConfirmation,
   completeAuthenticatedSyncPairing,
-  type AuthenticatedSyncPairingResponse
 } from '../src/main/database/sync-pairing-authenticated.ts'
 
 import {
