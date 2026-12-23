@@ -11,6 +11,20 @@ interface BrotherHoodAPI {
   login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   logout: () => Promise<{ success: boolean }>
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
+  getSyncDevices: () => Promise<{
+    deviceId: string
+    deviceName: string
+    registeredAt: string
+    lastSeenAt: string | null
+    deviceStatus: string
+    syncStatus: string | null
+    credentialId: string | null
+    credentialStatus: 'pending' | 'active' | 'revoked' | null
+    keyFingerprint: string | null
+    lastAuthenticatedAt: string | null
+  }[]>
+  approveSyncDevice: (credentialId: string) => Promise<{ success: boolean }>
+  revokeSyncDevice: (data: { deviceId: string; reason: string }) => Promise<{ success: boolean }>
   getUsers: () => Promise<{ id: number; username: string; role: 'admin' | 'manager' | 'cashier'; isActive: number; createdAt: string }[]>
   createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => Promise<{ success: boolean }>
   updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => Promise<{ success: boolean }>
