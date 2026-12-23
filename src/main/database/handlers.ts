@@ -12,11 +12,57 @@ import { registerAuthHandlers, requireRole } from '../auth'
 import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 
-const requiredBackupTables = ['business_days', 'daily_transactions', 'daily_expenses', 'business_profile', 'app_settings', 'users', 'audit_logs'] as const
+const requiredBackupColumns = {
+  business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
+  daily_transactions: ['id', 'business_day_id', 'entry_order', 'category', 'unit', 'price', 'customer_name', 'amount_paid', 'sync_id', 'version', 'updated_at', 'deleted_at'],
+  daily_expenses: ['id', 'business_day_id', 'entry_order', 'used_for', 'cost', 'sync_id', 'version', 'updated_at', 'deleted_at'],
+  business_profile: ['id', 'business_name', 'phone', 'email', 'address', 'registration_number', 'logo_path', 'sync_id', 'version', 'updated_at'],
+  app_settings: ['setting_key', 'setting_value'],
+  users: ['id', 'username', 'password_hash', 'role', 'app_role', 'is_active'],
+  audit_logs: ['id', 'user_id', 'action', 'entity', 'entity_id', 'details', 'sync_id', 'device_id'],
+  bill_payments: ['id', 'transaction_id', 'amount', 'paid_at'],
+  schema_migrations: ['version', 'name', 'applied_at'],
+  devices: ['id', 'device_name', 'registered_at', 'last_seen_at', 'status'],
+  sync_queue: ['id', 'device_id', 'entity_type', 'entity_sync_id', 'operation', 'payload', 'sync_status', 'retry_count', 'last_error'],
+  sync_state: ['device_id', 'last_sync_at', 'last_server_sequence', 'sync_status'],
+  sync_conflicts: ['id', 'business_day_sync_id', 'local_version', 'server_version', 'local_payload', 'server_payload', 'detected_at', 'resolution_status', 'resolved_by', 'resolved_at'],
+  record_versions: ['id', 'entity_type', 'entity_sync_id', 'version', 'device_id', 'changed_at']
+} as const
+
 function validateBackupSchema(database: Database.Database): void {
- const tables = new Set((database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((table) => table.name))
- const missing = requiredBackupTables.filter((table) => !tables.has(table))
- if (missing.length) throw new Error('Incomplete Brotherhood Movie Center backup. Missing tables: ' + missing.join(', '))
+  const tables = new Set(
+    (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+      .map((table) => table.name)
+  )
+  const missingTables = Object.keys(requiredBackupColumns).filter((table) => !tables.has(table))
+  if (missingTables.length) {
+    throw new Error('Incomplete Brotherhood Movie Center backup. Missing tables: ' + missingTables.join(', '))
+  }
+
+  for (const [table, requiredColumns] of Object.entries(requiredBackupColumns)) {
+    const columns = new Set(
+      (database.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[])
+        .map((column) => column.name)
+    )
+    const missingColumns = requiredColumns.filter((column) => !columns.has(column))
+    if (missingColumns.length) {
+      throw new Error(`Incomplete Brotherhood Movie Center backup. Table "${table}" is missing columns: ${missingColumns.join(', ')}`)
+    }
+  }
+
+  const migrationVersions = new Set(
+    (database.prepare('SELECT version FROM schema_migrations').all() as { version: number }[])
+      .map((migration) => migration.version)
+  )
+  const missingMigrations = [1, 2, 3].filter((version) => !migrationVersions.has(version))
+  if (missingMigrations.length) {
+    throw new Error('Backup is missing required database migrations: ' + missingMigrations.join(', '))
+  }
+
+  const foreignKeyViolations = database.pragma('foreign_key_check') as unknown[]
+  if (foreignKeyViolations.length) {
+    throw new Error('The selected backup contains invalid database relationships.')
+  }
 }
 
 const categories = [
