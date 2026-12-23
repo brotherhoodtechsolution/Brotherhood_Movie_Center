@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { verifyLanTlsCaAttestation, type LanTlsCaAttestation } from './sync-lan-tls-identity.ts'
+import { verifyDeviceMessageForCredential } from './sync-device-key-storage.ts'
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/
@@ -24,13 +25,9 @@ export function approveAttestedLanTlsCa(
   db: Database.Database,
   attestation: unknown,
   approvedByUserId: number,
-  verifyDeviceSignature: (deviceId: string, message: Uint8Array, signature: string) => boolean,
   now = new Date().toISOString()
 ): { deviceId: string; certificateSha256: string; credentialId: string } {
   requireAdministrator(db, approvedByUserId)
-  if (typeof verifyDeviceSignature !== 'function') {
-    throw new Error('An active-device signature verifier is required.')
-  }
   const candidate = attestation as Partial<LanTlsCaAttestation> | null
   if (!candidate || typeof candidate.deviceId !== 'string' || !DEVICE_ID_PATTERN.test(candidate.deviceId)) {
     throw new Error('LAN TLS CA attestation device identity is invalid.')
@@ -45,13 +42,19 @@ export function approveAttestedLanTlsCa(
   if (!syncState || !['idle', 'synced'].includes(syncState.sync_status)) {
     throw new Error('Device bootstrap or recovery review must be completed before TLS trust approval.')
   }
-  const verified = verifyLanTlsCaAttestation(candidate, verifyDeviceSignature)
   const credential = db.prepare(`
-    SELECT credential_id FROM device_credentials
-    WHERE device_id = ? AND status = 'active'
-    ORDER BY activated_at DESC LIMIT 1
-  `).get(verified.deviceId) as { credential_id: string } | undefined
+    SELECT c.credential_id
+    FROM device_credentials c
+    INNER JOIN devices d ON d.id = c.device_id
+    WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+  `).get(candidate.deviceId) as { credential_id: string } | undefined
   if (!credential) throw new Error('The attesting device has no active signing credential.')
+  const verified = verifyLanTlsCaAttestation(
+    candidate,
+    (deviceId, message, signature) => verifyDeviceMessageForCredential(
+      db, deviceId, credential.credential_id, message, signature
+    )
+  )
   if (db.prepare('SELECT 1 FROM device_tls_ca_trust WHERE certificate_sha256 = ?').get(verified.certificateSha256)) {
     throw new Error('This LAN TLS CA fingerprint has already been registered; rotation requires a new CA.')
   }
