@@ -314,6 +314,186 @@ test('remote apply preserves source UUIDs and versions without creating local ou
   }
 })
 
+test('two independent databases exchange income, expenses and payment events by UUID', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    receiver.prepare(
+      'INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 1)'
+    ).run()
+    const receiverQueueBefore = receiver.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+
+    const sourceDevice = source.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+
+    source.prepare(
+      'INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 2, 3)'
+    ).run()
+    const sourceDay = source.prepare(
+      'SELECT id, sync_id FROM business_days WHERE ethiopian_year = 2022 AND ethiopian_month = 2 AND ethiopian_day = 3'
+    ).get() as { id: number; sync_id: string }
+
+    source.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price, customer_name, amount_paid
+      ) VALUES (?, 1, 'copy', 2, 45, 'Sync customer', 15)
+    `).run(sourceDay.id)
+    const sourceTransaction = source.prepare(
+      'SELECT id, sync_id FROM daily_transactions WHERE business_day_id = ?'
+    ).get(sourceDay.id) as { id: number; sync_id: string }
+
+    source.prepare('INSERT INTO bill_payments(transaction_id, amount) VALUES (?, 15)')
+      .run(sourceTransaction.id)
+    const sourcePayment = source.prepare(
+      'SELECT sync_id FROM bill_payments WHERE transaction_id = ?'
+    ).get(sourceTransaction.id) as { sync_id: string }
+
+    source.prepare(`
+      INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
+      VALUES (?, 1, 'Transferred expense', 7)
+    `).run(sourceDay.id)
+    const sourceExpense = source.prepare(
+      'SELECT sync_id FROM daily_expenses WHERE business_day_id = ?'
+    ).get(sourceDay.id) as { sync_id: string }
+
+    const changes = source.prepare(`
+      SELECT id, entity_type, operation, device_sequence, payload
+      FROM sync_queue
+      WHERE sync_status = 'pending'
+      ORDER BY device_sequence
+    `).all() as Array<{
+      id: string
+      entity_type: string
+      operation: string
+      device_sequence: number
+      payload: string
+    }>
+
+    assert.deepEqual(
+      changes.map((change) => change.entity_type),
+      ['business_day', 'transaction', 'bill_payment', 'expense']
+    )
+    assert.ok(changes.every((change) => change.operation === 'INSERT'))
+    assert.deepEqual(changes.map((change) => change.device_sequence), [1, 2, 3, 4])
+
+    const receiverDevice = receiver.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+
+    withSyncApplyContext(receiver, () => {
+      for (const change of changes) {
+        const payload = JSON.parse(change.payload) as Record<string, string | number | null>
+        switch (change.entity_type) {
+          case 'business_day':
+            receiver.prepare(`
+              INSERT INTO business_days(
+                ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date,
+                sync_id, version, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `).run(
+              payload.ethiopianYear, payload.ethiopianMonth, payload.ethiopianDay,
+              payload.gregorianDate, payload.syncId, payload.version
+            )
+            break
+          case 'transaction': {
+            const parent = receiver.prepare(
+              'SELECT id FROM business_days WHERE sync_id = ?'
+            ).get(payload.businessDaySyncId) as { id: number } | undefined
+            assert.ok(parent, 'business-day parent must be applied before its transaction')
+            receiver.prepare(`
+              INSERT INTO daily_transactions(
+                business_day_id, entry_order, category, unit, price,
+                customer_name, amount_paid, sync_id, version, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `).run(
+              parent.id, payload.entryOrder, payload.category, payload.unit,
+              payload.price, payload.customerName, payload.amountPaid,
+              payload.syncId, payload.version
+            )
+            break
+          }
+          case 'bill_payment': {
+            const parent = receiver.prepare(
+              'SELECT id FROM daily_transactions WHERE sync_id = ?'
+            ).get(payload.transactionSyncId) as { id: number } | undefined
+            assert.ok(parent, 'transaction parent must be applied before its payment')
+            receiver.prepare(`
+              INSERT INTO bill_payments(
+                transaction_id, amount, paid_at, sync_id, version, updated_at
+              ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `).run(
+              parent.id, payload.amount, payload.paidAt,
+              payload.syncId, payload.version
+            )
+            break
+          }
+          case 'expense': {
+            const parent = receiver.prepare(
+              'SELECT id FROM business_days WHERE sync_id = ?'
+            ).get(payload.businessDaySyncId) as { id: number } | undefined
+            assert.ok(parent, 'business-day parent must be applied before its expense')
+            receiver.prepare(`
+              INSERT INTO daily_expenses(
+                business_day_id, entry_order, used_for, cost, sync_id, version, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `).run(
+              parent.id, payload.entryOrder, payload.usedFor, payload.cost,
+              payload.syncId, payload.version
+            )
+            break
+          }
+          default:
+            assert.fail('Unexpected entity type in source outbox: ' + change.entity_type)
+        }
+      }
+    })
+
+    const receivedDay = receiver.prepare(
+      'SELECT id, sync_id FROM business_days WHERE sync_id = ?'
+    ).get(sourceDay.sync_id) as { id: number; sync_id: string }
+    const receivedTransaction = receiver.prepare(`
+      SELECT id, sync_id, business_day_id, price, amount_paid
+      FROM daily_transactions WHERE sync_id = ?
+    `).get(sourceTransaction.sync_id) as {
+      id: number; sync_id: string; business_day_id: number; price: number; amount_paid: number
+    }
+    const receivedPayment = receiver.prepare(
+      'SELECT sync_id, transaction_id, amount FROM bill_payments WHERE sync_id = ?'
+    ).get(sourcePayment.sync_id) as { sync_id: string; transaction_id: number; amount: number }
+    const receivedExpense = receiver.prepare(
+      'SELECT sync_id, business_day_id, cost FROM daily_expenses WHERE sync_id = ?'
+    ).get(sourceExpense.sync_id) as { sync_id: string; business_day_id: number; cost: number }
+    const receiverQueueAfter = receiver.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+    const receiverCounter = receiver.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(receiverDevice.setting_value) as { next_sequence: number }
+
+    assert.equal(receivedDay.sync_id, sourceDay.sync_id)
+    assert.equal(receivedTransaction.sync_id, sourceTransaction.sync_id)
+    assert.equal(receivedTransaction.business_day_id, receivedDay.id)
+    assert.notEqual(receivedTransaction.business_day_id, sourceDay.id)
+    assert.equal(receivedTransaction.price, 45)
+    assert.equal(receivedTransaction.amount_paid, 15)
+    assert.equal(receivedPayment.sync_id, sourcePayment.sync_id)
+    assert.equal(receivedPayment.transaction_id, receivedTransaction.id)
+    assert.equal(receivedPayment.amount, 15)
+    assert.equal(receivedExpense.sync_id, sourceExpense.sync_id)
+    assert.equal(receivedExpense.business_day_id, receivedDay.id)
+    assert.equal(receivedExpense.cost, 7)
+    assert.equal(receiverQueueAfter.count, receiverQueueBefore.count)
+    assert.equal(receiverCounter.next_sequence, receiverQueueBefore.count)
+    assert.notEqual(sourceDevice.setting_value, receiverDevice.setting_value)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
 test('failed remote apply rolls back imported rows and resets the apply guard', () => {
   const db = createDatabase()
   try {
