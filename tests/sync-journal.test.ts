@@ -18,6 +18,13 @@ import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
+import {
+  acceptSyncPairingResponse,
+  completeSyncPairing,
+  createSyncPairingOffer,
+  createSyncPairingResponse,
+  verifySyncPairingConfirmation
+} from '../src/main/database/sync-pairing.ts'
 
 function createDatabase(): Database.Database {
   const db = new Database(':memory:')
@@ -1396,4 +1403,53 @@ test('encrypted bootstrap package rejects incorrect keys and altered authenticat
   } finally {
     source.close()
   }
+})
+
+
+test('device pairing authenticates both devices and derives the same session key', () => {
+  const receiverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const sourceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const now = 1_800_000_000_000
+  const offer = createSyncPairingOffer(receiverId, now)
+  const source = createSyncPairingResponse(offer.offer, offer.pairingCode, sourceId, now)
+  const receiver = acceptSyncPairingResponse(offer.state, source.response, now)
+  const sourceFinish = verifySyncPairingConfirmation(source.state, receiver.confirmation)
+  const receiverKey = completeSyncPairing(receiver.state, sourceFinish.acknowledgement)
+
+  assert.equal(sourceFinish.sessionKey.length, 32)
+  assert.deepEqual(receiverKey, sourceFinish.sessionKey)
+  assert.equal(offer.state.consumed, true)
+  assert.equal(source.state.consumed, true)
+  assert.equal(receiver.state.consumed, true)
+  sourceFinish.sessionKey.fill(0)
+  receiverKey.fill(0)
+})
+
+test('device pairing rejects incorrect one-time codes and consumes the offer', () => {
+  const receiverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const sourceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const now = 1_800_000_000_000
+  const offer = createSyncPairingOffer(receiverId, now)
+  const wrongCode = Buffer.alloc(32, 7).toString('base64url')
+  const source = createSyncPairingResponse(offer.offer, wrongCode, sourceId, now)
+
+  assert.throws(() => acceptSyncPairingResponse(offer.state, source.response, now), /authentication failed/)
+  assert.throws(() => acceptSyncPairingResponse(offer.state, source.response, now), /already been used/)
+})
+
+test('device pairing rejects expired offers and altered response proofs', () => {
+  const receiverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const sourceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const now = 1_800_000_000_000
+  const expired = createSyncPairingOffer(receiverId, now, 30_000)
+  assert.throws(
+    () => createSyncPairingResponse(expired.offer, expired.pairingCode, sourceId, now + 30_001),
+    /expired/
+  )
+
+  const offer = createSyncPairingOffer(receiverId, now)
+  const source = createSyncPairingResponse(offer.offer, offer.pairingCode, sourceId, now)
+  const altered = { ...source.response, proof: (source.response.proof[0] === 'A' ? 'B' : 'A') + source.response.proof.slice(1) }
+  assert.throws(() => acceptSyncPairingResponse(offer.state, altered, now), /authentication failed/)
+  assert.throws(() => acceptSyncPairingResponse(offer.state, source.response, now), /already been used/)
 })
