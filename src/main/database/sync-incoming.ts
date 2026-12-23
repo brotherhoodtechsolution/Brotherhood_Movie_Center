@@ -183,6 +183,20 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     return 'The incoming version does not directly follow the local version.'
   }
   if (change.operation === 'INSERT' && existing) return 'The entity UUID already exists locally.'
+  if (change.entityType === 'transaction' && change.operation === 'UPDATE' && existing) {
+    const paymentHistory = db.prepare(
+      'SELECT 1 FROM bill_payments WHERE transaction_id = ? LIMIT 1'
+    ).get(existing.id)
+    if (paymentHistory) {
+      const protectedFields = [
+        'businessDaySyncId', 'entryOrder', 'category', 'unit',
+        'price', 'customerName', 'amountPaid'
+      ]
+      if (protectedFields.some((field) => existing.payload[field] !== change.payload[field])) {
+        return 'This transaction has payment history; automatic edits are blocked pending review.'
+      }
+    }
+  }
 
   if (change.entityType === 'business_day' && change.operation !== 'DELETE') {
     const p = change.payload
