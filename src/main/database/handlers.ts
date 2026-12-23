@@ -408,6 +408,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
     let validationDb: Database.Database | null = null
     let safetyBackupPath = ''
     let localSyncIdentity: LocalSyncIdentitySnapshot | null = null
+    let databaseReplacementStarted = false
 
     try {
       // Validate the selected backup
@@ -440,8 +441,13 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       // installation's sequence counter. Pause restore if this computer has
       // unacknowledged sync work that could otherwise be lost.
       const currentDb = getDatabase()
-      localSyncIdentity = captureLocalSyncIdentity(currentDb)
       await currentDb.backup(safetyBackupPath)
+
+      // Re-check after the asynchronous backup. No await is allowed between
+      // this snapshot and closing SQLite, so no local sequence increment can
+      // slip into the database being replaced.
+      localSyncIdentity = captureLocalSyncIdentity(currentDb)
+      databaseReplacementStarted = true
 
       // Close the current database
       closeDatabase()
@@ -498,7 +504,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   console.error('Database restore failed:', error)
 
   // Recover the original database if restoration failed
-  if (safetyBackupPath) {
+  if (databaseReplacementStarted && safetyBackupPath) {
     try {
       closeDatabase()
 
