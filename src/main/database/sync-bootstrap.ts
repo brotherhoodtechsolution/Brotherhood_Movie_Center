@@ -105,6 +105,14 @@ function digest(body: BootstrapBody): string {
 function assertUuid(value: unknown, label: string): asserts value is string {
   if (typeof value !== 'string' || !uuidPattern.test(value)) throw new Error('Invalid bootstrap identity: ' + label)
 }
+function assertOptionalTimestamp(value: unknown, label: string): void {
+  if (value !== null && (typeof value !== 'string' || !Number.isFinite(Date.parse(value)))) {
+    throw new Error('Invalid bootstrap timestamp: ' + label)
+  }
+}
+function assertText(value: unknown, label: string): void {
+  if (typeof value !== 'string') throw new Error('Invalid bootstrap text field: ' + label)
+}
 function assertNonNegative(value: number, label: string): void {
   if (!Number.isFinite(value) || value < 0) throw new Error('Invalid bootstrap amount: ' + label)
 }
@@ -149,6 +157,13 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
     throw new Error('Bootstrap snapshot integrity check failed.')
   }
   assertUuid(body.profile.syncId, 'business profile')
+  for (const field of ['businessName', 'phone', 'email', 'address', 'registrationNumber'] as const) {
+    assertText(body.profile[field], 'business profile ' + field)
+  }
+  if (!Number.isSafeInteger(body.profile.version) || body.profile.version < 1) {
+    throw new Error('Invalid business profile version in bootstrap.')
+  }
+  assertOptionalTimestamp(body.profile.updatedAt, 'business profile updatedAt')
   const ids = new Set<string>()
   const addId = (id: string, kind: string): void => {
     assertUuid(id, kind)
@@ -158,6 +173,8 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   const days = new Set<string>()
   for (const day of body.businessDays) {
     addId(day.syncId, 'business day')
+    assertOptionalTimestamp(day.updatedAt, 'business day updatedAt')
+    if (day.gregorianDate !== null && typeof day.gregorianDate !== 'string') throw new Error('Invalid Gregorian date in bootstrap.')
     if (!Number.isSafeInteger(day.ethiopianYear) || day.ethiopianYear < 1 ||
         !Number.isSafeInteger(day.ethiopianMonth) || day.ethiopianMonth < 1 || day.ethiopianMonth > 13 ||
         !Number.isSafeInteger(day.ethiopianDay) || day.ethiopianDay < 1 ||
@@ -168,6 +185,9 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   const transactions = new Map<string, Transaction>()
   for (const item of body.transactions) {
     addId(item.syncId, 'transaction')
+    assertText(item.customerName, 'transaction customerName')
+    assertOptionalTimestamp(item.updatedAt, 'transaction updatedAt')
+    assertOptionalTimestamp(item.deletedAt, 'transaction deletedAt')
     if (!days.has(item.businessDaySyncId) || !Number.isSafeInteger(item.entryOrder) || item.entryOrder < 1 ||
         !categories.has(item.category) || !Number.isSafeInteger(item.version) || item.version < 1) {
       throw new Error('Invalid transaction relationship or metadata in bootstrap.')
@@ -181,6 +201,8 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   }
   for (const item of body.expenses) {
     addId(item.syncId, 'expense')
+    assertOptionalTimestamp(item.updatedAt, 'expense updatedAt')
+    assertOptionalTimestamp(item.deletedAt, 'expense deletedAt')
     if (!days.has(item.businessDaySyncId) || !Number.isSafeInteger(item.entryOrder) ||
         item.entryOrder < 1 || !Number.isSafeInteger(item.version) || item.version < 1) {
       throw new Error('Invalid expense relationship or metadata in bootstrap.')
@@ -191,6 +213,7 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   const paymentTotals = new Map<string, number>()
   for (const item of body.payments) {
     addId(item.syncId, 'payment')
+    assertOptionalTimestamp(item.updatedAt, 'payment updatedAt')
     if (!transactions.has(item.transactionSyncId) || !Number.isSafeInteger(item.version) || item.version < 1 ||
         typeof item.paidAt !== 'string' || !item.paidAt) throw new Error('Invalid payment relationship in bootstrap.')
     if (!Number.isFinite(item.amount) || item.amount <= 0) throw new Error('Invalid payment amount in bootstrap.')
@@ -207,7 +230,8 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
     assertUuid(item.entitySyncId, 'tombstone entity')
     assertUuid(item.originDeviceId, 'tombstone origin')
     if (!['business_day', 'transaction', 'expense'].includes(item.entityType) ||
-        !Number.isSafeInteger(item.entityVersion) || item.entityVersion < 1 || !item.deletedAt) {
+        !Number.isSafeInteger(item.entityVersion) || item.entityVersion < 1 || !item.deletedAt ||
+        !Number.isFinite(Date.parse(item.deletedAt))) {
       throw new Error('Invalid tombstone in bootstrap.')
     }
     const key = item.entityType + ':' + item.entitySyncId
