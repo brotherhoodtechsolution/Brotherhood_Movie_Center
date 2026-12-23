@@ -127,6 +127,8 @@ export class LanKeyExchangeSessionManager {
   private readonly offers = new Map<string, LanKeyExchangeOfferState>()
   private readonly responses = new Map<string, LanKeyExchangeResponseState>()
   private readonly confirmations = new Map<string, LanKeyExchangeConfirmationState>()
+  private readonly creatingResponses = new Set<string>()
+  private pendingOfferCreations = 0
   private readonly db: Database.Database
   private readonly safeStorage: SecureStorageAdapter
   private readonly storageDirectory: string
@@ -166,7 +168,8 @@ export class LanKeyExchangeSessionManager {
   }
 
   private assertCapacity(): void {
-    if (this.offers.size + this.responses.size + this.confirmations.size >= MAX_ACTIVE_EXCHANGES) {
+    if (this.offers.size + this.responses.size + this.confirmations.size +
+        this.creatingResponses.size + this.pendingOfferCreations >= MAX_ACTIVE_EXCHANGES) {
       throw new Error('Too many LAN key exchanges are active. Cancel an existing exchange and try again.')
     }
   }
@@ -189,24 +192,29 @@ export class LanKeyExchangeSessionManager {
   async createOffer(now = Date.now()): Promise<LanKeyExchangeOfferResult> {
     this.cleanupExpired(now)
     this.assertCapacity()
-    const row = this.db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-    ).get() as { setting_value: string } | undefined
-    if (!row?.setting_value) throw new Error('Local device identity is missing.')
-    const identity = getApprovedIdentity(this.db, row.setting_value)
-    const created = await createLanKeyExchangeOffer(identity, this.sign, now)
+    this.pendingOfferCreations += 1
     try {
-      const current = getApprovedIdentity(this.db, identity.deviceId)
-      if (current.credentialId !== identity.credentialId ||
-          current.keyFingerprint !== identity.keyFingerprint) {
-        throw new Error('Local device credential changed during LAN key exchange setup.')
+      const row = this.db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+      ).get() as { setting_value: string } | undefined
+      if (!row?.setting_value) throw new Error('Local device identity is missing.')
+      const identity = getApprovedIdentity(this.db, row.setting_value)
+      const created = await createLanKeyExchangeOffer(identity, this.sign, now)
+      try {
+        const current = getApprovedIdentity(this.db, identity.deviceId)
+        if (current.credentialId !== identity.credentialId ||
+            current.keyFingerprint !== identity.keyFingerprint) {
+          throw new Error('Local device credential changed during LAN key exchange setup.')
+        }
+      } catch (error) {
+        clearLanKeyExchangeState(created.state)
+        throw error
       }
-    } catch (error) {
-      clearLanKeyExchangeState(created.state)
-      throw error
+      this.offers.set(created.offer.exchangeId, created.state)
+      return { offer: created.offer, localDeviceId: identity.deviceId }
+    } finally {
+      this.pendingOfferCreations -= 1
     }
-    this.offers.set(created.offer.exchangeId, created.state)
-    return { offer: created.offer, localDeviceId: identity.deviceId }
   }
 
   async createResponse(
@@ -216,36 +224,42 @@ export class LanKeyExchangeSessionManager {
     this.cleanupExpired(now)
     validateMessage(offer, 'LAN key exchange offer')
     validateExchangeId(offer.exchangeId)
-    if (this.responses.has(offer.exchangeId) || this.confirmations.has(offer.exchangeId)) {
+    if (this.responses.has(offer.exchangeId) || this.confirmations.has(offer.exchangeId) ||
+        this.creatingResponses.has(offer.exchangeId)) {
       throw new Error('A LAN key exchange with this identifier is already active.')
     }
     this.assertCapacity()
-    const row = this.db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-    ).get() as { setting_value: string } | undefined
-    if (!row?.setting_value) throw new Error('Local device identity is missing.')
-    const identity = getApprovedIdentity(this.db, row.setting_value)
-    const created = await createLanKeyExchangeResponse(
-      offer, identity, this.verify, this.sign, now
-    )
+    this.creatingResponses.add(offer.exchangeId)
     try {
-      const currentLocal = getApprovedIdentity(this.db, identity.deviceId)
-      const currentPeer = getApprovedIdentity(this.db, created.state.peer.deviceId)
-      if (currentLocal.credentialId !== identity.credentialId ||
-          currentLocal.keyFingerprint !== identity.keyFingerprint ||
-          currentPeer.credentialId !== created.state.peer.credentialId ||
-          currentPeer.keyFingerprint !== created.state.peer.keyFingerprint) {
-        throw new Error('A device credential changed during LAN key exchange setup.')
+      const row = this.db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+      ).get() as { setting_value: string } | undefined
+      if (!row?.setting_value) throw new Error('Local device identity is missing.')
+      const identity = getApprovedIdentity(this.db, row.setting_value)
+      const created = await createLanKeyExchangeResponse(
+        offer, identity, this.verify, this.sign, now
+      )
+      try {
+        const currentLocal = getApprovedIdentity(this.db, identity.deviceId)
+        const currentPeer = getApprovedIdentity(this.db, created.state.peer.deviceId)
+        if (currentLocal.credentialId !== identity.credentialId ||
+            currentLocal.keyFingerprint !== identity.keyFingerprint ||
+            currentPeer.credentialId !== created.state.peer.credentialId ||
+            currentPeer.keyFingerprint !== created.state.peer.keyFingerprint) {
+          throw new Error('A device credential changed during LAN key exchange setup.')
+        }
+      } catch (error) {
+        clearLanKeyExchangeState(created.state)
+        throw error
       }
-    } catch (error) {
-      clearLanKeyExchangeState(created.state)
-      throw error
-    }
-    this.responses.set(offer.exchangeId, created.state)
-    return {
-      response: created.response,
-      peerDeviceId: created.state.peer.deviceId,
-      peerFingerprint: created.state.peer.keyFingerprint
+      this.responses.set(offer.exchangeId, created.state)
+      return {
+        response: created.response,
+        peerDeviceId: created.state.peer.deviceId,
+        peerFingerprint: created.state.peer.keyFingerprint
+      }
+    } finally {
+      this.creatingResponses.delete(offer.exchangeId)
     }
   }
 
