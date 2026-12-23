@@ -2,6 +2,7 @@ import {
   createHash,
   createPrivateKey,
   createPublicKey,
+  randomUUID,
   X509Certificate,
   type KeyObject
 } from 'node:crypto'
@@ -182,7 +183,7 @@ export async function storeLanTlsCaMaterial(
   if (Buffer.byteLength(serialized, 'utf8') > MAX_ENVELOPE_BYTES) {
     throw new Error('Encrypted LAN TLS CA envelope exceeds its maximum size.')
   }
-  const temporaryPath = join(directory, '.lan-tls-ca-' + cryptoRandomSuffix() + '.tmp')
+  const temporaryPath = join(directory, '.lan-tls-ca-' + randomUUID() + '.tmp')
   try {
     writeFileSync(temporaryPath, serialized, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
     renameSync(temporaryPath, filePath)
