@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { CheckCircle2, ClipboardList, Plus, RefreshCw, ShoppingBag, X } from 'lucide-react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { CheckCircle2, ClipboardList, Plus, RefreshCw, ShoppingBag } from 'lucide-react'
 
 interface Order {
   id: number
@@ -15,17 +15,13 @@ interface Order {
   acceptedAt: string | null
 }
 
-interface OrdersPageProps {
-  username: string
-}
-
 function formatDate(value: string): string {
   const normalized = value.includes('T') ? value : value.replace(' ', 'T') + 'Z'
   const date = new Date(normalized)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
-export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Element {
+export default function OrdersPage(): React.JSX.Element {
   const [orders, setOrders] = useState<Order[]>([])
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -35,32 +31,9 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [toast, setToast] = useState('')
-  const acceptedIds = useRef<Set<number> | null>(null)
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const showAcceptedToast = useCallback((order: Order, acceptedBy: string): void => {
-    setToast(`Order #${order.id} for ${order.customerName} was accepted by ${acceptedBy}.`)
-    if (toastTimer.current) clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(''), 6000)
-  }, [])
-
-  const loadOrders = useCallback(async (notifyNew: boolean): Promise<void> => {
+  const loadOrders = useCallback(async (): Promise<void> => {
     try {
       const result = await window.api.getOrders() as Order[]
-      if (acceptedIds.current === null) {
-        acceptedIds.current = new Set(result.filter((order) => order.status === 'accepted').map((order) => order.id))
-      } else if (notifyNew) {
-        const known = acceptedIds.current
-        for (const order of result) {
-          if (order.status === 'accepted' && !known.has(order.id)) {
-            showAcceptedToast(order, order.acceptedByName || 'a manager')
-          }
-        }
-        acceptedIds.current = new Set(result.filter((order) => order.status === 'accepted').map((order) => order.id))
-      } else {
-        acceptedIds.current = new Set(result.filter((order) => order.status === 'accepted').map((order) => order.id))
-      }
       setOrders(result)
       setError('')
     } catch (reason) {
@@ -68,19 +41,18 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
     } finally {
       setLoading(false)
     }
-  }, [showAcceptedToast])
+  }, [])
 
   useEffect(() => {
     let active = true
     const refresh = async (): Promise<void> => {
-      if (active) await loadOrders(acceptedIds.current !== null)
+      if (active) await loadOrders()
     }
     void Promise.resolve().then(refresh)
     const interval = setInterval(() => { void refresh() }, 5000)
     return () => {
       active = false
       clearInterval(interval)
-      if (toastTimer.current) clearTimeout(toastTimer.current)
     }
   }, [loadOrders])
 
@@ -101,7 +73,7 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
       setItemDescription('')
       setQuantity('1')
       setNotes('')
-      await loadOrders(false)
+      await loadOrders()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to create order')
     } finally {
@@ -114,9 +86,7 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
     setError('')
     try {
       const result = await window.api.acceptOrder(order.id) as { order: Order; acceptedBy: string }
-      acceptedIds.current?.add(order.id)
       setOrders((current) => current.map((item) => item.id === order.id ? result.order : item))
-      showAcceptedToast(result.order, result.acceptedBy || username)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to accept order')
     } finally {
@@ -152,7 +122,7 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
       </section>
 
       <section className="panel orders-list-panel">
-        <div className="orders-section-heading"><ClipboardList size={18} /><h3>Orders</h3><button className="orders-refresh" onClick={() => { setLoading(true); void loadOrders(true) }} disabled={loading || busy}><RefreshCw size={14} /> Refresh</button></div>
+        <div className="orders-section-heading"><ClipboardList size={18} /><h3>Orders</h3><button className="orders-refresh" onClick={() => { setLoading(true); void loadOrders() }} disabled={loading || busy}><RefreshCw size={14} /> Refresh</button></div>
         {loading ? <p className="orders-empty">Loading orders…</p> : orders.length === 0 ? <p className="orders-empty">No orders yet. Enter the first customer order above.</p> : (
           <div className="orders-table-wrap"><table className="orders-table"><thead><tr><th>Order</th><th>Customer</th><th>Quantity</th><th>Status</th><th>Created</th><th>Accepted by</th><th>Action</th></tr></thead><tbody>
             {orders.map((order) => <tr key={order.id}>
@@ -168,7 +138,6 @@ export default function OrdersPage({ username }: OrdersPageProps): React.JSX.Ele
         )}
       </section>
 
-      {toast && <div className="orders-toast" role="status" aria-live="polite"><CheckCircle2 size={22} /><div><strong>Order accepted</strong><span>{toast}</span></div><button onClick={() => setToast('')} aria-label="Dismiss notification"><X size={17} /></button></div>}
     </div>
   )
 }
