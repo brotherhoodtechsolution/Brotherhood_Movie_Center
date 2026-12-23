@@ -301,7 +301,10 @@ test('remote apply preserves source UUIDs and versions without creating local ou
     assert.equal(importedTransaction.version, 7)
     assert.equal(importedTransaction.price, 125)
     assert.equal(importedTransaction.parent_sync_id, sourceDaySyncId)
-    assert.notEqual(importedTransaction.business_day_id, 0)
+    const receiverLocalDay = receiver.prepare(
+      'SELECT id FROM business_days WHERE ethiopian_year = 2020 AND ethiopian_month = 1 AND ethiopian_day = 1'
+    ).get() as { id: number }
+    assert.notEqual(importedTransaction.business_day_id, receiverLocalDay.id)
     assert.equal(after.count, before.count)
     assert.equal(tombstones.count, 0)
     assert.equal(context.active, 0)
