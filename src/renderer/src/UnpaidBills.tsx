@@ -34,18 +34,37 @@ function UnpaidBills(): React.JSX.Element {
   const [message, setMessage] = useState('')
   const [isError, setIsError] = useState(false)
   const [search, setSearch] = useState('')
-  const [refresh, setRefresh] = useState(0)
 
   const loadBills = useCallback(async (): Promise<void> => {
+    setLoading(true)
     try {
       const result = await window.api.getUnpaidBills()
       setBills(Array.isArray(result) ? result as UnpaidBill[] : [])
     } catch (error) {
       setIsError(true)
       setMessage(error instanceof Error ? error.message : 'Could not load unpaid bills.')
-    } finally { setLoading(false) }
+    } finally {
+      setLoading(false)
+    }
   }, [])
-  useEffect(() => { void loadBills() }, [loadBills, refresh])
+
+  useEffect(() => {
+    let active = true
+    window.api.getUnpaidBills()
+      .then((result) => {
+        if (active) setBills(Array.isArray(result) ? result as UnpaidBill[] : [])
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setIsError(true)
+          setMessage(error instanceof Error ? error.message : 'Could not load unpaid bills.')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [])
 
   const groupedBills = useMemo(() => {
     const groups = new Map<string, { name: string; records: UnpaidBill[]; balance: number }>()
@@ -71,7 +90,7 @@ function UnpaidBills(): React.JSX.Element {
       await window.api.recordBillPayment(bill.id, amount)
       setMessage(`Payment of Br ${money(amount)} recorded for ${bill.customerName}.`)
       setPayments((current) => ({ ...current, [bill.id]: '' }))
-      setRefresh((current) => current + 1)
+      await loadBills()
     } catch (error) {
       setIsError(true); setMessage(error instanceof Error ? error.message : 'Payment could not be saved.')
     } finally { setBusyId(null) }

@@ -28,7 +28,23 @@ export default function UserManagement(): React.JSX.Element {
     finally { setLoading(false) }
   }, [])
 
-  useEffect(() => { void loadUsers() }, [loadUsers])
+  useEffect(() => {
+    let active = true
+    window.api.getUsers()
+      .then((result) => {
+        if (active) {
+          setUsers(result)
+          setError('')
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : 'Unable to load accounts')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [])
 
   const createUser = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
