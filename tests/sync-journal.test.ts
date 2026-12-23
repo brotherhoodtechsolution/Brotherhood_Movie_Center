@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { initializeDatabase } from '../src/main/database/schema.ts'
 import { syncFoundationMigration } from '../src/main/database/migrations/001_sync_foundation.ts'
@@ -21,6 +24,7 @@ import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptS
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
+import { ensureLocalDeviceSigningKey, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 import {
   acceptSyncPairingResponse,
   completeSyncPairing,
@@ -1516,5 +1520,86 @@ test('device revocation disables the peer and permanently revokes its credential
     )
   } finally {
     db.close()
+  }
+})
+
+
+function createMockSecureStorage(available = true): SecureStorageAdapter {
+  return {
+    isEncryptionAvailable: () => available,
+    getSelectedStorageBackend: () => 'dpapi',
+    encryptString: (value: string) => Buffer.from(`test-encrypted:${Buffer.from(value, 'utf8').toString('base64')}`, 'utf8'),
+    decryptString: (value: Buffer) => {
+      const encoded = value.toString('utf8')
+      if (!encoded.startsWith('test-encrypted:')) throw new Error('invalid test ciphertext')
+      return Buffer.from(encoded.slice('test-encrypted:'.length), 'base64').toString('utf8')
+    }
+  }
+}
+
+test('local device signing key is encrypted at rest and reused across application starts', () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-device-key-'))
+  try {
+    const storage = createMockSecureStorage()
+    const first = ensureLocalDeviceSigningKey(db, storage, join(directory, 'secure-sync'))
+    const keyFile = join(directory, 'secure-sync', 'device-signing-key.json')
+    const stored = readFileSync(keyFile, 'utf8')
+    assert.equal(stored.includes('BEGIN PRIVATE KEY'), false)
+    assert.equal(stored.includes('BEGIN PRIVATE KEY'), false)
+    const second = ensureLocalDeviceSigningKey(db, storage, join(directory, 'secure-sync'))
+    assert.equal(second.deviceId, first.deviceId)
+    assert.equal(second.credentialId, first.credentialId)
+    assert.equal(second.keyFingerprint, first.keyFingerprint)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM device_credentials WHERE device_id = ? AND status = ?').get(first.deviceId, 'active') as { count: number }).count, 1)
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('local signing key setup fails closed when OS encryption is unavailable', () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-no-secure-store-'))
+  const target = join(directory, 'secure-sync')
+  try {
+    assert.throws(
+      () => ensureLocalDeviceSigningKey(db, createMockSecureStorage(false), target),
+      /OS-backed secure storage is unavailable/
+    )
+    assert.equal(existsSync(target), false)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM device_credentials').get() as { count: number }).count, 0)
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('local signing key setup rejects weak storage backends and tampered key files', () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-invalid-secure-store-'))
+  try {
+    const weak = {
+      ...createMockSecureStorage(),
+      getSelectedStorageBackend: () => 'basic_text'
+    }
+    assert.throws(
+      () => ensureLocalDeviceSigningKey(db, weak, join(directory, 'weak')),
+      /not sufficiently protected/
+    )
+    const secure = createMockSecureStorage()
+    const info = ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure'))
+    const keyFile = join(directory, 'secure', 'device-signing-key.json')
+    const envelope = JSON.parse(readFileSync(keyFile, 'utf8')) as { encryptedPrivateKeyBase64: string }
+    envelope.encryptedPrivateKeyBase64 = Buffer.from('tampered').toString('base64')
+    writeFileSync(keyFile, JSON.stringify(envelope), 'utf8')
+    assert.throws(
+      () => ensureLocalDeviceSigningKey(db, secure, join(directory, 'secure')),
+      /cannot be decrypted/
+    )
+    assert.ok(info.keyFingerprint)
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
   }
 })
