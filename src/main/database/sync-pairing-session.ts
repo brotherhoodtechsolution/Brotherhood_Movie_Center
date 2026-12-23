@@ -271,10 +271,10 @@ export class SyncPairingSessionManager {
     validateTransfer(confirmation, 'Pairing confirmation')
     const state = this.responses.get(offerId)
     if (!state) throw new Error('Pairing response was not found or has expired. Start pairing again.')
+    validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
     this.responses.delete(offerId)
     let sessionKey: Buffer | undefined
     try {
-      validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
       const verified = await verifyAuthenticatedSyncPairingConfirmation(
         this.db, this.safeStorage, this.storageDirectory, state, confirmation, now, this.platform
       )
@@ -313,14 +313,14 @@ export class SyncPairingSessionManager {
     validateTransfer(acknowledgement, 'Pairing acknowledgement')
     const state = this.confirmations.get(offerId)
     if (!state) throw new Error('Pairing confirmation was not found or has expired. Start pairing again.')
+    if (!this.confirmedPeerFingerprints.has(offerId)) {
+      throw new Error('Verify the peer fingerprint before completing device pairing.')
+    }
+    validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
     this.confirmations.delete(offerId)
-    const fingerprintWasConfirmed = this.confirmedPeerFingerprints.delete(offerId)
+    this.confirmedPeerFingerprints.delete(offerId)
     let sessionKey: Buffer | undefined
     try {
-      if (!fingerprintWasConfirmed) {
-        throw new Error('Verify the peer fingerprint before completing device pairing.')
-      }
-      validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
       const completed = completeAuthenticatedSyncPairing(state, acknowledgement, now)
       sessionKey = completed.sessionKey
       const credential = registerAuthenticatedPairingPeer(
