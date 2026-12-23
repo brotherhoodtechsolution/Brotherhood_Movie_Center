@@ -1971,7 +1971,7 @@ test('pairing session managers complete a two-computer exchange and register bot
     assert.equal(responded.peer.keyFingerprint, receiverIdentity.keyFingerprint)
 
     const offerId = offered.offer.offer.offerId
-    const accepted = await receiver.acceptResponse(offerId, responded.response, now)
+    const accepted = await receiver.acceptResponse(offerId, responded.response, sourceIdentity.keyFingerprint, now)
     assert.equal(accepted.peer.deviceId, sourceIdentity.deviceId)
     assert.equal(accepted.peer.keyFingerprint, sourceIdentity.keyFingerprint)
 
@@ -2023,7 +2023,7 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
     const offered = await receiver.createOffer(now)
     const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
-    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
+    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, '0'.repeat(64), now)
 
     await assert.rejects(
       () => source.verifyConfirmation(
