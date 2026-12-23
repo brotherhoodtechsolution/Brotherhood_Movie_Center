@@ -8,6 +8,8 @@ import { userRolesMigration } from '../src/main/database/migrations/003_user_rol
 import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
 import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
 import { durableSyncTombstonesMigration } from '../src/main/database/migrations/006_durable_sync_tombstones.ts'
+import { syncApplyContextMigration } from '../src/main/database/migrations/007_sync_apply_context.ts'
+import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
 function createDatabase(): Database.Database {
@@ -15,7 +17,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -212,6 +214,132 @@ test('outbox events and tombstones roll back with failed local transactions', ()
     assert.equal(retainedExpense.count, 1)
     assert.equal(tombstoneCount.count, 0)
     assert.equal(queueAfterDeleteRollback.count, queueBeforeDelete.count)
+  } finally {
+    db.close()
+  }
+})
+
+test('remote apply preserves source UUIDs and versions without creating local outbox events', () => {
+  const receiver = createDatabase()
+  try {
+    // A local row ensures receiver-side integer IDs are not assumed to match.
+    receiver.prepare(
+      'INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2020, 1, 1)'
+    ).run()
+    const before = receiver.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+    const receiverDevice = receiver.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+
+    const sourceDaySyncId = 'source-day-0001'
+    const sourceTransactionSyncId = 'source-transaction-0001'
+    const sourceExpenseSyncId = 'source-expense-0001'
+
+    withSyncApplyContext(receiver, () => {
+      receiver.prepare(\`
+        INSERT INTO business_days(
+          ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version, updated_at
+        ) VALUES (2020, 2, 3, ?, 4, '2026-12-20 10:00:00')
+      \`).run(sourceDaySyncId)
+
+      const importedDay = receiver.prepare(
+        'SELECT id FROM business_days WHERE sync_id = ?'
+      ).get(sourceDaySyncId) as { id: number }
+
+      receiver.prepare(\`
+        INSERT INTO daily_transactions(
+          business_day_id, entry_order, category, unit, price,
+          customer_name, amount_paid, sync_id, version, updated_at
+        ) VALUES (?, 1, 'series_movies', 2, 120, 'Imported customer', 30, ?, 7, '2026-12-20 10:01:00')
+      \`).run(importedDay.id, sourceTransactionSyncId)
+
+      receiver.prepare(\`
+        INSERT INTO daily_expenses(
+          business_day_id, entry_order, used_for, cost, sync_id, version, updated_at
+        ) VALUES (?, 1, 'Imported expense', 15, ?, 3, '2026-12-20 10:02:00')
+      \`).run(importedDay.id, sourceExpenseSyncId)
+
+      receiver.prepare(
+        'UPDATE daily_transactions SET price = 125 WHERE sync_id = ?'
+      ).run(sourceTransactionSyncId)
+
+      receiver.prepare(
+        'DELETE FROM daily_expenses WHERE sync_id = ?'
+      ).run(sourceExpenseSyncId)
+    })
+
+    const importedTransaction = receiver.prepare(\`
+      SELECT t.sync_id, t.version, t.price, d.sync_id AS parent_sync_id,
+        t.business_day_id
+      FROM daily_transactions t
+      JOIN business_days d ON d.id = t.business_day_id
+      WHERE t.sync_id = ?
+    \`).get(sourceTransactionSyncId) as {
+      sync_id: string
+      version: number
+      price: number
+      parent_sync_id: string
+      business_day_id: number
+    }
+
+    const after = receiver.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+    const tombstones = receiver.prepare(
+      'SELECT COUNT(*) AS count FROM sync_tombstones'
+    ).get() as { count: number }
+    const context = receiver.prepare(
+      'SELECT active FROM sync_apply_context WHERE id = 1'
+    ).get() as { active: number }
+    const receiverSequence = receiver.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(receiverDevice.setting_value) as { next_sequence: number }
+
+    assert.equal(importedTransaction.sync_id, sourceTransactionSyncId)
+    assert.equal(importedTransaction.version, 7)
+    assert.equal(importedTransaction.price, 125)
+    assert.equal(importedTransaction.parent_sync_id, sourceDaySyncId)
+    assert.notEqual(importedTransaction.business_day_id, 0)
+    assert.equal(after.count, before.count)
+    assert.equal(tombstones.count, 0)
+    assert.equal(context.active, 0)
+    assert.equal(receiverSequence.next_sequence, before.count)
+  } finally {
+    receiver.close()
+  }
+})
+
+test('failed remote apply rolls back imported rows and resets the apply guard', () => {
+  const db = createDatabase()
+  try {
+    const before = db.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+
+    assert.throws(() => withSyncApplyContext(db, () => {
+      db.prepare(\`
+        INSERT INTO business_days(
+          ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version
+        ) VALUES (2021, 1, 1, 'rolled-back-source-day', 2)
+      \`).run()
+      throw new Error('forced remote apply failure')
+    }), /forced remote apply failure/)
+
+    const imported = db.prepare(
+      "SELECT COUNT(*) AS count FROM business_days WHERE sync_id = 'rolled-back-source-day'"
+    ).get() as { count: number }
+    const after = db.prepare(
+      'SELECT COUNT(*) AS count FROM sync_queue'
+    ).get() as { count: number }
+    const context = db.prepare(
+      'SELECT active FROM sync_apply_context WHERE id = 1'
+    ).get() as { active: number }
+
+    assert.equal(imported.count, 0)
+    assert.equal(after.count, before.count)
+    assert.equal(context.active, 0)
   } finally {
     db.close()
   }
