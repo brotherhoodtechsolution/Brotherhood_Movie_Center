@@ -13,11 +13,14 @@ import { genericSyncConflictsMigration } from '../src/main/database/migrations/0
 import { syncInboxFingerprintMigration } from '../src/main/database/migrations/009_sync_inbox_fingerprint.ts'
 import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
 import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
+import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
+import { generateKeyPairSync } from 'node:crypto'
+import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
 import {
   acceptSyncPairingResponse,
   completeSyncPairing,
@@ -31,7 +34,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1452,4 +1455,64 @@ test('device pairing rejects expired offers and altered response proofs', () => 
   const altered = { ...source.response, proof: (source.response.proof[0] === 'A' ? 'B' : 'A') + source.response.proof.slice(1) }
   assert.throws(() => acceptSyncPairingResponse(offer.state, altered, now), /authentication failed/)
   assert.throws(() => acceptSyncPairingResponse(offer.state, source.response, now), /already been used/)
+})
+
+
+test('device credentials are registered as pending and require explicit approval', () => {
+  const db = createDatabase()
+  try {
+    const deviceId = (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value
+    const pair = generateKeyPairSync('ed25519')
+    const publicKey = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    const credential = registerDeviceCredential(db, deviceId, publicKey)
+    assert.equal(credential.status, 'pending')
+    assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(credential.credentialId) as { status: string }).status, 'pending')
+    activateDeviceCredential(db, credential.credentialId, '2026-12-23T12:00:00.000Z')
+    assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(credential.credentialId) as { status: string }).status, 'active')
+    assert.throws(() => activateDeviceCredential(db, credential.credentialId), /Only a pending/)
+  } finally {
+    db.close()
+  }
+})
+
+test('device credential registry rejects non-Ed25519 keys and duplicate active credentials', () => {
+  const db = createDatabase()
+  try {
+    const deviceId = (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value
+    const ed = generateKeyPairSync('ed25519')
+    const credential = registerDeviceCredential(db, deviceId, ed.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'))
+    activateDeviceCredential(db, credential.credentialId)
+    const other = generateKeyPairSync('ed25519')
+    const second = registerDeviceCredential(db, deviceId, other.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'))
+    assert.throws(() => activateDeviceCredential(db, second.credentialId), /already has an active/)
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    assert.throws(
+      () => registerDeviceCredential(db, deviceId, rsa.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')),
+      /must use Ed25519/
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('device revocation disables the peer and permanently revokes its credentials', () => {
+  const db = createDatabase()
+  try {
+    const deviceId = (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value
+    const pair = generateKeyPairSync('ed25519')
+    const credential = registerDeviceCredential(db, deviceId, pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'))
+    activateDeviceCredential(db, credential.credentialId)
+    revokeDevice(db, deviceId, 'Device replaced', '2026-12-23T12:05:00.000Z')
+    assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(deviceId) as { status: string }).status, 'revoked')
+    assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(credential.credentialId) as { status: string }).status, 'revoked')
+    assert.equal((db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(deviceId) as { sync_status: string }).sync_status, 'revoked')
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM device_revocation_events WHERE device_id = ?').get(deviceId) as { count: number }).count, 1)
+    const next = generateKeyPairSync('ed25519')
+    assert.throws(
+      () => registerDeviceCredential(db, deviceId, next.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')),
+      /cannot be paired again/
+    )
+  } finally {
+    db.close()
+  }
 })
