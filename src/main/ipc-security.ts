@@ -10,5 +10,6 @@ function assertTrustedRenderer(event: IpcMainInvokeEvent): void {
  if (!packaged && !development) throw new Error('Untrusted application origin')
 }
 export function registerSecureIpcHandler(channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
+ ipcMain.removeHandler(channel)
  ipcMain.handle(channel, (event, ...args) => { assertTrustedRenderer(event); return listener(event, ...args) })
 }
