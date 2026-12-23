@@ -208,14 +208,14 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   }
   if (change.entityType === 'transaction' && change.operation !== 'DELETE') {
     const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?')
-      .get(change.payload.businessDaySyncId) as { id: number } | undefined
+      .get(requiredString(change.payload, 'businessDaySyncId')) as { id: number } | undefined
     if (parent) {
       const duplicate = db.prepare(`
         SELECT id FROM daily_transactions
         WHERE business_day_id = ? AND entry_order = ? AND category = ?
           AND id != ?
         LIMIT 1
-      `).get(parent.id, change.payload.entryOrder, change.payload.category, existing?.id ?? -1)
+      `).get(parent.id, requiredNumber(change.payload, 'entryOrder'), requiredString(change.payload, 'category'), existing?.id ?? -1)
       if (duplicate) return 'Another transaction already uses this business-day order and category.'
     }
   }
