@@ -1,4 +1,4 @@
-import { dialog, app } from 'electron'
+import { dialog, app, safeStorage } from 'electron'
 import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -481,7 +481,10 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
           // The dev server owns the Electron process. Do not relaunch Electron
           // independently or it may lose the Vite renderer URL.
           // Re-register handlers so they capture the newly opened database.
-          registerAuthHandlers()
+          registerAuthHandlers({
+            safeStorage,
+            syncStorageDirectory: join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
+          })
           registerDatabaseHandlers()
           if (!event.sender.isDestroyed()) event.sender.reload()
           return
