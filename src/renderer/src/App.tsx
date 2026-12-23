@@ -5,6 +5,7 @@ import ExpenseManagement from './ExpenseManagement'
 import MonthlyAccounting from './MonthlyAccounting'
 import DailyAccounting from './DailyAccounting'
 import Reports from './Reports'
+import YearManagement from './YearManagement'
 import ExcelImportExport from './ExcelImportExport'
 import SettingsPage from './Settings'
 import UserManagement from './UserManagement'
@@ -501,7 +502,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
 
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
-          {activePage === 'Daily Accounting' ? (
+          {activePage === 'Year Management' ? (
+            <YearManagement />
+          ) : activePage === 'Daily Accounting' ? (
             <DailyAccounting onSaved={() => setRefreshKey((previous) => previous + 1)} />
           ) : activePage === 'Monthly Accounting' ? (
             <MonthlyAccounting />
@@ -513,8 +516,6 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <UnpaidBills />
           ) : activePage === 'Reports' ? (
             <Reports />
-          ) : activePage === 'Year Management' ? (
-            <Reports initialMode="yearly" />
           ) : activePage === 'Excel Import / Export' ? (
             <ExcelImportExport
               onImported={() => setRefreshKey((previous) => previous + 1)}
