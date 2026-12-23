@@ -54,12 +54,16 @@ export interface AuthenticatedPairingResponseState {
   responseState: SyncPairingResponseState
   response: AuthenticatedSyncPairingResponse
   peerIdentity: AuthenticatedPairingPeerIdentity
+  createdAt: number
+  expiresAt: number
 }
 
 export interface AuthenticatedPairingConfirmationState {
   confirmationState: SyncPairingConfirmationState
   confirmation: AuthenticatedSyncPairingConfirmation
   peerIdentity: AuthenticatedPairingPeerIdentity
+  createdAt: number
+  expiresAt: number
 }
 
 export interface AuthenticatedPairingCompletion {
@@ -170,7 +174,9 @@ export async function createAuthenticatedSyncPairingResponse(
       state: {
         responseState: created.state,
         response: { response: created.response, identityProof },
-        peerIdentity: peerIdentity(offer.identityProof)
+        peerIdentity: peerIdentity(offer.identityProof),
+        createdAt: offer.offer.createdAt,
+        expiresAt: offer.offer.expiresAt
       }
     }
   } catch (error) {
@@ -216,7 +222,9 @@ export async function acceptAuthenticatedSyncPairingResponse(
       state: {
         confirmationState: created.state,
         confirmation,
-        peerIdentity: peerIdentity(response.identityProof)
+        peerIdentity: peerIdentity(response.identityProof),
+        createdAt: offerState.offer.offer.createdAt,
+        expiresAt: offerState.offer.offer.expiresAt
       }
     }
   } catch (error) {
@@ -234,8 +242,13 @@ export async function verifyAuthenticatedSyncPairingConfirmation(
   storageDirectory: string,
   responseState: AuthenticatedPairingResponseState,
   confirmation: AuthenticatedSyncPairingConfirmation,
+  now = Date.now(),
   platform: NodeJS.Platform = process.platform
 ): Promise<{ acknowledgement: AuthenticatedSyncPairingAcknowledgement; sessionKey: Buffer }> {
+  if (!Number.isSafeInteger(now) || now < responseState.createdAt - 30_000 || now > responseState.expiresAt) {
+    clearState(responseState.responseState)
+    throw new Error('Pairing offer has expired.')
+  }
   const transcript = Buffer.from(responseState.responseState.transcript, 'utf8')
   try {
     if (!verifyPairingIdentityProof(
@@ -272,8 +285,13 @@ export async function verifyAuthenticatedSyncPairingConfirmation(
 /** Receiver verifies the source's signed acknowledgement before releasing its session key. */
 export function completeAuthenticatedSyncPairing(
   confirmationState: AuthenticatedPairingConfirmationState,
-  acknowledgement: AuthenticatedSyncPairingAcknowledgement
+  acknowledgement: AuthenticatedSyncPairingAcknowledgement,
+  now = Date.now()
 ): AuthenticatedPairingCompletion {
+  if (!Number.isSafeInteger(now) || now < confirmationState.createdAt - 30_000 || now > confirmationState.expiresAt) {
+    clearState(confirmationState.confirmationState)
+    throw new Error('Pairing offer has expired.')
+  }
   const transcript = Buffer.from(confirmationState.confirmationState.transcript, 'utf8')
   try {
     if (!verifyPairingIdentityProof(
