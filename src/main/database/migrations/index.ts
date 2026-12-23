@@ -4,6 +4,7 @@ import { syncFoundationMigration } from './001_sync_foundation'
 import { unpaidBillsMigration } from './002_unpaid_bills'
 import { userRolesMigration } from './003_user_roles'
 import { localSyncJournalMigration } from './004_local_sync_journal'
+import { immutableBillPaymentsMigration } from './005_immutable_bill_payments'
 
 export interface Migration {
   version: number
@@ -15,7 +16,8 @@ const migrations: Migration[] = [
   syncFoundationMigration,
   unpaidBillsMigration,
   userRolesMigration,
-  localSyncJournalMigration
+  localSyncJournalMigration,
+  immutableBillPaymentsMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

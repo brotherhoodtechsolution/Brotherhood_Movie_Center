@@ -6,13 +6,14 @@ import { syncFoundationMigration } from '../src/main/database/migrations/001_syn
 import { unpaidBillsMigration } from '../src/main/database/migrations/002_unpaid_bills.ts'
 import { userRolesMigration } from '../src/main/database/migrations/003_user_roles.ts'
 import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
+import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
 
 function createDatabase(): Database.Database {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
