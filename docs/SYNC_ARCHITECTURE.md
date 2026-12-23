@@ -57,6 +57,22 @@ Business-day records and singleton business-profile data need explicit determini
 
 The existing sync foundation tables are a starting point only. A new migration must add durable inbox/acknowledgement and payment identity support, validate legacy rows, and preserve the existing migration history. It must not reuse migration versions 1-3.
 
+## Initial data bootstrap (required before pairing a second computer)
+
+A migrated database has stable UUIDs for its existing rows, but migration does not enqueue those historical rows. This is deliberate: automatic backfill could replay old transactions as new inserts and duplicate a business's financial history.
+
+The first synchronization between computers must therefore use an explicit administrator-approved bootstrap:
+
+1. Select one computer as the authoritative source for the initial business history. It must be backed up and have no unresolved local sync work.
+2. Prepare a versioned snapshot in dependency order: business profile text, business days, income transactions, expenses, then payment events. Every relationship in the snapshot uses UUIDs, never SQLite integer IDs.
+3. The receiving computer must be a fresh sync participant with no independent business history. If it already has business days, income, expenses, or payment records, stop and require a reviewed reconciliation; never merge two populated databases automatically.
+4. Preserve the receiving computer's own device UUID, credentials, and sequence counter. Imported records keep the source record UUIDs, while future changes originate from the receiving computer's own identity.
+5. Import atomically, verify row counts, UUID uniqueness, parent references, financial totals, and payment history, then require administrator confirmation before enabling transports.
+6. Record a bootstrap manifest and source identity so the same snapshot cannot be applied twice.
+
+Legacy paid transactions require special treatment: the unpaid-bills migration marks older no-customer income rows as fully paid but does not create individual `bill_payments` events for them. A bootstrap must preserve that historical `amount_paid` opening balance separately from the explicit payment-event ledger; it must not fabricate payment dates or pretend those legacy balances were recorded as individual payment events.
+
+The import/apply engine must suppress local outbox triggers while applying remote/bootstrap data and must preserve the original source UUID, entity version, and origin metadata. Until those import safeguards and validation checks exist, initial bootstrap and live transport remain disabled.
 ## Conflict policy
 
 - Independent inserts with different UUIDs can coexist.
@@ -106,8 +122,8 @@ Daily-accounting bulk replacement and Excel import must be refactored to emit th
 
 ## Implementation sequence
 
-1. **Audit and harden the local protocol:** map every mutation path (normal entry, payments, deletes, daily replacement, Excel import, profile changes); design migration 004; add UUID identity for payments, inbox/deduplication, acknowledgements, tombstones, and transactional outbox capture.
-2. **Local-only protocol tests:** test idempotency, foreign-key resolution, duplicate delivery, offline queueing, concurrent edits, tombstones, payment immutability, and restore/recovery with two temporary SQLite databases.
+1. **Audit and harden the local protocol:** map every mutation path (normal entry, payments, deletes, daily replacement, Excel import, profile changes); add forward migrations for payment UUIDs, inbox/deduplication, acknowledgements, tombstones, and transactional outbox capture; preserve existing migration history.
+2. **Local-only protocol tests:** test idempotency, foreign-key resolution, duplicate delivery, offline queueing, concurrent edits, tombstones, payment immutability, legacy bootstrap accounting, and restore/recovery with two temporary SQLite databases.
 3. **LAN transport:** authenticated pairing and HTTPS package exchange using the shared protocol.
 4. **Google Drive transport:** OAuth authorization, shared-folder setup, encrypted package upload/download, acknowledgements, retries, and credential recovery.
 5. **Telegram notifications:** secure bot configuration, allowlisted chat, test notification, minimal status alerts.

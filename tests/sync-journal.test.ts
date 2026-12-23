@@ -120,6 +120,33 @@ test('local sync journal captures inserts, updates, deletes and payment events',
   }
 })
 
+test('legacy financial records receive stable IDs but are not silently queued as a bootstrap', () => {
+  const db = new Database(':memory:')
+  db.pragma('foreign_keys = ON')
+  try {
+    initializeDatabase(db)
+    const day = db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2017, 4, 12)').run()
+    const transaction = db.prepare("INSERT INTO daily_transactions (business_day_id, entry_order, category, unit, price, customer_name, amount_paid) VALUES (?, 1, 'series_movies', 1, 80, '', 0)").run(Number(day.lastInsertRowid))
+    db.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Legacy expense', 15)").run(Number(day.lastInsertRowid))
+    db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+    for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration]) {
+      const apply = db.transaction(() => {
+        migration.up(db)
+        db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
+      })
+      apply()
+    }
+    const legacyTransaction = db.prepare('SELECT sync_id, price, amount_paid FROM daily_transactions WHERE id = ?').get(Number(transaction.lastInsertRowid)) as { sync_id: string; price: number; amount_paid: number }
+    const legacyPaymentCount = db.prepare('SELECT COUNT(*) AS count FROM bill_payments WHERE transaction_id = ?').get(Number(transaction.lastInsertRowid)) as { count: number }
+    const queuedCount = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+    assert.match(legacyTransaction.sync_id, /^[0-9a-f-]{36}$/i)
+    assert.equal(legacyTransaction.amount_paid, legacyTransaction.price)
+    assert.equal(legacyPaymentCount.count, 0)
+    assert.equal(queuedCount.count, 0)
+  } finally {
+    db.close()
+  }
+})
 test('sync inbox deduplicates a received change and acknowledgements are idempotent', () => {
   const db = createDatabase()
   try {
