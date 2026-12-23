@@ -126,7 +126,7 @@ test('legacy financial records receive stable IDs but are not silently queued as
   try {
     initializeDatabase(db)
     const day = db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2017, 4, 12)').run()
-    const transaction = db.prepare("INSERT INTO daily_transactions (business_day_id, entry_order, category, unit, price, customer_name, amount_paid) VALUES (?, 1, 'series_movies', 1, 80, '', 0)").run(Number(day.lastInsertRowid))
+    const transaction = db.prepare("INSERT INTO daily_transactions (business_day_id, entry_order, category, unit, price) VALUES (?, 1, 'series_movies', 1, 80)").run(Number(day.lastInsertRowid))
     db.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Legacy expense', 15)").run(Number(day.lastInsertRowid))
     db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
     for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration]) {
