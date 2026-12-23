@@ -164,6 +164,13 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
 }
 
 function conflictReason(db: Database.Database, change: IncomingSyncChange, existing: ExistingRecord | null): string | null {
+  if (change.entityType === 'bill_payment' && change.operation !== 'INSERT') {
+    return 'Payment history is append-only; only new payment events can be received.'
+  }
+  if (change.entityType === 'business_profile' && change.operation !== 'UPDATE') {
+    return 'Business profile synchronization supports updates only.'
+  }
+
   const tombstone = db.prepare(
     'SELECT entity_version FROM sync_tombstones WHERE entity_type = ? AND entity_sync_id = ?'
   ).get(change.entityType, change.entitySyncId) as { entity_version: number } | undefined
@@ -193,18 +200,6 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   if (change.operation === 'DELETE' && change.entityType === 'business_day' && existing) {
     const child = db.prepare('SELECT 1 FROM daily_transactions WHERE business_day_id = ? UNION ALL SELECT 1 FROM daily_expenses WHERE business_day_id = ? LIMIT 1').get(existing.id, existing.id)
     if (child) return 'The business day still has financial records.'
-  }
-  if (change.entityType === 'bill_payment' && change.operation !== 'INSERT') {
-    return 'Payment history is append-only; only new payment events can be received.'
-  }
-  if (change.entityType === 'business_profile' && change.operation !== 'UPDATE') {
-    return 'Business profile synchronization supports updates only.'
-  }
-  if (change.operation === 'DELETE' && change.entityType === 'bill_payment') {
-    return 'Payment history is append-only and cannot be deleted.'
-  }
-  if (change.operation === 'DELETE' && change.entityType === 'business_profile') {
-    return 'The business profile cannot be deleted by synchronization.'
   }
   if (change.entityType === 'transaction' && change.operation !== 'DELETE') {
     const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?')
