@@ -1,6 +1,6 @@
 import { registerSecureIpcHandler } from './ipc-security'
 import { BrowserWindow } from 'electron'
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { assertCanUpdateUser, hashPassword, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
 import { getDatabase } from './database/connection'
 import { approvePairedDevice } from './database/sync-pairing-approval'
 import { revokeDevice } from './database/sync-device-credentials'
@@ -24,39 +24,6 @@ const failedLoginTimes: number[] = []
 const MAX_LOGIN_ATTEMPTS = 10
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
 
-function normalizeUsername(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('Enter a valid username')
-  const username = value.trim().toLowerCase()
-  if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
-    throw new Error('Username must be 3–32 characters and use letters, numbers, dots, underscores, or hyphens')
-  }
-  return username
-}
-
-function validatePassword(value: unknown): string {
-  if (typeof value !== 'string' || value.length < 6 || value.length > 128) {
-    throw new Error('Password must be between 6 and 128 characters')
-  }
-  return value
-}
-
-function hashPassword(password: string): string {
-  const salt = randomBytes(16)
-  const derived = scryptSync(password, salt, 64)
-  return `scrypt:${salt.toString('hex')}:${derived.toString('hex')}`
-}
-
-function verifyPassword(password: string, stored: string): boolean {
-  const [algorithm, saltHex, hashHex] = stored.split(':')
-  if (algorithm !== 'scrypt' || !saltHex || !hashHex) return false
-  try {
-    const expected = Buffer.from(hashHex, 'hex')
-    const actual = scryptSync(password, Buffer.from(saltHex, 'hex'), expected.length)
-    return expected.length === actual.length && timingSafeEqual(expected, actual)
-  } catch {
-    return false
-  }
-}
 
 function recordFailedLogin(): void {
   const now = Date.now()
@@ -134,13 +101,6 @@ export function requireRole(...allowedRoles: UserRole[]): AuthSession {
     throw new Error('You do not have permission to perform this action')
   }
   return session
-}
-
-function validateRole(value: unknown): UserRole {
-  if (value !== 'admin' && value !== 'manager' && value !== 'cashier') {
-    throw new Error('Select a valid user role')
-  }
-  return value
 }
 
 export function getCurrentSession(): AuthSession | null {
@@ -477,16 +437,16 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const role = validateRole(data?.role)
     const isActive = data?.isActive === true
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select a valid user')
-    if (id === actor.id && (!isActive || role !== 'admin')) {
-      throw new Error('You cannot disable or change the role of your own administrator account')
-    }
     const target = db.prepare('SELECT id, app_role AS role, is_active AS isActive FROM users WHERE id = ?')
       .get(id) as { id: number; role: UserRole; isActive: number } | undefined
     if (!target) throw new Error('User account was not found')
-    if (target.role === 'admin' && (role !== 'admin' || !isActive)) {
-      const activeAdmins = db.prepare("SELECT COUNT(*) AS count FROM users WHERE app_role = 'admin' AND is_active = 1").get() as { count: number }
-      if (activeAdmins.count <= 1) throw new Error('The last active administrator cannot be removed or downgraded')
-    }
+    const activeAdmins = target.role === 'admin' && (role !== 'admin' || !isActive)
+      ? (db.prepare("SELECT COUNT(*) AS count FROM users WHERE app_role = 'admin' AND is_active = 1").get() as { count: number }).count
+      : 0
+    assertCanUpdateUser({
+      actorId: actor.id, targetId: id, targetRole: target.role,
+      newRole: role, isActive, activeAdminCount: activeAdmins
+    })
     db.prepare(`
       UPDATE users SET app_role = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
