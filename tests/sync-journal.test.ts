@@ -9,6 +9,8 @@ import { localSyncJournalMigration } from '../src/main/database/migrations/004_l
 import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
 import { durableSyncTombstonesMigration } from '../src/main/database/migrations/006_durable_sync_tombstones.ts'
 import { syncApplyContextMigration } from '../src/main/database/migrations/007_sync_apply_context.ts'
+import { genericSyncConflictsMigration } from '../src/main/database/migrations/008_generic_sync_conflicts.ts'
+import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
@@ -17,7 +19,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -638,6 +640,118 @@ test('database restore is blocked while local outgoing sync work is pending', ()
       () => captureLocalSyncIdentity(db),
       /unacknowledged changes or unresolved conflicts/
     )
+  } finally {
+    db.close()
+  }
+})
+
+
+function registerSyncPeer(db: Database.Database, peerId: string): void {
+  db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Test peer', 'active')").run(peerId)
+  db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(peerId)
+}
+
+function incomingDayChange(overrides: Partial<IncomingSyncChange> = {}): IncomingSyncChange {
+  const entitySyncId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  return {
+    changeId: '11111111111141118111111111111111',
+    originDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    deviceSequence: 1,
+    protocolVersion: 1,
+    entityType: 'business_day',
+    entitySyncId,
+    operation: 'INSERT',
+    entityVersion: 1,
+    payload: {
+      syncId: entitySyncId,
+      version: 1,
+      ethiopianYear: 2018,
+      ethiopianMonth: 2,
+      ethiopianDay: 3,
+      gregorianDate: null
+    },
+    ...overrides
+  }
+}
+
+test('incoming sync processor applies a validated change once and deduplicates retries', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange()
+    registerSyncPeer(db, change.originDeviceId)
+
+    const first = applyIncomingSyncChange(db, change)
+    const retry = applyIncomingSyncChange(db, change)
+    const day = db.prepare('SELECT sync_id, version, gregorian_date FROM business_days WHERE sync_id = ?')
+      .get(change.entitySyncId) as { sync_id: string; version: number; gregorian_date: string | null }
+    const inbox = db.prepare('SELECT apply_status FROM sync_inbox WHERE change_id = ?')
+      .get(change.changeId) as { apply_status: string }
+    const outbox = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+
+    assert.equal(first.status, 'applied')
+    assert.equal(retry.status, 'duplicate')
+    assert.equal(day.sync_id, change.entitySyncId)
+    assert.equal(day.version, 1)
+    assert.equal(day.gregorian_date, null)
+    assert.equal(inbox.apply_status, 'applied')
+    assert.equal(outbox.count, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('incoming version conflicts are recorded without overwriting local financial data', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange({
+      operation: 'UPDATE',
+      entityVersion: 3,
+      payload: {
+        syncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        version: 3,
+        ethiopianYear: 2018,
+        ethiopianMonth: 2,
+        ethiopianDay: 3,
+        gregorianDate: null
+      }
+    })
+    registerSyncPeer(db, change.originDeviceId)
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version) VALUES (2018, 2, 3, ?, 1)')
+      .run(change.entitySyncId)
+
+    const result = applyIncomingSyncChange(db, change)
+    const local = db.prepare('SELECT version, ethiopian_year FROM business_days WHERE sync_id = ?')
+      .get(change.entitySyncId) as { version: number; ethiopian_year: number }
+    const conflict = db.prepare('SELECT reason, local_version, incoming_version, resolution_status FROM sync_conflict_records WHERE change_id = ?')
+      .get(change.changeId) as { reason: string; local_version: number; incoming_version: number; resolution_status: string }
+    const state = db.prepare('SELECT last_server_sequence FROM sync_state WHERE device_id = ?')
+      .get(change.originDeviceId) as { last_server_sequence: number }
+
+    assert.equal(result.status, 'conflict')
+    assert.equal(local.version, 1)
+    assert.equal(local.ethiopian_year, 2018)
+    assert.equal(conflict.local_version, 1)
+    assert.equal(conflict.incoming_version, 3)
+    assert.equal(conflict.resolution_status, 'pending')
+    assert.match(conflict.reason, /does not directly follow/)
+    assert.equal(state.last_server_sequence, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('incoming sync processor rejects sequence gaps without recording partial inbox state', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange({ deviceSequence: 2 })
+    registerSyncPeer(db, change.originDeviceId)
+
+    assert.throws(() => applyIncomingSyncChange(db, change), /Out-of-order sync delivery/)
+    const inbox = db.prepare('SELECT COUNT(*) AS count FROM sync_inbox').get() as { count: number }
+    const days = db.prepare('SELECT COUNT(*) AS count FROM business_days WHERE sync_id = ?')
+      .get(change.entitySyncId) as { count: number }
+    assert.equal(inbox.count, 0)
+    assert.equal(days.count, 0)
   } finally {
     db.close()
   }
