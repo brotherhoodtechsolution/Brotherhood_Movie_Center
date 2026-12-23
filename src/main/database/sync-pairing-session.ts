@@ -197,6 +197,7 @@ export class SyncPairingSessionManager {
       throw new Error('Pairing code is invalid.')
     }
     const offerId = offer.offer?.offerId
+    if (typeof offerId !== 'string') throw new Error('Pairing offer identifier is missing.')
     validateOfferId(offerId)
     if (this.responses.has(offerId) || this.confirmations.has(offerId)) {
       throw new Error('A pairing session with this offer identifier already exists.')
