@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { withSyncApplyContext } from './sync-apply-context.ts'
 
@@ -57,50 +57,63 @@ function optionalString(payload: Record<string, unknown>, key: string): string {
   return value
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize)
+  if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]))
+  return value
+}
+function fingerprintChange(change: IncomingSyncChange): string {
+  return createHash('sha256').update(JSON.stringify(canonicalize(change))).digest('hex')
+}
+function requiredUuid(payload: Record<string, unknown>, key: string): string {
+  const value = requiredString(payload, key)
+  if (!entityIdPattern.test(value)) throw new Error('Invalid sync payload identity: ' + key)
+  return value
+}
+function requireNonNegative(value: number, key: string): void {
+  if (value < 0) throw new Error('Sync payload field must not be negative: ' + key)
+}
+
 function validateChange(change: IncomingSyncChange): void {
   if (!isObject(change)) throw new Error('Invalid incoming sync change.')
-  if (!changeIdPattern.test(change.changeId) || !uuidPattern.test(change.originDeviceId) ||
-      !entityIdPattern.test(change.entitySyncId)) throw new Error('Invalid sync identity.')
-  if (!Number.isSafeInteger(change.deviceSequence) || change.deviceSequence < 1) {
-    throw new Error('Invalid device sequence.')
-  }
+  if (typeof change.changeId !== 'string' || !changeIdPattern.test(change.changeId) ||
+      typeof change.originDeviceId !== 'string' || !uuidPattern.test(change.originDeviceId) ||
+      typeof change.entitySyncId !== 'string' || !entityIdPattern.test(change.entitySyncId)) throw new Error('Invalid sync identity.')
+  if (!Number.isSafeInteger(change.deviceSequence) || change.deviceSequence < 1) throw new Error('Invalid device sequence.')
   if (change.protocolVersion !== 1) throw new Error('Unsupported sync protocol version.')
-  if (!supportedEntities.has(change.entityType) ||
-      !['INSERT', 'UPDATE', 'DELETE'].includes(change.operation)) {
-    throw new Error('Unsupported sync entity or operation.')
-  }
-  if (!Number.isSafeInteger(change.entityVersion) || change.entityVersion < 1 || !isObject(change.payload)) {
-    throw new Error('Invalid sync entity version or payload.')
-  }
-  if (change.payload.syncId !== change.entitySyncId || change.payload.version !== change.entityVersion) {
-    throw new Error('Sync payload identity/version does not match its envelope.')
-  }
+  if (!supportedEntities.has(change.entityType) || !['INSERT', 'UPDATE', 'DELETE'].includes(change.operation)) throw new Error('Unsupported sync entity or operation.')
+  if (!Number.isSafeInteger(change.entityVersion) || change.entityVersion < 1 || !isObject(change.payload)) throw new Error('Invalid sync entity version or payload.')
+  if (change.payload.syncId !== change.entitySyncId || change.payload.version !== change.entityVersion) throw new Error('Sync payload identity/version does not match its envelope.')
   if (change.operation === 'DELETE') return
   switch (change.entityType) {
-    case 'business_day':
-      requiredNumber(change.payload, 'ethiopianYear')
-      requiredNumber(change.payload, 'ethiopianMonth')
-      requiredNumber(change.payload, 'ethiopianDay')
+    case 'business_day': {
+      const year = requiredNumber(change.payload, 'ethiopianYear'), month = requiredNumber(change.payload, 'ethiopianMonth'), day = requiredNumber(change.payload, 'ethiopianDay')
+      if (!Number.isSafeInteger(year) || year < 1 || !Number.isSafeInteger(month) || month < 1 || month > 13 || !Number.isSafeInteger(day) || day < 1 || day > (month === 13 ? 6 : 30)) throw new Error('Invalid Ethiopian business-day date.')
       if (change.payload.gregorianDate !== null && change.payload.gregorianDate !== undefined) requiredString(change.payload, 'gregorianDate')
       break
-    case 'transaction':
-      requiredString(change.payload, 'businessDaySyncId')
-      if (!Number.isSafeInteger(requiredNumber(change.payload, 'entryOrder')) || requiredNumber(change.payload, 'entryOrder') < 1) throw new Error('Invalid sync payload field: entryOrder')
+    }
+    case 'transaction': {
+      requiredUuid(change.payload, 'businessDaySyncId')
+      const order = requiredNumber(change.payload, 'entryOrder')
+      if (!Number.isSafeInteger(order) || order < 1) throw new Error('Invalid sync payload field: entryOrder')
       if (!['series_movies', 'amharic_movie', 'hind_eng_movies', 'copy', 'print', 'scan_music', 'repair', 'ps'].includes(requiredString(change.payload, 'category'))) throw new Error('Invalid transaction category.')
-      requiredNumber(change.payload, 'unit')
-      requiredNumber(change.payload, 'price')
+      const unit = requiredNumber(change.payload, 'unit'), price = requiredNumber(change.payload, 'price'), paid = requiredNumber(change.payload, 'amountPaid')
+      requireNonNegative(unit, 'unit'); requireNonNegative(price, 'price'); requireNonNegative(paid, 'amountPaid')
+      if (paid > price) throw new Error('Transaction amountPaid cannot exceed price.')
       optionalString(change.payload, 'customerName')
-      requiredNumber(change.payload, 'amountPaid')
       break
-    case 'expense':
-      requiredString(change.payload, 'businessDaySyncId')
-      requiredNumber(change.payload, 'entryOrder')
+    }
+    case 'expense': {
+      requiredUuid(change.payload, 'businessDaySyncId')
+      const order = requiredNumber(change.payload, 'entryOrder')
+      if (!Number.isSafeInteger(order) || order < 1) throw new Error('Invalid sync payload field: entryOrder')
       requiredString(change.payload, 'usedFor')
-      requiredNumber(change.payload, 'cost')
+      requireNonNegative(requiredNumber(change.payload, 'cost'), 'cost')
       break
+    }
     case 'bill_payment':
       if (change.operation === 'INSERT') {
-        requiredString(change.payload, 'transactionSyncId')
+        requiredUuid(change.payload, 'transactionSyncId')
         if (requiredNumber(change.payload, 'amount') <= 0) throw new Error('Payment amount must be positive.')
         requiredString(change.payload, 'paidAt')
       }
@@ -108,10 +121,7 @@ function validateChange(change: IncomingSyncChange): void {
     case 'business_profile':
       if (change.operation === 'UPDATE') {
         requiredString(change.payload, 'businessName')
-        optionalString(change.payload, 'phone')
-        optionalString(change.payload, 'email')
-        optionalString(change.payload, 'address')
-        optionalString(change.payload, 'registrationNumber')
+        optionalString(change.payload, 'phone'); optionalString(change.payload, 'email'); optionalString(change.payload, 'address'); optionalString(change.payload, 'registrationNumber')
       }
       break
   }
@@ -335,11 +345,13 @@ export function applyIncomingSyncChange(
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(change.originDeviceId) as { status: string } | undefined
     if (!peer || peer.status !== 'active') throw new Error('Incoming change is from an unknown or inactive device.')
 
-    const previous = db.prepare('SELECT apply_status, origin_device_id, device_sequence FROM sync_inbox WHERE change_id = ?').get(change.changeId) as { apply_status: string; origin_device_id: string; device_sequence: number } | undefined
+    const previous = db.prepare('SELECT apply_status, origin_device_id, device_sequence, payload_fingerprint FROM sync_inbox WHERE change_id = ?').get(change.changeId) as { apply_status: string; origin_device_id: string; device_sequence: number; payload_fingerprint: string | null } | undefined
     if (previous) {
       if (previous.origin_device_id !== change.originDeviceId || previous.device_sequence !== change.deviceSequence) {
         throw new Error('Change ID was reused with different delivery metadata.')
       }
+      const incomingFingerprint = fingerprintChange(change)
+      if (!previous.payload_fingerprint || previous.payload_fingerprint !== incomingFingerprint) throw new Error('Change ID was reused with different content or cannot be verified against this inbox record.')
       const state = db.prepare('SELECT last_server_sequence FROM sync_state WHERE device_id = ?').get(change.originDeviceId) as { last_server_sequence: number }
       return { status: 'duplicate', changeId: change.changeId, lastSequence: state.last_server_sequence }
     }
@@ -354,9 +366,9 @@ export function applyIncomingSyncChange(
     if (sequenceCollision) throw new Error('A different change already used this device sequence.')
 
     db.prepare(`
-      INSERT INTO sync_inbox(change_id, origin_device_id, device_sequence, protocol_version, apply_status)
-      VALUES (?, ?, ?, ?, 'received')
-    `).run(change.changeId, change.originDeviceId, change.deviceSequence, change.protocolVersion)
+      INSERT INTO sync_inbox(change_id, origin_device_id, device_sequence, protocol_version, apply_status, payload_fingerprint)
+      VALUES (?, ?, ?, ?, 'received', ?)
+    `).run(change.changeId, change.originDeviceId, change.deviceSequence, change.protocolVersion, fingerprintChange(change))
 
     const existing = readExisting(db, change.entityType, change.entitySyncId)
     const reason = conflictReason(db, change, existing)
