@@ -27,6 +27,15 @@ import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage, verifyDeviceMessage, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 import { createPairingIdentityProof, verifyPairingIdentityProof, verifyRegisteredPairingIdentityProof } from '../src/main/database/sync-pairing-identity.ts'
 import {
+  createAuthenticatedSyncPairingOffer,
+  createAuthenticatedSyncPairingResponse,
+  acceptAuthenticatedSyncPairingResponse,
+  verifyAuthenticatedSyncPairingConfirmation,
+  completeAuthenticatedSyncPairing,
+  type AuthenticatedSyncPairingResponse
+} from '../src/main/database/sync-pairing-authenticated.ts'
+
+import {
   acceptSyncPairingResponse,
   completeSyncPairing,
   createSyncPairingOffer,
@@ -1687,6 +1696,93 @@ test('registered pairing identity proofs require an active matching credential',
   } finally {
     sourceDb.close()
     receiverDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+
+test('authenticated pairing binds all four handshake stages to permanent device identities', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId
+    )
+    const accepted = await acceptAuthenticatedSyncPairingResponse(
+      receiverDb, storage, receiverDirectory, offered.state, responded.response
+    )
+    const acknowledged = await verifyAuthenticatedSyncPairingConfirmation(
+      sourceDb, storage, sourceDirectory, responded.state, accepted.confirmation
+    )
+    const completed = completeAuthenticatedSyncPairing(
+      accepted.state, acknowledged.acknowledgement
+    )
+
+    assert.deepEqual(completed.sessionKey, acknowledged.sessionKey)
+    assert.equal(completed.peerIdentity.deviceId, sourceIdentity.deviceId)
+    assert.equal(completed.peerIdentity.keyFingerprint, sourceIdentity.keyFingerprint)
+    assert.equal(completed.peerIdentity.pendingApprovalRequired, true)
+    assert.equal(responded.state.peerIdentity.deviceId, receiverIdentity.deviceId)
+    assert.equal(responded.state.peerIdentity.pendingApprovalRequired, true)
+    assert.equal((receiverDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { count: number }).count, 0)
+    assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+    completed.sessionKey.fill(0)
+    acknowledged.sessionKey.fill(0)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('authenticated pairing rejects an altered identity proof without releasing a session key', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-tamper-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId
+    )
+    const altered = {
+      ...responded.response,
+      identityProof: {
+        ...responded.response.identityProof,
+        transcriptSha256: '0'.repeat(64)
+      }
+    }
+    await assert.rejects(
+      () => acceptAuthenticatedSyncPairingResponse(
+        receiverDb, storage, receiverDirectory, offered.state, altered
+      ),
+      /identity proof is invalid/
+    )
+    assert.equal(responded.state.responseState.consumed, false)
+    responded.state.responseState.sessionKey.fill(0)
+    responded.state.responseState.proofKey.fill(0)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })
