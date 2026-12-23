@@ -1175,9 +1175,11 @@ test('legacy-style income inserts retain their paid amount as an opening balance
     assert.equal(transaction.amount_paid, 20)
     assert.equal(transaction.opening_paid_balance, 20)
 
-    const update = db.prepare("SELECT payload FROM sync_queue WHERE entity_type = 'transaction' AND operation = 'UPDATE' ORDER BY rowid DESC LIMIT 1").get() as { payload: string } | undefined
-    assert.ok(update)
-    assert.equal(JSON.parse(update.payload).openingPaidBalance, 20)
+    const insert = db.prepare("SELECT payload FROM sync_queue WHERE entity_type = 'transaction' AND operation = 'INSERT' ORDER BY rowid DESC LIMIT 1").get() as { payload: string } | undefined
+    assert.ok(insert)
+    const payload = JSON.parse(insert.payload) as { amountPaid: number; openingPaidBalance: number }
+    assert.equal(payload.amountPaid, 20)
+    assert.equal(payload.openingPaidBalance, 20)
   } finally {
     db.close()
   }
