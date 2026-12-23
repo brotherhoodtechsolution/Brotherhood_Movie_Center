@@ -1544,6 +1544,15 @@ test('paired-device registration and approval require an active administrator an
     assert.throws(() => approvePairedDevice(db, pending.credentialId, admin), /Only an active administrator/)
     assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'pending')
     assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
+
+    const bootstrapPeerId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Bootstrap source', 'bootstrap_pending')").run(bootstrapPeerId)
+    const bootstrapIdentity = { ...identity, deviceId: bootstrapPeerId }
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, bootstrapIdentity, 'Bootstrap source', admin),
+      /already registered/
+    )
+    assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(bootstrapPeerId) as { status: string }).status, 'bootstrap_pending')
   } finally {
     db.close()
   }
