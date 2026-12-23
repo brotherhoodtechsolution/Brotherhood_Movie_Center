@@ -42,7 +42,6 @@ export interface PairingResponseResult {
 }
 
 export interface PairingConfirmationResult {
-  confirmation: AuthenticatedSyncPairingConfirmation
   peer: PairingPeerPreview
   expiresAt: number
 }
@@ -128,6 +127,7 @@ export class SyncPairingSessionManager {
   private readonly offers = new Map<string, AuthenticatedPairingOfferState>()
   private readonly responses = new Map<string, AuthenticatedPairingResponseState>()
   private readonly confirmations = new Map<string, AuthenticatedPairingConfirmationState>()
+  private readonly confirmedPeerFingerprints = new Set<string>()
 
   constructor(
     private readonly db: Database.Database,
@@ -153,6 +153,7 @@ export class SyncPairingSessionManager {
       if (now > state.expiresAt) {
         clearConfirmationState(state)
         this.confirmations.delete(id)
+        this.confirmedPeerFingerprints.delete(id)
       }
     }
   }
@@ -217,7 +218,6 @@ export class SyncPairingSessionManager {
   async acceptResponse(
     offerId: string,
     response: AuthenticatedSyncPairingResponse,
-    confirmedFingerprint: string,
     now = Date.now()
   ): Promise<PairingConfirmationResult> {
     this.cleanupExpired(now)
@@ -230,10 +230,8 @@ export class SyncPairingSessionManager {
       const accepted = await acceptAuthenticatedSyncPairingResponse(
         this.db, this.safeStorage, this.storageDirectory, state, response, now, this.platform
       )
-      validateFingerprint(confirmedFingerprint, accepted.state.peerIdentity.keyFingerprint)
       this.confirmations.set(offerId, accepted.state)
       return {
-        confirmation: accepted.confirmation,
         peer: preview(accepted.state.peerIdentity),
         expiresAt: accepted.state.expiresAt
       }
@@ -246,6 +244,16 @@ export class SyncPairingSessionManager {
       }
       throw error
     }
+  }
+
+  confirmResponseFingerprint(offerId: string, confirmedFingerprint: string): AuthenticatedSyncPairingConfirmation {
+    this.cleanupExpired(Date.now())
+    validateOfferId(offerId)
+    const state = this.confirmations.get(offerId)
+    if (!state) throw new Error('Pairing confirmation was not found or has expired. Start pairing again.')
+    validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
+    this.confirmedPeerFingerprints.add(offerId)
+    return state.confirmation
   }
 
   async verifyConfirmation(
@@ -304,8 +312,12 @@ export class SyncPairingSessionManager {
     const state = this.confirmations.get(offerId)
     if (!state) throw new Error('Pairing confirmation was not found or has expired. Start pairing again.')
     this.confirmations.delete(offerId)
+    const fingerprintWasConfirmed = this.confirmedPeerFingerprints.delete(offerId)
     let sessionKey: Buffer | undefined
     try {
+      if (!fingerprintWasConfirmed) {
+        throw new Error('Verify the peer fingerprint before completing device pairing.')
+      }
       validateFingerprint(confirmedFingerprint, state.peerIdentity.keyFingerprint)
       const completed = completeAuthenticatedSyncPairing(state, acknowledgement, now)
       sessionKey = completed.sessionKey
@@ -344,5 +356,6 @@ export class SyncPairingSessionManager {
       clearConfirmationState(confirmation)
       this.confirmations.delete(offerId)
     }
+    this.confirmedPeerFingerprints.delete(offerId)
   }
 }
