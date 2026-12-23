@@ -176,6 +176,78 @@ function getNextEntryOrder(
 export function registerDatabaseHandlers(): void {
   const db = getDatabase()
 
+  registerSecureIpcHandler('orders:list', () => {
+    requireRole('admin', 'manager')
+    return db.prepare(`
+      SELECT o.id, o.customer_name AS customerName,
+        o.customer_phone AS customerPhone, o.item_description AS itemDescription,
+        o.quantity, o.notes, o.status,
+        creator.username AS createdByName, o.created_at AS createdAt,
+        accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+      FROM orders o
+      JOIN users creator ON creator.id = o.created_by
+      LEFT JOIN users accepter ON accepter.id = o.accepted_by
+      ORDER BY o.created_at DESC, o.id DESC
+    `).all()
+  })
+
+  registerSecureIpcHandler('orders:create', (_event, value: unknown) => {
+    const session = requireRole('admin', 'manager')
+    const data = getObject(value)
+    const customerName = typeof data.customerName === 'string' ? data.customerName.trim() : ''
+    const customerPhone = typeof data.customerPhone === 'string' ? data.customerPhone.trim() : ''
+    const itemDescription = typeof data.itemDescription === 'string' ? data.itemDescription.trim() : ''
+    const notes = typeof data.notes === 'string' ? data.notes.trim() : ''
+    const quantity = Number(data.quantity)
+    if (!customerName || customerName.length > 100) throw new Error('Customer name is required (maximum 100 characters)')
+    if (customerPhone.length > 30) throw new Error('Phone number must be 30 characters or fewer')
+    if (!itemDescription || itemDescription.length > 160) throw new Error('Order item is required (maximum 160 characters)')
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new Error('Quantity must be a whole number from 1 to 999')
+    if (notes.length > 1000) throw new Error('Notes must be 1000 characters or fewer')
+    const result = db.prepare(`
+      INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id)
+    db.prepare(`
+      INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+      VALUES (?, 'create', 'orders', ?, ?)
+    `).run(session.id, result.lastInsertRowid, `Created pending order for ${customerName}`)
+    return { success: true, id: Number(result.lastInsertRowid) }
+  })
+
+  registerSecureIpcHandler('orders:accept', (_event, value: unknown) => {
+    const session = requireRole('admin', 'manager')
+    const orderId = Number(value)
+    if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
+    const accept = db.transaction(() => {
+      const existing = db.prepare('SELECT id, status, customer_name FROM orders WHERE id = ?').get(orderId) as { id: number; status: string; customer_name: string } | undefined
+      if (!existing) throw new Error('Order not found')
+      if (existing.status !== 'pending') throw new Error('This order has already been processed')
+      const changed = db.prepare(`
+        UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+      `).run(session.id, orderId)
+      if (changed.changes !== 1) throw new Error('This order has already been processed')
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+        VALUES (?, 'accept', 'orders', ?, ?)
+      `).run(session.id, orderId, `Accepted order for ${existing.customer_name}`)
+      const order = db.prepare(`
+        SELECT o.id, o.customer_name AS customerName,
+          o.customer_phone AS customerPhone, o.item_description AS itemDescription,
+          o.quantity, o.notes, o.status,
+          creator.username AS createdByName, o.created_at AS createdAt,
+          accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+        FROM orders o
+        JOIN users creator ON creator.id = o.created_by
+        LEFT JOIN users accepter ON accepter.id = o.accepted_by
+        WHERE o.id = ?
+      `).get(orderId)
+      return { order, acceptedBy: session.username }
+    })
+    return accept()
+  })
+
     // Get General Settings
   registerSecureIpcHandler('settings:get-general', () => {
     requireRole('admin', 'manager', 'cashier')
