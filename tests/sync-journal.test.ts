@@ -24,6 +24,7 @@ import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptS
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
+import { approvePairedDevice, registerAuthenticatedPairingPeer } from '../src/main/database/sync-pairing-approval.ts'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage, verifyDeviceMessage, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 import { createPairingIdentityProof, verifyPairingIdentityProof, verifyRegisteredPairingIdentityProof } from '../src/main/database/sync-pairing-identity.ts'
 import {
@@ -1737,6 +1738,22 @@ test('authenticated pairing binds all four handshake stages to permanent device 
     assert.equal(responded.state.peerIdentity.pendingApprovalRequired, true)
     assert.equal((receiverDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { count: number }).count, 0)
     assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+
+    const admin = Number(receiverDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncadmin', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const pending = registerAuthenticatedPairingPeer(
+      receiverDb, completed.peerIdentity, 'Office Laptop', admin, '2026-12-23T12:00:00.000Z'
+    )
+    assert.equal(pending.status, 'pending')
+    assert.equal((receiverDb.prepare('SELECT status FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { status: string }).status, 'pending_approval')
+    assert.equal((receiverDb.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'pending')
+    assert.equal((receiverDb.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(sourceIdentity.deviceId) as { sync_status: string }).sync_status, 'pending_approval')
+
+    approvePairedDevice(receiverDb, pending.credentialId, admin, '2026-12-23T12:01:00.000Z')
+    assert.equal((receiverDb.prepare('SELECT status FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { status: string }).status, 'active')
+    assert.equal((receiverDb.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'active')
+    assert.equal((receiverDb.prepare('SELECT COUNT(*) AS count FROM audit_logs WHERE user_id = ? AND action IN (\'pairing-pending-approval\', \'pairing-approved\')').get(admin) as { count: number }).count, 2)
     completed.sessionKey.fill(0)
     acknowledged.sessionKey.fill(0)
   } finally {
