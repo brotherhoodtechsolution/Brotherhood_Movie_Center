@@ -1971,12 +1971,15 @@ test('pairing session managers complete a two-computer exchange and register bot
     assert.equal(responded.peer.keyFingerprint, receiverIdentity.keyFingerprint)
 
     const offerId = offered.offer.offer.offerId
-    const accepted = await receiver.acceptResponse(offerId, responded.response, sourceIdentity.keyFingerprint, now)
+    const accepted = await receiver.acceptResponse(offerId, responded.response, now)
     assert.equal(accepted.peer.deviceId, sourceIdentity.deviceId)
     assert.equal(accepted.peer.keyFingerprint, sourceIdentity.keyFingerprint)
+    const receiverConfirmation = receiver.confirmResponseFingerprint(
+      offerId, sourceIdentity.keyFingerprint, now
+    )
 
     const acknowledged = await source.verifyConfirmation(
-      offerId, accepted.confirmation, 'Receiver computer',
+      offerId, receiverConfirmation, 'Receiver computer',
       receiverIdentity.keyFingerprint, sourceAdmin, now
     )
     assert.equal(acknowledged.registration.deviceId, receiverIdentity.deviceId)
@@ -2023,11 +2026,18 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
     const offered = await receiver.createOffer(now)
     const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
-    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, sourceIdentity.keyFingerprint, now)
+    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
+    assert.throws(
+      () => receiver.confirmResponseFingerprint(offered.offer.offer.offerId, '0'.repeat(64), now),
+      /fingerprint was not confirmed/
+    )
+    const receiverConfirmation = receiver.confirmResponseFingerprint(
+      offered.offer.offer.offerId, (await sourceIdentityFingerprint(sourceDb, storage, sourceDirectory)), now
+    )
 
     await assert.rejects(
       () => source.verifyConfirmation(
-        offered.offer.offer.offerId, accepted.confirmation, 'Receiver computer',
+        offered.offer.offer.offerId, receiverConfirmation, 'Receiver computer',
         '0'.repeat(64), sourceAdmin, now
       ),
       /fingerprint was not confirmed/
