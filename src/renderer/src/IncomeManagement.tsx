@@ -18,6 +18,7 @@ import {
 
 interface IncomeManagementProps {
   onSaved: () => void
+  canDelete?: boolean
 }
 
 interface EthiopianDate {
@@ -93,7 +94,7 @@ function getCurrentEthiopianDate(): EthiopianDate {
   }
 }
 
-function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element {
+function IncomeManagement({ onSaved, canDelete = true }: IncomeManagementProps): React.JSX.Element {
   const [initialDate] = useState<EthiopianDate>(getCurrentEthiopianDate)
 
   const [year, setYear] = useState(String(initialDate.year))
@@ -658,7 +659,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                                     })}
                                   </td>
                                   <td>
-                                    <button
+                                    {canDelete && <button
                                       type="button"
                                       className="income-delete-button"
                                       onClick={() => void handleDelete(transaction.id)}
@@ -666,7 +667,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                                     >
                                       <Trash2 size={15} />
                                       {deletingId === transaction.id ? 'Deleting...' : 'Delete'}
-                                    </button>
+                                    </button>}
                                   </td>
                                 </tr>
                               ))}

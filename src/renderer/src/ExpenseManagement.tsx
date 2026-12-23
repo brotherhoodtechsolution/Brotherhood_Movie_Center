@@ -21,6 +21,7 @@ interface ExpenseTransaction {
 
 interface ExpenseManagementProps {
   onSaved: () => void
+  canDelete?: boolean
 }
 
 const ethiopianMonths = [
@@ -71,7 +72,7 @@ function getCurrentEthiopianDate(): {
   }
 }
 
-function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Element {
+function ExpenseManagement({ onSaved, canDelete = true }: ExpenseManagementProps): React.JSX.Element {
   const [initialDate] = useState(getCurrentEthiopianDate)
 
   const [year, setYear] = useState(String(initialDate.year))
@@ -560,7 +561,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
                             })}
                           </td>
                           <td>
-                            <button
+                            {canDelete && <button
                               type="button"
                               className="income-delete-button"
                               disabled={deletingId === expense.id}
@@ -568,7 +569,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
                             >
                               <Trash2 size={15} />
                               {deletingId === expense.id ? 'Deleting...' : 'Delete'}
-                            </button>
+                            </button>}
                           </td>
                         </tr>
                       ))}

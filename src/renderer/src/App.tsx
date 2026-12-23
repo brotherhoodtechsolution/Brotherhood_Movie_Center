@@ -506,9 +506,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           ) : activePage === 'Monthly Accounting' ? (
             <MonthlyAccounting />
           ) : activePage === 'Income Management' ? (
-            <IncomeManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
+            <IncomeManagement onSaved={() => setRefreshKey((previous) => previous + 1)} canDelete={session.role !== 'cashier'} />
           ) : activePage === 'Expense Management' ? (
-            <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
+            <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} canDelete={session.role !== 'cashier'} />
           ) : activePage === 'Unpaid Bills' ? (
             <UnpaidBills />
           ) : activePage === 'Reports' ? (
