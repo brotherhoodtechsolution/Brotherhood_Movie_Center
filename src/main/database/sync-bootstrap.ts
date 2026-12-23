@@ -243,6 +243,20 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
 
 /** Creates a consistent, portable snapshot. Local integer IDs, credentials and file paths are excluded. */
 export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstrapSnapshot {
+  const localDevice = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!localDevice?.setting_value) throw new Error('This computer has no registered sync identity.')
+  const pending = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM sync_queue WHERE sync_status IN ('pending', 'processing', 'failed')) AS outgoing,
+      (SELECT COUNT(*) FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')) AS incoming,
+      (SELECT COUNT(*) FROM sync_conflict_records WHERE resolution_status = 'pending') AS conflicts,
+      (SELECT COUNT(*) FROM sync_state WHERE device_id = ? AND sync_status IN ('recovery_required', 'bootstrap_review_required')) AS recovery
+  `).get(localDevice.setting_value) as { outgoing: number; incoming: number; conflicts: number; recovery: number }
+  if (pending.outgoing || pending.incoming || pending.conflicts || pending.recovery) {
+    throw new Error('Bootstrap export is paused until this computer has no pending sync work, unresolved conflicts, or recovery review.')
+  }
   const read = db.transaction((): BootstrapBody => {
     const device = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
@@ -399,6 +413,11 @@ export function importSyncBootstrapSnapshot(
     manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.contentSha256,
       body.businessDays.length, body.transactions.length, body.expenses.length,
       body.payments.length, body.tombstones.length)
+
+    db.prepare(`
+      UPDATE sync_state SET sync_status = 'bootstrap_review_required'
+      WHERE device_id = ?
+    `).run(localIdentity.setting_value)
   })
 
   if ((db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value !== localIdentity.setting_value) {
