@@ -177,6 +177,7 @@ export function registerAuthHandlers(): void {
   registerSecureIpcHandler('auth:unlock', (_event, raw: unknown) => {
     const session = refreshCurrentSession()
     if (!session) throw new Error('Your session has expired. Please sign in again.')
+    enforceLoginLimit()
     const data = raw as Record<string, unknown>
     const password = validatePassword(data?.password)
     const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?').get(session.id) as { passwordHash: string } | undefined
