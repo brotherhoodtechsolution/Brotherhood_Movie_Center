@@ -2017,7 +2017,7 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const receiverDirectory = join(directory, 'receiver')
     const sourceDirectory = join(directory, 'source')
     const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
-    await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
     const sourceAdmin = Number(sourceDb.prepare(
       "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairadmin', 'test-hash', 'admin', 'admin', 1)"
     ).run().lastInsertRowid)
@@ -2032,7 +2032,7 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
       /fingerprint was not confirmed/
     )
     const receiverConfirmation = receiver.confirmResponseFingerprint(
-      offered.offer.offer.offerId, (await sourceIdentityFingerprint(sourceDb, storage, sourceDirectory)), now
+      offered.offer.offer.offerId, sourceIdentity.keyFingerprint, now
     )
 
     await assert.rejects(
