@@ -463,8 +463,10 @@ export function verifyLanKeyExchangeAcknowledgement(
     state.consumed = true
     throw new Error('LAN key exchange acknowledgement signature is invalid.')
   }
+  const releasedSecret = Buffer.from(state.sharedSecret)
+  state.sharedSecret.fill(0)
   state.consumed = true
-  return Buffer.from(state.sharedSecret)
+  return releasedSecret
 }
 
 /** Clears a pending offer/response/confirmation state and any derived secret. */
