@@ -278,12 +278,15 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   })
 
   registerSecureIpcHandler('sync-pairing:confirm-peer-fingerprint', (_event, raw: unknown) => {
-    requireRole('admin')
+    const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
-    return pairingSessions.confirmResponseFingerprint(
+    const confirmation = pairingSessions.confirmResponseFingerprint(
       data?.offerId as string,
       data?.confirmedFingerprint as string
     )
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'pairing-fingerprint-confirmed', 'devices', ?)")
+      .run(actor.id, JSON.stringify({ offerId: data?.offerId }))
+    return confirmation
   })
 
   registerSecureIpcHandler('sync-pairing:verify-confirmation', async (_event, raw: unknown) => {
