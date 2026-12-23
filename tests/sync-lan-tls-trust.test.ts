@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
-import { generateKeyPairSync, sign, verify } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { verifyDeviceMessageForCredential } from '../src/main/database/sync-device-key-storage.ts'
 import { lanTlsCaTrustMigration } from '../src/main/database/migrations/014_lan_tls_ca_trust.ts'
 import { createLanTlsCaAttestation } from '../src/main/database/sync-lan-tls-identity.ts'
 import {
@@ -23,47 +24,46 @@ KIA9m9K98dQ1xLSzQ6R7f2SAsIAfRvshkj/ZjH8KIe9aNpfQYB7WbuoAluzE70ZF
 CkV+EyLl0/R5vVWfDQ==
 -----END CERTIFICATE-----`
 
-function database(): Database.Database {
+function database(publicKeyDerBase64: string): Database.Database {
   const db = new Database(':memory:')
+  const keyFingerprint = createHash('sha256').update(Buffer.from(publicKeyDerBase64, 'base64')).digest('hex')
   db.pragma('foreign_keys = ON')
   db.exec(`
     CREATE TABLE users(id INTEGER PRIMARY KEY, app_role TEXT NOT NULL, is_active INTEGER NOT NULL);
     CREATE TABLE devices(id TEXT PRIMARY KEY, status TEXT NOT NULL);
-    CREATE TABLE device_credentials(credential_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, status TEXT NOT NULL, activated_at TEXT);
+    CREATE TABLE device_credentials(credential_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, algorithm TEXT NOT NULL, public_key_der_base64 TEXT NOT NULL, key_fingerprint_sha256 TEXT NOT NULL, status TEXT NOT NULL, activated_at TEXT, last_authenticated_at TEXT);
     CREATE TABLE sync_state(device_id TEXT PRIMARY KEY, sync_status TEXT NOT NULL);
     CREATE TABLE audit_logs(user_id INTEGER, action TEXT, entity TEXT, details TEXT, created_at TEXT);
   `)
   db.prepare('INSERT INTO users VALUES (1, ?, 1)').run('admin')
   db.prepare('INSERT INTO users VALUES (2, ?, 1)').run('manager')
   db.prepare('INSERT INTO devices VALUES (?, ?)').run(DEVICE_ID, 'active')
-  db.prepare('INSERT INTO device_credentials VALUES (?, ?, ?, ?)').run(CREDENTIAL_ID, DEVICE_ID, 'active', '2026-01-01T00:00:00.000Z')
+  db.prepare('INSERT INTO device_credentials VALUES (?, ?, ?, ?, ?, ?, ?, NULL)').run(CREDENTIAL_ID, DEVICE_ID, 'Ed25519', publicKeyDerBase64, keyFingerprint, 'active', '2026-01-01T00:00:00.000Z')
   db.prepare('INSERT INTO sync_state VALUES (?, ?)').run(DEVICE_ID, 'idle')
   lanTlsCaTrustMigration.up(db)
   return db
 }
 
 test('LAN TLS CA trust requires administrator approval and binds the active device credential', async () => {
-  const db = database()
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const db = database(publicKeyDerBase64)
   try {
-    const pair = generateKeyPairSync('ed25519')
     const attestation = await createLanTlsCaAttestation(
       DEVICE_ID,
       CA_CERTIFICATE,
-      async (message) => sign(null, message, pair.privateKey).toString('base64url')
+      async (message) => sign(null, Buffer.concat([Buffer.from('BMC-DEVICE-SIGNATURE-V1:'), Buffer.from(message)]), pair.privateKey).toString('base64url')
     )
-    const verifier = (deviceId: string, message: Uint8Array, signature: string): boolean =>
-      deviceId === DEVICE_ID && verify(null, message, pair.publicKey, Buffer.from(signature, 'base64url'))
-
     assert.throws(
-      () => approveAttestedLanTlsCa(db, attestation, 2, verifier),
+      () => approveAttestedLanTlsCa(db, attestation, 2),
       /Only an active administrator/
     )
-    const approved = approveAttestedLanTlsCa(db, attestation, 1, verifier)
+    const approved = approveAttestedLanTlsCa(db, attestation, 1)
     assert.equal(approved.deviceId, DEVICE_ID)
     assert.equal(approved.credentialId, CREDENTIAL_ID)
     assert.equal(listActiveLanTlsCaTrust(db).length, 1)
     assert.throws(
-      () => approveAttestedLanTlsCa(db, attestation, 1, verifier),
+      () => approveAttestedLanTlsCa(db, attestation, 1),
       /already been registered/
     )
   } finally {
@@ -72,24 +72,22 @@ test('LAN TLS CA trust requires administrator approval and binds the active devi
 })
 
 test('LAN TLS CA trust rejects devices in bootstrap or recovery review and supports permanent revocation', async () => {
-  const db = database()
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const db = database(publicKeyDerBase64)
   try {
-    const pair = generateKeyPairSync('ed25519')
     const attestation = await createLanTlsCaAttestation(
       DEVICE_ID,
       CA_CERTIFICATE,
       async (message) => sign(null, message, pair.privateKey).toString('base64url')
     )
-    const verifier = (_deviceId: string, message: Uint8Array, signature: string): boolean =>
-      verify(null, message, pair.publicKey, Buffer.from(signature, 'base64url'))
-
     db.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id = ?').run('recovery_required', DEVICE_ID)
     assert.throws(
-      () => approveAttestedLanTlsCa(db, attestation, 1, verifier),
+      () => approveAttestedLanTlsCa(db, attestation, 1),
       /bootstrap or recovery review/
     )
     db.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id = ?').run('idle', DEVICE_ID)
-    const approved = approveAttestedLanTlsCa(db, attestation, 1, verifier)
+    const approved = approveAttestedLanTlsCa(db, attestation, 1)
     revokeLanTlsCaTrust(db, approved.certificateSha256, 1, 'Device CA rotated')
     assert.equal(listActiveLanTlsCaTrust(db).length, 0)
     assert.throws(
