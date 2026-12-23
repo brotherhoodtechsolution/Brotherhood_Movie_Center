@@ -1,4 +1,4 @@
-import { createServer, type Server, type ServerOptions } from 'node:https'
+import { createServer, type ServerOptions } from 'node:https'
 import type { PeerCertificate } from 'node:tls'
 import { networkInterfaces } from 'node:os'
 import type { TLSSocket } from 'node:tls'
