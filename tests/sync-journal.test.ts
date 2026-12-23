@@ -1498,7 +1498,8 @@ test('device credential registry rejects non-Ed25519 keys and duplicate active c
 test('device revocation disables the peer and permanently revokes its credentials', () => {
   const db = createDatabase()
   try {
-    const deviceId = (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value
+    const deviceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Office Laptop', 'active')").run(deviceId)
     const pair = generateKeyPairSync('ed25519')
     const credential = registerDeviceCredential(db, deviceId, pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'))
     activateDeviceCredential(db, credential.credentialId)
@@ -1507,6 +1508,7 @@ test('device revocation disables the peer and permanently revokes its credential
     assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(credential.credentialId) as { status: string }).status, 'revoked')
     assert.equal((db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(deviceId) as { sync_status: string }).sync_status, 'revoked')
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM device_revocation_events WHERE device_id = ?').get(deviceId) as { count: number }).count, 1)
+    assert.throws(() => revokeDevice(db, (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value, 'self revoke'), /cannot revoke its own/)
     const next = generateKeyPairSync('ed25519')
     assert.throws(
       () => registerDeviceCredential(db, deviceId, next.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')),
