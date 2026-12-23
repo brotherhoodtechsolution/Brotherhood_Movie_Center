@@ -79,7 +79,7 @@ test('LAN TLS CA trust rejects devices in bootstrap or recovery review and suppo
     const attestation = await createLanTlsCaAttestation(
       DEVICE_ID,
       CA_CERTIFICATE,
-      async (message) => sign(null, message, pair.privateKey).toString('base64url')
+      async (message) => sign(null, Buffer.concat([Buffer.from('BMC-DEVICE-SIGNATURE-V1:'), Buffer.from(message)]), pair.privateKey).toString('base64url')
     )
     db.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id = ?').run('recovery_required', DEVICE_ID)
     assert.throws(
