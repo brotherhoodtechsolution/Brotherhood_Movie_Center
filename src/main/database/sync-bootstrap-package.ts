@@ -87,22 +87,26 @@ export function encryptSyncBootstrapPackage(
   const key = assertKey(encryptionKey)
   try {
     const plaintext = Buffer.from(JSON.stringify(snapshot), 'utf8')
-    if (plaintext.length === 0 || plaintext.length > MAX_PLAINTEXT_BYTES) {
-      throw new Error('Bootstrap snapshot exceeds the supported encrypted package size.')
+    try {
+      if (plaintext.length === 0 || plaintext.length > MAX_PLAINTEXT_BYTES) {
+        throw new Error('Bootstrap snapshot exceeds the supported encrypted package size.')
+      }
+      const nonce = randomBytes(NONCE_BYTES)
+      const cipher = createCipheriv(ALGORITHM, key, nonce, { authTagLength: TAG_BYTES })
+      cipher.setAAD(AAD)
+      const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
+      const envelope: EncryptedPackageEnvelope = {
+        format: FORMAT,
+        version: VERSION,
+        algorithm: ALGORITHM,
+        nonce: nonce.toString('base64'),
+        authTag: cipher.getAuthTag().toString('base64'),
+        ciphertext: ciphertext.toString('base64')
+      }
+      return Buffer.from(JSON.stringify(envelope), 'utf8')
+    } finally {
+      plaintext.fill(0)
     }
-    const nonce = randomBytes(NONCE_BYTES)
-    const cipher = createCipheriv(ALGORITHM, key, nonce, { authTagLength: TAG_BYTES })
-    cipher.setAAD(AAD)
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
-    const envelope: EncryptedPackageEnvelope = {
-      format: FORMAT,
-      version: VERSION,
-      algorithm: ALGORITHM,
-      nonce: nonce.toString('base64'),
-      authTag: cipher.getAuthTag().toString('base64'),
-      ciphertext: ciphertext.toString('base64')
-    }
-    return Buffer.from(JSON.stringify(envelope), 'utf8')
   } finally {
     key.fill(0)
   }
