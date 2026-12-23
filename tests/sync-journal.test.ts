@@ -22,7 +22,7 @@ import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
 import { approvePairedDevice, registerAuthenticatedPairingPeer } from '../src/main/database/sync-pairing-approval.ts'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage, verifyDeviceMessage, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
@@ -1504,6 +1504,46 @@ test('device credential registry rejects non-Ed25519 keys and duplicate active c
       () => registerDeviceCredential(db, deviceId, rsa.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')),
       /must use Ed25519/
     )
+  } finally {
+    db.close()
+  }
+})
+
+test('paired-device registration and approval require an active administrator and reject altered identities', () => {
+  const db = createDatabase()
+  try {
+    const staff = Number(db.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncstaff', 'test-hash', 'staff', 'cashier', 1)"
+    ).run().lastInsertRowid)
+    const admin = Number(db.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncadmin2', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const peerId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const pair = generateKeyPairSync('ed25519')
+    const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    const fingerprint = createHash('sha256').update(Buffer.from(publicKeyDerBase64, 'base64')).digest('hex')
+    const identity = {
+      deviceId: peerId,
+      publicKeyDerBase64,
+      keyFingerprint: fingerprint,
+      pendingApprovalRequired: true as const
+    }
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, identity, 'Peer computer', staff),
+      /Only an active administrator/
+    )
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, { ...identity, keyFingerprint: '0'.repeat(64) }, 'Peer computer', admin),
+      /fingerprint does not match/
+    )
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(peerId) as { count: number }).count, 0)
+
+    const pending = registerAuthenticatedPairingPeer(db, identity, 'Peer computer', admin)
+    assert.throws(() => approvePairedDevice(db, pending.credentialId, staff), /Only an active administrator/)
+    db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(admin)
+    assert.throws(() => approvePairedDevice(db, pending.credentialId, admin), /Only an active administrator/)
+    assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'pending')
+    assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
   } finally {
     db.close()
   }
