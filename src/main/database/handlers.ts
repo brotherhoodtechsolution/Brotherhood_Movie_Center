@@ -11,6 +11,7 @@ import {
 import { registerAuthHandlers, requireRole } from '../auth'
 import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
+import { runMigrations } from './migrations'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -454,6 +455,8 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         throw new Error('Restored database verification failed.')
       }
       validateBackupSchema(restoredDb)
+      // Older valid backups may predate the latest sync journal migration.
+      runMigrations(restoredDb)
 
       // Give the restore IPC response time to return before refreshing the app.
       setTimeout(() => {
@@ -493,7 +496,8 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
 
       await copyFile(safetyBackupPath, databasePath)
 
-      getDatabase()
+      const recoveredDb = getDatabase()
+      runMigrations(recoveredDb)
 
       console.log('Original database successfully recovered.')
     } catch (recoveryError) {

@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3'
 import { syncFoundationMigration } from './001_sync_foundation'
 import { unpaidBillsMigration } from './002_unpaid_bills'
 import { userRolesMigration } from './003_user_roles'
+import { localSyncJournalMigration } from './004_local_sync_journal'
 
 export interface Migration {
   version: number
@@ -13,7 +14,8 @@ export interface Migration {
 const migrations: Migration[] = [
   syncFoundationMigration,
   unpaidBillsMigration,
-  userRolesMigration
+  userRolesMigration,
+  localSyncJournalMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

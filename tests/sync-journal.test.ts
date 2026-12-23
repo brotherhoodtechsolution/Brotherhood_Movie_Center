@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import Database from 'better-sqlite3'
+import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
+
+function createDatabase(): Database.Database {
+  const db = new Database(':memory:')
+  db.pragma('foreign_keys = ON')
+  initializeDatabase(db)
+  runMigrations(db)
+  return db
+}
+
+test('local sync journal captures inserts, updates, deletes and payment events', () => {
+  const db = createDatabase()
+  try {
+    const device = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+
+    db.prepare(`
+      INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day)
+      VALUES (2018, 1, 1)
+    `).run()
+    const day = db.prepare(
+      'SELECT id, sync_id FROM business_days WHERE ethiopian_year = 2018 AND ethiopian_month = 1 AND ethiopian_day = 1'
+    ).get() as { id: number; sync_id: string }
+
+    const transaction = db.prepare(`
+      INSERT INTO daily_transactions
+        (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+      VALUES (?, 1, 'series_movies', '1', 100, 'Test Customer', 20)
+    `).run(day.id)
+    const transactionId = Number(transaction.lastInsertRowid)
+
+    db.prepare(
+      'INSERT INTO bill_payments(transaction_id, amount) VALUES (?, ?)'
+    ).run(transactionId, 20)
+
+    const expense = db.prepare(`
+      INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
+      VALUES (?, 1, 'Test expense', 10)
+    `).run(day.id)
+
+    db.prepare(
+      'UPDATE daily_transactions SET amount_paid = amount_paid + 5 WHERE id = ?'
+    ).run(transactionId)
+    db.prepare('DELETE FROM daily_expenses WHERE id = ?').run(Number(expense.lastInsertRowid))
+
+    const changes = db.prepare(`
+      SELECT operation, entity_type, device_sequence, origin_device_id,
+        entity_version, payload
+      FROM sync_queue
+      ORDER BY device_sequence
+    `).all() as Array<{
+      operation: string
+      entity_type: string
+      device_sequence: number
+      origin_device_id: string
+      entity_version: number
+      payload: string
+    }>
+
+    assert.ok(changes.length >= 6)
+    assert.deepEqual(
+      changes.map((change) => change.device_sequence),
+      changes.map((_change, index) => index + 1)
+    )
+    assert.ok(changes.every((change) => change.origin_device_id === device.setting_value))
+    assert.ok(changes.some((change) => change.entity_type === 'business_day' && change.operation === 'INSERT'))
+    assert.ok(changes.some((change) => change.entity_type === 'transaction' && change.operation === 'INSERT'))
+    assert.ok(changes.some((change) => change.entity_type === 'transaction' && change.operation === 'UPDATE'))
+    assert.ok(changes.some((change) => change.entity_type === 'expense' && change.operation === 'DELETE'))
+    assert.ok(changes.some((change) => change.entity_type === 'bill_payment' && change.operation === 'INSERT'))
+
+    for (const change of changes) {
+      const payload = JSON.parse(change.payload) as Record<string, unknown>
+      assert.equal(typeof payload.syncId, 'string')
+      assert.ok(change.entity_version >= 1)
+    }
+
+    const payment = db.prepare(
+      'SELECT sync_id FROM bill_payments WHERE transaction_id = ?'
+    ).get(transactionId) as { sync_id: string }
+    assert.match(payment.sync_id, /^[0-9a-f-]{36}$/i)
+  } finally {
+    db.close()
+  }
+})
+
+test('sync inbox deduplicates a received change and acknowledgements are idempotent', () => {
+  const db = createDatabase()
+  try {
+    const insertInbox = db.prepare(`
+      INSERT OR IGNORE INTO sync_inbox
+        (change_id, origin_device_id, device_sequence, protocol_version)
+      VALUES (?, ?, ?, 1)
+    `)
+    assert.equal(insertInbox.run('change-1', 'peer-1', 1).changes, 1)
+    assert.equal(insertInbox.run('change-1', 'peer-1', 1).changes, 0)
+
+    const acknowledge = db.prepare(`
+      INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id)
+      VALUES (?, ?)
+    `)
+    assert.equal(acknowledge.run('peer-1', 'change-1').changes, 1)
+    assert.equal(acknowledge.run('peer-1', 'change-1').changes, 0)
+  } finally {
+    db.close()
+  }
+})
