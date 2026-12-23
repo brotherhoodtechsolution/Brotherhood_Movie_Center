@@ -97,3 +97,17 @@ The session manager is registered through admin-only secure IPC and surfaced in 
 - IPv6 and public-address binding are intentionally unsupported in this initial policy.
 
 This module is not connected to a socket or settings UI. It cannot start network communication by itself. Mutual TLS and certificate provisioning must be completed before a listener can be safely enabled.
+
+
+## Mutual-TLS HTTPS listener foundation
+
+The new `sync-lan-https-server.ts` module adds a fail-closed HTTPS server primitive:
+
+- TLS 1.3 minimum, mandatory client certificates, and mandatory certificate-chain validation against an explicitly supplied client CA.
+- The listener binds only to the exact private IPv4 address on the explicitly named, currently active interface. It never uses a wildcard or chooses an interface automatically.
+- The server requires trusted main-process callbacks to authorize the presented client certificate against the active paired-device registry and to process the encrypted frame.
+- The only accepted route is `POST /v1/sync` with JSON content type. Request bodies are streamed with a 2 MiB cap; concurrent requests, connections, header size, and request time are bounded.
+- A response acknowledgement is emitted only after the injected frame processor returns a durable `applied`, `duplicate`, or `conflict` result. Invalid frames receive no success acknowledgement.
+- No TLS key, certificate, CA, peer registry, or processing callback is loaded from renderer-controlled input. No default port or interface exists.
+
+**Not enabled in the application:** this module is intentionally not wired into app startup or renderer IPC. The project still needs a secure X.509 certificate provisioning/rotation/revocation workflow that binds each client certificate to an approved device identity, plus an HTTPS client/outbox sender, acknowledgement persistence/retry integration, administrator network settings, and two-computer acceptance tests. Until those pieces are complete, no LAN socket is started and no business data is transmitted.
