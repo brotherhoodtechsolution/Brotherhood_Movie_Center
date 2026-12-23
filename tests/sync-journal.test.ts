@@ -35,6 +35,7 @@ import {
   completeAuthenticatedSyncPairing,
 } from '../src/main/database/sync-pairing-authenticated.ts'
 import { SyncPairingSessionManager } from '../src/main/database/sync-pairing-session.ts'
+import { provisionLanPeerTransportKeys, getLanPeerTransportKeys } from '../src/main/database/sync-lan-key-storage.ts'
 
 import {
   acceptSyncPairingResponse,
@@ -2056,6 +2057,95 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
   } finally {
     receiverDb.close()
     sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('LAN peer transport keys are OS-encrypted, directional, and unavailable after peer revocation', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-key-vault-'))
+  try {
+    const storage = createMockSecureStorage()
+    const local = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'local'))
+    const peerPair = generateKeyPairSync('ed25519')
+    const peerId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved peer', 'active')").run(peerId)
+    db.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(peerId)
+    const peerCredential = registerDeviceCredential(
+      db, peerId, peerPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    )
+    activateDeviceCredential(db, peerCredential.credentialId)
+
+    const sharedSecret = Buffer.alloc(32, 0x5a)
+    try {
+      const provisioned = await provisionLanPeerTransportKeys(
+        db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, sharedSecret
+      )
+      assert.equal(provisioned.peerDeviceId, peerId)
+      const file = readFileSync(join(directory, 'local', 'lan-transport-keys.json'), 'utf8')
+      assert.equal(file.includes(sharedSecret.toString('base64')), false)
+      const loaded = await getLanPeerTransportKeys(db, storage, join(directory, 'local'), peerId)
+      assert.equal(loaded.keyId, provisioned.keyId)
+      assert.equal(loaded.localDeviceId, local.deviceId)
+      assert.equal(loaded.peerCredentialId, peerCredential.credentialId)
+      assert.equal(loaded.peerFingerprint, peerCredential.keyFingerprint)
+      assert.equal(loaded.outgoingKey.length, 32)
+      assert.equal(loaded.incomingKey.length, 32)
+      assert.notDeepEqual(loaded.outgoingKey, loaded.incomingKey)
+      loaded.outgoingKey.fill(0)
+      loaded.incomingKey.fill(0)
+
+      revokeDevice(db, peerId, 'test revocation')
+      await assert.rejects(
+        () => getLanPeerTransportKeys(db, storage, join(directory, 'local'), peerId),
+        /approved, active device/
+      )
+    } finally {
+      sharedSecret.fill(0)
+    }
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('LAN transport key provisioning rejects pending peers and recovery-review states', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-key-gate-'))
+  try {
+    const storage = createMockSecureStorage()
+    const local = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'local'))
+    const peerPair = generateKeyPairSync('ed25519')
+    const peerId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Pending peer', 'pending_approval')").run(peerId)
+    db.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'pending_approval')").run(peerId)
+    const peerCredential = registerDeviceCredential(
+      db, peerId, peerPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    )
+    const secret = Buffer.alloc(32, 0x33)
+    try {
+      await assert.rejects(
+        () => provisionLanPeerTransportKeys(
+          db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, secret
+        ),
+        /approved, active device/
+      )
+      db.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(peerId)
+      db.prepare("UPDATE device_credentials SET status = 'active', activated_at = CURRENT_TIMESTAMP WHERE credential_id = ?").run(peerCredential.credentialId)
+      db.prepare("UPDATE sync_state SET sync_status = 'recovery_required' WHERE device_id = ?").run(peerId)
+      await assert.rejects(
+        () => provisionLanPeerTransportKeys(
+          db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, secret
+        ),
+        /approved, active device/
+      )
+      assert.ok(local.deviceId)
+    } finally {
+      secret.fill(0)
+    }
+  } finally {
+    db.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })
