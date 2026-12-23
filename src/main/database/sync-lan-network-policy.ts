@@ -1,4 +1,5 @@
-import { isIP, type NetworkInterfaceInfo } from 'node:net'
+import { isIP } from 'node:net'
+import type { NetworkInterfaceInfo } from 'node:os'
 
 export interface LanInterfaceAddress {
   address: string
