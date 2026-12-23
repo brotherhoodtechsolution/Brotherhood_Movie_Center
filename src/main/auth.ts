@@ -271,7 +271,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-pairing:accept-response', async (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
-    const result = await pairingSessions.acceptResponse(data?.offerId as string, data?.response as never)
+    const result = await pairingSessions.acceptResponse(data?.offerId as string, data?.response as never, data?.confirmedFingerprint as string)
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'pairing-response-accepted', 'devices', ?)")
       .run(actor.id, JSON.stringify({ offerId: data?.offerId, peerDeviceId: result.peer.deviceId, keyFingerprint: result.peer.keyFingerprint }))
     return result
