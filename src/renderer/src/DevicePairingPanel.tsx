@@ -122,6 +122,7 @@ export default function DevicePairingPanel({
       const response = parsePairingMessage(incomingMessage, 'Pairing response')
       const result = await window.api.acceptSyncPairingResponse({ offerId, response })
       setPeerFingerprint(result.peer.keyFingerprint)
+      setOfferCode('')
       setStage('response-accepted')
       setIncomingMessage('')
       setConfirmedFingerprint('')
