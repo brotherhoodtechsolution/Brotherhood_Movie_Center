@@ -55,5 +55,14 @@
   },
   "allowScripts": {
     "better-sqlite3@13.2.0": true
+  },
+  "overrides": {
+    "unzipper": "0.12.5",
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    }
   }
 }
