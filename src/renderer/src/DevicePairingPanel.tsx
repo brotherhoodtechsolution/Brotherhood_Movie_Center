@@ -143,7 +143,6 @@ export default function DevicePairingPanel({
       })
       setOutgoingMessage(JSON.stringify(confirmation, null, 2))
       setStage('confirmation-created')
-      setConfirmedFingerprint('')
       setMessage('Fingerprint confirmed. Send the confirmation JSON to the other computer.')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Fingerprint confirmation failed')
@@ -223,8 +222,6 @@ export default function DevicePairingPanel({
     }
   }
 
-  const active = stage !== 'idle'
-  const needsPeerFingerprint = stage === 'response-created' || stage === 'response-accepted' || stage === 'confirmation-created'
   const incomingLabel = mode === 'offer'
     ? stage === 'offer-created' ? 'Paste the response JSON from the other computer' : 'Paste the acknowledgement JSON from the other computer'
     : 'Paste the confirmation JSON from the other computer'
