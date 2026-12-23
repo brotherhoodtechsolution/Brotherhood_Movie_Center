@@ -203,7 +203,10 @@ app.whenReady().then(async () => {
   }, 60 * 60 * 1000)
 
   // Register authentication before application data handlers.
-  registerAuthHandlers()
+  registerAuthHandlers({
+    safeStorage,
+    syncStorageDirectory: join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
+  })
 
   // Register database communication handlers
   registerDatabaseHandlers()
