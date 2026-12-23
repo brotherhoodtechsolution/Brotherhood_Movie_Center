@@ -85,19 +85,13 @@ export function registerAuthenticatedPairingPeer(
     if (existing?.status === 'revoked') {
       throw new Error('A revoked device cannot be paired again.')
     }
-    if (existing && existing.status !== 'bootstrap_pending' && existing.status !== 'pending_approval') {
-      throw new Error('This device is already registered; review its existing trust state.')
+    if (existing) {
+      throw new Error('This device is already registered; review its existing trust or bootstrap state.')
     }
 
-    if (!existing) {
-      db.prepare(
-        "INSERT INTO devices(id, device_name, registered_at, status) VALUES (?, ?, ?, 'pending_approval')"
-      ).run(peer.deviceId, deviceName.trim(), now)
-    } else {
-      db.prepare(
-        "UPDATE devices SET device_name = ?, status = 'pending_approval' WHERE id = ?"
-      ).run(deviceName.trim(), peer.deviceId)
-    }
+    db.prepare(
+      "INSERT INTO devices(id, device_name, registered_at, status) VALUES (?, ?, ?, 'pending_approval')"
+    ).run(peer.deviceId, deviceName.trim(), now)
 
     const credential = registerDeviceCredential(db, peer.deviceId, peer.publicKeyDerBase64)
     db.prepare(
