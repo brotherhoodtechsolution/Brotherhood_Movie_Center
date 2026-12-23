@@ -89,7 +89,7 @@ export default function UserManagement(): React.JSX.Element {
         <div className="user-section-heading"><Plus size={18} /><h3>Create account</h3></div>
         <form className="user-create-form" onSubmit={(event) => void createUser(event)}>
           <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={32} pattern="[A-Za-z0-9._-]+" required placeholder="e.g. cashier01" disabled={busy} /></label>
-          <label>Temporary password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={10} maxLength={128} required placeholder="At least 10 characters" disabled={busy} /></label>
+          <label>Temporary password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} maxLength={128} required placeholder="At least 6 characters" disabled={busy} /></label>
           <label>Role<select value={role} onChange={(event) => setRole(event.target.value as Role)} disabled={busy}><option value="cashier">Cashier</option><option value="manager">Manager</option><option value="admin">Administrator</option></select></label>
           <button className="primary-button" type="submit" disabled={busy}><Plus size={16} /> Create account</button>
         </form>
@@ -111,7 +111,7 @@ export default function UserManagement(): React.JSX.Element {
           </tbody></table></div>
         )}
       </section>
-      {resetId !== null && <div className="user-modal-backdrop"><form className="user-reset-modal" onSubmit={(event) => void resetPassword(event)}><h3>Reset account password</h3><p>Set a new password for {users.find((user) => user.id === resetId)?.username ?? 'this account'}.</p><label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={10} maxLength={128} required autoFocus /></label><div><button type="button" onClick={() => setResetId(null)} disabled={busy}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>Save password</button></div></form></div>}
+      {resetId !== null && <div className="user-modal-backdrop"><form className="user-reset-modal" onSubmit={(event) => void resetPassword(event)}><h3>Reset account password</h3><p>Set a new password for {users.find((user) => user.id === resetId)?.username ?? 'this account'}.</p><label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={6} maxLength={128} required autoFocus /></label><div><button type="button" onClick={() => setResetId(null)} disabled={busy}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>Save password</button></div></form></div>}
     </div>
   )
 }
