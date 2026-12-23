@@ -161,7 +161,7 @@ export default function UserManagement(): React.JSX.Element {
         ) : (
           <div className="user-table-wrap"><table className="user-table"><thead><tr><th>Device</th><th>Trust</th><th>Sync state</th><th>Last authenticated</th><th>Actions</th></tr></thead><tbody>
             {devices.map((device) => <tr key={device.deviceId}>
-              <td><strong>{device.deviceName || 'Unnamed device'}</strong>{device.isLocalDevice === 1 && <span className="user-status-active"> This computer</span>}<small style={{ display: 'block', opacity: 0.7 }}>{device.deviceId}</small>{device.keyFingerprint && <small style={{ display: 'block', opacity: 0.7 }}>Key: {device.keyFingerprint.slice(0, 16)}…</small>}</td>
+              <td><strong>{device.deviceName || 'Unnamed device'}</strong>{device.isLocalDevice === 1 && <span className="user-status-active"> This computer</span>}<small style={{ display: 'block', opacity: 0.7 }}>{device.deviceId}</small>{device.keyFingerprint && <small className="device-key-fingerprint">Key fingerprint: {device.keyFingerprint}</small>}</td>
               <td><span className={device.deviceStatus === 'active' ? 'user-status-active' : 'user-status-disabled'}>{device.deviceStatus.replaceAll('_', ' ')}{device.credentialStatus ? ` · ${device.credentialStatus} key` : ''}</span></td>
               <td>{device.syncStatus?.replaceAll('_', ' ') ?? 'Not synced'}</td>
               <td>{device.lastAuthenticatedAt ? new Date(device.lastAuthenticatedAt).toLocaleString() : device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : '—'}</td>
