@@ -4623,3 +4623,50 @@ button {
     page-break-inside: avoid !important;
   }
 }
+
+
+/* Business logo in the Year Management report heading */
+.year-report-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 8px;
+}
+
+.year-report-logo {
+  display: block;
+  width: 68px;
+  height: 68px;
+  flex: 0 0 68px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.year-report-brand .reports-business-name {
+  margin: 0;
+}
+
+@media print {
+  .year-management-page .year-report-brand {
+    display: flex !important;
+    align-items: center !important;
+    gap: 5mm !important;
+    margin: 0 0 2mm !important;
+  }
+
+  .year-management-page .year-report-logo {
+    display: block !important;
+    width: 19mm !important;
+    height: 19mm !important;
+    flex: 0 0 19mm !important;
+    object-fit: contain !important;
+    border: 0 !important;
+    border-radius: 1mm !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+
+  .year-management-page .year-report-brand .reports-business-name {
+    margin: 0 !important;
+  }
+}

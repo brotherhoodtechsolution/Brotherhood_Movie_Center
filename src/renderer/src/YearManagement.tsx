@@ -53,6 +53,7 @@ export default function YearManagement(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [businessName, setBusinessName] = useState('Brotherhood Movie Center')
+  const [businessLogo, setBusinessLogo] = useState('')
 
   useEffect(() => {
     let active = true
@@ -60,12 +61,14 @@ export default function YearManagement(): React.JSX.Element {
       setLoading(true)
       setError('')
       try {
-        const [incomeResult, expenseResult, profile] = await Promise.all([
+        const [incomeResult, expenseResult, profile, logoResult] = await Promise.all([
           window.api.getTransactions(),
           window.api.getExpenses(),
-          window.api.getBusinessProfile()
+          window.api.getBusinessProfile(),
+          window.api.getBusinessLogo()
         ])
         if (profile?.businessName?.trim()) setBusinessName(profile.businessName.trim())
+        if (typeof logoResult === 'string') setBusinessLogo(logoResult)
         const income = Array.isArray(incomeResult) ? incomeResult as YearRecord[] : []
         const expenses = Array.isArray(expenseResult) ? expenseResult as YearRecord[] : []
         const availableYears = Array.from(new Set([
@@ -147,7 +150,10 @@ export default function YearManagement(): React.JSX.Element {
         <div className="reports-print-area">
           <div className="reports-print-heading">
             <div className="year-report-kicker">ANNUAL FINANCIAL STATEMENT</div>
-            <div className="reports-business-name">{businessName}</div>
+            <div className="year-report-brand">
+              {businessLogo && <img className="year-report-logo" src={businessLogo} alt={`${businessName} logo`} />}
+              <div className="reports-business-name">{businessName}</div>
+            </div>
             <h2>YEARLY FINANCIAL SUMMARY</h2>
             <p className="year-report-period">ETHIOPIAN CALENDAR · FINANCIAL YEAR {report.year}</p>
             <p className="year-report-activity">{monthsWithActivity} of 13 months with recorded activity</p>
