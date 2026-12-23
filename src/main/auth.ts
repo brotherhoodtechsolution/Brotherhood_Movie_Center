@@ -4,6 +4,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { getDatabase } from './database/connection'
 import { approvePairedDevice } from './database/sync-pairing-approval'
 import { revokeDevice } from './database/sync-device-credentials'
+import type { SecureStorageAdapter } from './database/sync-device-key-storage'
+import { SyncPairingSessionManager } from './database/sync-pairing-session'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -144,8 +146,11 @@ export function getCurrentSession(): AuthSession | null {
   return currentSession
 }
 
-export function registerAuthHandlers(): void {
+export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter; syncStorageDirectory: string }): void {
   const db = getDatabase()
+  const pairingSessions = new SyncPairingSessionManager(
+    db, options.safeStorage, options.syncStorageDirectory
+  )
 
   registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
@@ -243,6 +248,65 @@ export function registerAuthHandlers(): void {
     return { success: true, session: currentSession }
   })
 
+
+  registerSecureIpcHandler('sync-pairing:create-offer', () => {
+    const actor = requireRole('admin')
+    const offered = pairingSessions.createOffer()
+    void offered.then((result) => {
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'pairing-offer-created', 'devices', ?)")
+        .run(actor.id, JSON.stringify({ offerId: result.offer.offer.offerId, expiresAt: result.expiresAt }))
+    }).catch(() => undefined)
+    return offered
+  })
+
+  registerSecureIpcHandler('sync-pairing:create-response', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await pairingSessions.createResponse(data?.offer as never, data?.pairingCode as string)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'pairing-response-created', 'devices', ?)")
+      .run(actor.id, JSON.stringify({ offerId: (data?.offer as { offer?: { offerId?: string } })?.offer?.offerId, peerDeviceId: result.peer.deviceId, keyFingerprint: result.peer.keyFingerprint }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-pairing:accept-response', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const result = await pairingSessions.acceptResponse(data?.offerId as string, data?.response as never)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'pairing-response-accepted', 'devices', ?)")
+      .run(actor.id, JSON.stringify({ offerId: data?.offerId, peerDeviceId: result.peer.deviceId, keyFingerprint: result.peer.keyFingerprint }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-pairing:verify-confirmation', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    return pairingSessions.verifyConfirmation(
+      data?.offerId as string,
+      data?.confirmation as never,
+      data?.deviceName as string,
+      data?.confirmedFingerprint as string,
+      actor.id
+    )
+  })
+
+  registerSecureIpcHandler('sync-pairing:complete-acknowledgement', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    return pairingSessions.completeAcknowledgement(
+      data?.offerId as string,
+      data?.acknowledgement as never,
+      data?.deviceName as string,
+      data?.confirmedFingerprint as string,
+      actor.id
+    )
+  })
+
+  registerSecureIpcHandler('sync-pairing:cancel', (_event, raw: unknown) => {
+    requireRole('admin')
+    const data = raw as Record<string, unknown>
+    pairingSessions.cancel(data?.offerId as string)
+    return { success: true }
+  })
 
   registerSecureIpcHandler('sync-devices:list', () => {
     requireRole('admin')
