@@ -12,9 +12,12 @@ function extendTransactionSyncTrigger(db: Database.Database, name: string): void
   ).get(name) as { sql: string } | undefined
   if (!trigger?.sql) throw new Error('Missing sync trigger required by migration 010: ' + name)
 
+  const payloadFields = name === 'trg_sync_daily_transactions_insert'
+    ? "'amountPaid', CASE WHEN NEW.customer_name = '' AND NEW.amount_paid = 0 THEN NEW.price ELSE NEW.amount_paid END, 'openingPaidBalance', CASE WHEN NEW.customer_name = '' AND NEW.amount_paid = 0 THEN NEW.price ELSE NEW.opening_paid_balance END, 'version'"
+    : "'amountPaid', NEW.amount_paid, 'openingPaidBalance', NEW.opening_paid_balance, 'version'"
   const updatedSql = trigger.sql.replace(
     "'amountPaid', NEW.amount_paid, 'version'",
-    "'amountPaid', NEW.amount_paid, 'openingPaidBalance', NEW.opening_paid_balance, 'version'"
+    payloadFields
   )
   if (updatedSql === trigger.sql) {
     throw new Error('Could not extend transaction sync payload in trigger: ' + name)
