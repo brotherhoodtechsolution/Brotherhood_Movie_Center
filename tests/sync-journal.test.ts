@@ -11,6 +11,7 @@ import { durableSyncTombstonesMigration } from '../src/main/database/migrations/
 import { syncApplyContextMigration } from '../src/main/database/migrations/007_sync_apply_context.ts'
 import { genericSyncConflictsMigration } from '../src/main/database/migrations/008_generic_sync_conflicts.ts'
 import { syncInboxFingerprintMigration } from '../src/main/database/migrations/009_sync_inbox_fingerprint.ts'
+import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
@@ -20,7 +21,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1104,4 +1105,58 @@ test('incoming changes from inactive peers are rejected without inbox writes', (
     assert.throws(() => applyIncomingSyncChange(db, change), /unknown or inactive device/)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_inbox').get() as { count: number }).count, 0)
   } finally { db.close() }
+})
+
+test('incoming payments add to a legacy opening balance without double-counting events', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const daySyncId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const transactionSyncId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    registerSyncPeer(db, peerId)
+    const day = incomingDayChange()
+    assert.equal(applyIncomingSyncChange(db, day).status, 'applied')
+
+    const transaction: IncomingSyncChange = {
+      changeId: '12121212121242128212121212121212',
+      originDeviceId: peerId,
+      deviceSequence: 2,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionSyncId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: transactionSyncId, version: 1, businessDaySyncId: daySyncId,
+        entryOrder: 1, category: 'copy', unit: 1, price: 40,
+        customerName: 'Legacy customer', amountPaid: 10, openingPaidBalance: 10
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, transaction).status, 'applied')
+
+    const makePayment = (sequence: number, id: string, amount: number): IncomingSyncChange => ({
+      changeId: id,
+      originDeviceId: peerId,
+      deviceSequence: sequence,
+      protocolVersion: 1,
+      entityType: 'bill_payment',
+      entitySyncId: sequence === 3 ? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' : 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: sequence === 3 ? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' : 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        version: 1, transactionSyncId, amount, paidAt: '2026-12-23 10:00:00'
+      }
+    })
+    assert.equal(applyIncomingSyncChange(db, makePayment(3, '13131313131343138313131313131313', 5)).status, 'applied')
+    assert.equal(applyIncomingSyncChange(db, makePayment(4, '14141414141444148414141414141414', 5)).status, 'applied')
+
+    const result = db.prepare('SELECT amount_paid, opening_paid_balance FROM daily_transactions WHERE sync_id = ?')
+      .get(transactionSyncId) as { amount_paid: number; opening_paid_balance: number }
+    assert.equal(result.opening_paid_balance, 10)
+    assert.equal(result.amount_paid, 20)
+    assert.equal((db.prepare('SELECT SUM(amount) AS total FROM bill_payments WHERE transaction_id = (SELECT id FROM daily_transactions WHERE sync_id = ?)').get(transactionSyncId) as { total: number }).total, 10)
+  } finally {
+    db.close()
+  }
 })
