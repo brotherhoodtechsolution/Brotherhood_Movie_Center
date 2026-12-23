@@ -85,7 +85,7 @@ test('local sync journal captures inserts, updates, deletes and payment events',
     const removableTransaction = db.prepare(`
       INSERT INTO daily_transactions
         (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
-      VALUES (?, 2, 'copy', '1', 25, '', 0)
+      VALUES (?, 2, 'copy', '1', 25, 'Test Copy', 0)
     `).run(day.id)
     const removableTransactionId = Number(removableTransaction.lastInsertRowid)
     const removableTransactionSync = db.prepare(
