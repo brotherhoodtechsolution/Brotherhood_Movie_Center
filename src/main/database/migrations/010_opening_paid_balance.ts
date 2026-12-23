@@ -23,6 +23,25 @@ function extendTransactionSyncTrigger(db: Database.Database, name: string): void
   db.exec(updatedSql)
 }
 
+
+function extendLegacyPaidTrigger(db: Database.Database): void {
+  const name = 'trg_existing_style_income_as_paid'
+  const trigger = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?"
+  ).get(name) as { sql: string } | undefined
+  if (!trigger?.sql) throw new Error('Missing legacy paid-income trigger required by migration 010.')
+
+  const updatedSql = trigger.sql.replace(
+    'SET amount_paid = NEW.price WHERE id = NEW.id',
+    'SET amount_paid = NEW.price, opening_paid_balance = NEW.price WHERE id = NEW.id'
+  )
+  if (updatedSql === trigger.sql) {
+    throw new Error('Could not extend the legacy paid-income trigger for opening balances.')
+  }
+  db.exec('DROP TRIGGER "' + name + '"')
+  db.exec(updatedSql)
+}
+
 export const openingPaidBalanceMigration: Migration = {
   version: 10,
   name: 'legacy_opening_paid_balance',
@@ -50,5 +69,6 @@ export const openingPaidBalanceMigration: Migration = {
 
     extendTransactionSyncTrigger(db, 'trg_sync_daily_transactions_insert')
     extendTransactionSyncTrigger(db, 'trg_sync_daily_transactions_update')
+    extendLegacyPaidTrigger(db)
   }
 }
