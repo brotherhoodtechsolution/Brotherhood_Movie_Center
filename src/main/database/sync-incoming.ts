@@ -50,6 +50,13 @@ function requiredNumber(payload: Record<string, unknown>, key: string): number {
   return value
 }
 
+function optionalNumber(payload: Record<string, unknown>, key: string, fallback = 0): number {
+  const value = payload[key]
+  if (value === null || value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Invalid sync payload field: ' + key)
+  return value
+}
+
 function optionalString(payload: Record<string, unknown>, key: string): string {
   const value = payload[key]
   if (value === null || value === undefined) return ''
@@ -98,6 +105,9 @@ function validateChange(change: IncomingSyncChange): void {
       if (!Number.isSafeInteger(order) || order < 1) throw new Error('Invalid sync payload field: entryOrder')
       if (!['series_movies', 'amharic_movie', 'hind_eng_movies', 'copy', 'print', 'scan_music', 'repair', 'ps'].includes(requiredString(change.payload, 'category'))) throw new Error('Invalid transaction category.')
       const unit = requiredNumber(change.payload, 'unit'), price = requiredNumber(change.payload, 'price'), paid = requiredNumber(change.payload, 'amountPaid')
+      const openingPaidBalance = optionalNumber(change.payload, 'openingPaidBalance')
+      requireNonNegative(openingPaidBalance, 'openingPaidBalance')
+      if (openingPaidBalance > paid) throw new Error('Opening paid balance cannot exceed amountPaid.')
       requireNonNegative(unit, 'unit'); requireNonNegative(price, 'price'); requireNonNegative(paid, 'amountPaid')
       if (paid > price) throw new Error('Transaction amountPaid cannot exceed price.')
       optionalString(change.payload, 'customerName')
@@ -144,10 +154,10 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
       if (row) payload = { syncId, version: row.version, ethiopianYear: row.ethiopian_year, ethiopianMonth: row.ethiopian_month, ethiopianDay: row.ethiopian_day, gregorianDate: row.gregorian_date }
       break
     case 'transaction':
-      row = db.prepare('SELECT id, sync_id, version, business_day_id, entry_order, category, unit, price, customer_name, amount_paid FROM daily_transactions WHERE sync_id = ?').get(syncId) as Record<string, unknown> | undefined
+      row = db.prepare('SELECT id, sync_id, version, business_day_id, entry_order, category, unit, price, customer_name, amount_paid, opening_paid_balance FROM daily_transactions WHERE sync_id = ?').get(syncId) as Record<string, unknown> | undefined
       if (row) {
         const parent = db.prepare('SELECT sync_id FROM business_days WHERE id = ?').get(Number(row.business_day_id)) as { sync_id: string }
-        payload = { syncId, version: row.version, businessDaySyncId: parent.sync_id, entryOrder: row.entry_order, category: row.category, unit: row.unit, price: row.price, customerName: row.customer_name, amountPaid: row.amount_paid }
+        payload = { syncId, version: row.version, businessDaySyncId: parent.sync_id, entryOrder: row.entry_order, category: row.category, unit: row.unit, price: row.price, customerName: row.customer_name, amountPaid: row.amount_paid, openingPaidBalance: row.opening_paid_balance }
       }
       break
     case 'expense':
@@ -200,7 +210,7 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     if (paymentHistory) {
       const protectedFields = [
         'businessDaySyncId', 'entryOrder', 'category', 'unit',
-        'price', 'customerName', 'amountPaid'
+        'price', 'customerName', 'amountPaid', 'openingPaidBalance'
       ]
       if (protectedFields.some((field) => existing.payload[field] !== change.payload[field])) {
         return 'This transaction has payment history; automatic edits are blocked pending review.'
@@ -260,9 +270,9 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     case 'transaction': {
       const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?').get(requiredString(p, 'businessDaySyncId')) as { id: number } | undefined
       if (!parent) throw new Error('Incoming transaction references an unknown business day.')
-      const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredNumber(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), change.entitySyncId, version]
-      if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
-      else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 7), version, existing!.id)
+      const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredNumber(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), optionalNumber(p, 'openingPaidBalance'), change.entitySyncId, version]
+      if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid, opening_paid_balance, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
+      else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 8), version, existing!.id)
       break
     }
     case 'expense': {
@@ -275,22 +285,22 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     }
     case 'bill_payment': {
       if (change.operation !== 'INSERT') throw new Error('Bill payment events are append-only.')
-      const parent = db.prepare('SELECT id, price FROM daily_transactions WHERE sync_id = ?').get(requiredString(p, 'transactionSyncId')) as { id: number; price: number } | undefined
+      const parent = db.prepare('SELECT id, price, opening_paid_balance FROM daily_transactions WHERE sync_id = ?').get(requiredString(p, 'transactionSyncId')) as { id: number; price: number; opening_paid_balance: number } | undefined
       if (!parent) throw new Error('Incoming payment references an unknown transaction.')
       db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')
         .run(parent.id, requiredNumber(p, 'amount'), requiredString(p, 'paidAt'), change.entitySyncId, version)
 
-      // Keep the transaction's paid-balance projection aligned with its append-only
-      // payment events. Initial payments may already be included in the transaction
-      // INSERT payload, so MAX avoids counting those twice.
+      // Historical paid amounts without event rows are kept as an opening balance.
+      // New payment events are added to that baseline exactly once.
       const paymentTotal = db.prepare(
         'SELECT COALESCE(SUM(amount), 0) AS total FROM bill_payments WHERE transaction_id = ?'
       ).get(parent.id) as { total: number }
-      if (paymentTotal.total > parent.price) {
+      const paidBalance = parent.opening_paid_balance + paymentTotal.total
+      if (paidBalance > parent.price) {
         throw new Error('Incoming payment events exceed the transaction price.')
       }
-      db.prepare('UPDATE daily_transactions SET amount_paid = MAX(amount_paid, ?) WHERE id = ?')
-        .run(paymentTotal.total, parent.id)
+      db.prepare('UPDATE daily_transactions SET amount_paid = ? WHERE id = ?')
+        .run(paidBalance, parent.id)
       break
     }
     case 'business_profile': {
