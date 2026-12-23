@@ -1,6 +1,6 @@
 # LAN transport security groundwork
 
-Status: local cryptographic protocol only. No listener, socket, HTTP endpoint, or LAN data transfer is enabled.
+Status: local cryptographic protocol and strict decrypted-envelope binding only. No listener, socket, HTTP endpoint, or LAN data transfer is enabled.
 
 ## Encrypted frame format
 
@@ -15,16 +15,27 @@ Status: local cryptographic protocol only. No listener, socket, HTTP endpoint, o
 
 The frame functions accept signing and verification callbacks so the main process can use `signLocalDeviceMessage` and `verifyDeviceMessage` without exposing private keys to the renderer.
 
+## Decrypted change binding
+
+`src/main/database/sync-lan-receiver.ts` provides `decodeLanSyncChangePayload`. Before a decoded change can be passed to the database processor, it:
+
+- Rejects invalid UTF-8, malformed JSON, arrays, and unexpected top-level fields.
+- Requires a supported protocol version, entity type, operation, UUIDs, and positive safe-integer versions.
+- Requires the change origin device ID to match the authenticated frame sender.
+- Requires the change device sequence to exactly match the signed frame sequence.
+- Requires the entity UUID and version to match the nested entity payload.
+
+This helper only binds the authenticated envelope to its contents. Detailed business-field validation and durable inbox/replay handling remain in `applyIncomingSyncChange`; this helper does not itself authorize a peer or write to SQLite.
+
 ## Mandatory receiver checks
 
 Opening a frame is not the same as applying a sync change. A future transport integration must:
 
 1. Verify the frame sender is an active paired device and the local device is the intended recipient.
-2. Decrypt and parse the single change payload using a strict schema.
-3. Require the envelope sequence to equal the payload `deviceSequence`.
-4. Pass the payload to `applyIncomingSyncChange`; its durable inbox fingerprint, deduplication, and expected-next-sequence checks provide replay protection and idempotent retry.
-5. Send an acknowledgement only after the incoming processor has committed its transaction.
-6. Never acknowledge a rejected frame or a change whose apply result was not durably committed.
+2. Decrypt the frame and call `decodeLanSyncChangePayload`.
+3. Pass the decoded change to `applyIncomingSyncChange`; its durable inbox fingerprint, deduplication, and expected-next-sequence checks provide replay protection and idempotent retry.
+4. Send an acknowledgement only after the incoming processor has committed its transaction.
+5. Never acknowledge a rejected frame or a change whose apply result was not durably committed.
 
 The timestamp window limits stale traffic but is not a substitute for the durable sequence/inbox checks.
 
