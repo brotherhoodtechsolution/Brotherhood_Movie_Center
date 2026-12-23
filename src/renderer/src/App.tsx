@@ -24,7 +24,6 @@ import {
   Settings,
   Bell,
   Search,
-  ChevronDown,
   Clapperboard,
   Plus,
   ArrowUpRight,
