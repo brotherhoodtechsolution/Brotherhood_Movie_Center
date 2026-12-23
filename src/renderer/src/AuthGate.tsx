@@ -66,6 +66,9 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
 
   return (
     <div className="auth-screen">
+      <div className="auth-tech-floater auth-tech-floater-one" aria-hidden="true"><span>SYS / 01</span><i /></div>
+      <div className="auth-tech-floater auth-tech-floater-two" aria-hidden="true"><span>SECURE</span><i /></div>
+      <div className="auth-tech-floater auth-tech-floater-three" aria-hidden="true"><span>CORE</span><i /></div>
       <div className="auth-card">
         <div className="auth-brand-mark"><Cpu size={30} /></div>
         <p className="auth-eyebrow">BROTHERHOOD TECH SOLUTION</p>
