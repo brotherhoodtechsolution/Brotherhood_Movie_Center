@@ -434,7 +434,7 @@ export async function completeLanKeyExchangeResponse(
     throw new Error('LAN key exchange confirmation signature is invalid.')
   }
   const sharedSecret = deriveSharedSecret(
-    state.privateKey, state.offer.initiator.ephemeralPublicKey, state.offer, state.response
+    state.privateKey, state.offer.ephemeralPublicKey, state.offer, state.response
   )
   const ackUnsigned = {
     version: PROTOCOL_VERSION,
