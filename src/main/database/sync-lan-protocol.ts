@@ -111,6 +111,9 @@ function validateFrame(value: unknown): LanSyncFrame {
   assertDeviceId(frame.senderDeviceId, 'sender')
   assertDeviceId(frame.recipientDeviceId, 'recipient')
   assertDeviceId(frame.messageId, 'message identifier')
+  if (frame.senderDeviceId.toLowerCase() === frame.recipientDeviceId.toLowerCase()) {
+    throw new Error('LAN sync frame must identify two different devices.')
+  }
   if (!Number.isSafeInteger(frame.sequence) || Number(frame.sequence) < 1 ||
       !Number.isSafeInteger(frame.createdAt) || Number(frame.createdAt) < 0) {
     throw new Error('LAN sync frame sequence or timestamp is invalid.')
