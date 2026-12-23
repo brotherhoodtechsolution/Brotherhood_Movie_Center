@@ -74,6 +74,46 @@ function validateChange(change: IncomingSyncChange): void {
   if (change.payload.syncId !== change.entitySyncId || change.payload.version !== change.entityVersion) {
     throw new Error('Sync payload identity/version does not match its envelope.')
   }
+  if (change.operation === 'DELETE') return
+  switch (change.entityType) {
+    case 'business_day':
+      requiredNumber(change.payload, 'ethiopianYear')
+      requiredNumber(change.payload, 'ethiopianMonth')
+      requiredNumber(change.payload, 'ethiopianDay')
+      if (change.payload.gregorianDate !== null && change.payload.gregorianDate !== undefined) requiredString(change.payload, 'gregorianDate')
+      break
+    case 'transaction':
+      requiredString(change.payload, 'businessDaySyncId')
+      requiredNumber(change.payload, 'entryOrder')
+      requiredString(change.payload, 'category')
+      requiredNumber(change.payload, 'unit')
+      requiredNumber(change.payload, 'price')
+      optionalString(change.payload, 'customerName')
+      requiredNumber(change.payload, 'amountPaid')
+      break
+    case 'expense':
+      requiredString(change.payload, 'businessDaySyncId')
+      requiredNumber(change.payload, 'entryOrder')
+      requiredString(change.payload, 'usedFor')
+      requiredNumber(change.payload, 'cost')
+      break
+    case 'bill_payment':
+      if (change.operation === 'INSERT') {
+        requiredString(change.payload, 'transactionSyncId')
+        if (requiredNumber(change.payload, 'amount') <= 0) throw new Error('Payment amount must be positive.')
+        requiredString(change.payload, 'paidAt')
+      }
+      break
+    case 'business_profile':
+      if (change.operation === 'UPDATE') {
+        requiredString(change.payload, 'businessName')
+        optionalString(change.payload, 'phone')
+        optionalString(change.payload, 'email')
+        optionalString(change.payload, 'address')
+        optionalString(change.payload, 'registrationNumber')
+      }
+      break
+  }
 }
 
 interface ExistingRecord {
@@ -95,7 +135,7 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
     case 'transaction':
       row = db.prepare('SELECT id, sync_id, version, business_day_id, entry_order, category, unit, price, customer_name, amount_paid FROM daily_transactions WHERE sync_id = ?').get(syncId) as Record<string, unknown> | undefined
       if (row) {
-        const parent = db.prepare('SELECT sync_id FROM business_days WHERE id = ?').get(row.business_day_id) as { sync_id: string }
+        const parent = db.prepare('SELECT sync_id FROM business_days WHERE id = ?').get(Number(row.business_day_id)) as { sync_id: string }
         payload = { syncId, version: row.version, businessDaySyncId: parent.sync_id, entryOrder: row.entry_order, category: row.category, unit: row.unit, price: row.price, customerName: row.customer_name, amountPaid: row.amount_paid }
       }
       break
@@ -109,7 +149,7 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
     case 'bill_payment':
       row = db.prepare('SELECT id, sync_id, version, transaction_id, amount, paid_at FROM bill_payments WHERE sync_id = ?').get(syncId) as Record<string, unknown> | undefined
       if (row) {
-        const parent = db.prepare('SELECT sync_id FROM daily_transactions WHERE id = ?').get(row.transaction_id) as { sync_id: string }
+        const parent = db.prepare('SELECT sync_id FROM daily_transactions WHERE id = ?').get(Number(row.transaction_id)) as { sync_id: string }
         payload = { syncId, version: row.version, transactionSyncId: parent.sync_id, amount: row.amount, paidAt: row.paid_at }
       }
       break
@@ -141,7 +181,7 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     const duplicateDate = db.prepare(`
       SELECT sync_id FROM business_days
       WHERE ethiopian_year = ? AND ethiopian_month = ? AND ethiopian_day = ?
-    `).get(p.ethiopianYear, p.ethiopianMonth, p.ethiopianDay) as { sync_id: string } | undefined
+    `).get(requiredNumber(p, 'ethiopianYear'), requiredNumber(p, 'ethiopianMonth'), requiredNumber(p, 'ethiopianDay')) as { sync_id: string } | undefined
     if (duplicateDate && duplicateDate.sync_id !== change.entitySyncId) return 'A different business-day UUID already uses this Ethiopian date.'
   }
 
@@ -152,6 +192,12 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   if (change.operation === 'DELETE' && change.entityType === 'business_day' && existing) {
     const child = db.prepare('SELECT 1 FROM daily_transactions WHERE business_day_id = ? UNION ALL SELECT 1 FROM daily_expenses WHERE business_day_id = ? LIMIT 1').get(existing.id, existing.id)
     if (child) return 'The business day still has financial records.'
+  }
+  if (change.entityType === 'bill_payment' && change.operation !== 'INSERT') {
+    return 'Payment history is append-only; only new payment events can be received.'
+  }
+  if (change.entityType === 'business_profile' && change.operation !== 'UPDATE') {
+    return 'Business profile synchronization supports updates only.'
   }
   if (change.operation === 'DELETE' && change.entityType === 'bill_payment') {
     return 'Payment history is append-only and cannot be deleted.'
@@ -292,6 +338,8 @@ export function applyIncomingSyncChange(
         .run(reason, change.changeId)
       db.prepare('UPDATE sync_state SET last_server_sequence = ?, last_sync_at = CURRENT_TIMESTAMP, sync_status = ? WHERE device_id = ?')
         .run(change.deviceSequence, 'conflict', change.originDeviceId)
+      db.prepare('INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id) VALUES (?, ?)')
+        .run(change.originDeviceId, change.changeId)
       return { status: 'conflict', changeId: change.changeId, lastSequence: change.deviceSequence, conflictId }
     }
 
@@ -302,6 +350,8 @@ export function applyIncomingSyncChange(
       .run(change.changeId)
     db.prepare('UPDATE sync_state SET last_server_sequence = ?, last_sync_at = CURRENT_TIMESTAMP, sync_status = ? WHERE device_id = ?')
       .run(change.deviceSequence, 'idle', change.originDeviceId)
+    db.prepare('INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id) VALUES (?, ?)')
+      .run(change.originDeviceId, change.changeId)
 
     return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
   })
