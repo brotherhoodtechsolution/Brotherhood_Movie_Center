@@ -2028,6 +2028,10 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
     await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
     assert.throws(
+      () => receiver.completeAcknowledgement(offered.offer.offer.offerId, {} as never, 'Source computer', sourceIdentity.keyFingerprint, 0, now),
+      /Verify the peer fingerprint/
+    )
+    assert.throws(
       () => receiver.confirmResponseFingerprint(offered.offer.offer.offerId, '0'.repeat(64), now),
       /fingerprint was not confirmed/
     )
