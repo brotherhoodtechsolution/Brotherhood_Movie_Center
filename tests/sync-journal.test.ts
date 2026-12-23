@@ -1079,11 +1079,12 @@ test('incoming sync rejects invalid calendar and financial values before writing
   const invalid: IncomingSyncChange[] = [
     { ...base, payload: { ...base.payload, ethiopianMonth: 14 } },
     { ...base, payload: { ...base.payload, ethiopianMonth: 13, ethiopianDay: 7 } },
+    { ...base, payload: { ...base.payload, ethiopianMonth: 13, ethiopianDay: 6 } },
     { ...base, entityType: 'transaction', entitySyncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', payload: { syncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, category: 'copy', unit: 1, price: -1, customerName: 'Test', amountPaid: 0 } },
     { ...base, entityType: 'transaction', entitySyncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', payload: { syncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, category: 'copy', unit: 1, price: 10, customerName: 'Test', amountPaid: 11 } },
     { ...base, entityType: 'expense', entitySyncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', payload: { syncId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', version: 1, businessDaySyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entryOrder: 1, usedFor: 'Test', cost: -1 } }
   ]
-  const errors = [/Invalid Ethiopian business-day date/, /Invalid Ethiopian business-day date/, /must not be negative/, /cannot exceed price/, /must not be negative/]
+  const errors = [/Invalid Ethiopian business-day date/, /Invalid Ethiopian business-day date/, /Invalid Ethiopian business-day date/, /must not be negative/, /cannot exceed price/, /must not be negative/]
   invalid.forEach((change, i) => {
     const db = createDatabase()
     try {
