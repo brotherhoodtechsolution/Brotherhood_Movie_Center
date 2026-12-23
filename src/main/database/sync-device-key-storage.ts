@@ -278,7 +278,7 @@ export async function ensureLocalDeviceSigningKey(
 }
 
 
-const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1\\0', 'utf8')
+const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const MAX_SIGNED_MESSAGE_BYTES = 1024 * 1024
 
 function signaturePayload(message: Uint8Array): Buffer {
@@ -364,7 +364,7 @@ export function verifyDeviceMessage(
       INNER JOIN devices d ON d.id = c.device_id
       WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
       LIMIT 1
-    `).get(deviceId) as { public_key_der_base64: string } | undefined
+    `).get(deviceId) as { public_key_der_base64: string; key_fingerprint_sha256: string; credential_id: string } | undefined
     if (!row) return false
     const parsedPublicKey = validatePublicKey(row.public_key_der_base64)
     if (parsedPublicKey.fingerprint !== row.key_fingerprint_sha256) return false
