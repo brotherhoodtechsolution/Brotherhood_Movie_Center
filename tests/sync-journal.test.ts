@@ -7,6 +7,7 @@ import { unpaidBillsMigration } from '../src/main/database/migrations/002_unpaid
 import { userRolesMigration } from '../src/main/database/migrations/003_user_roles.ts'
 import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
 import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
+import { durableSyncTombstonesMigration } from '../src/main/database/migrations/006_durable_sync_tombstones.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
 function createDatabase(): Database.Database {
@@ -14,7 +15,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -65,6 +66,42 @@ test('local sync journal captures inserts, updates, deletes and payment events',
       'UPDATE daily_transactions SET amount_paid = amount_paid + 5 WHERE id = ?'
     ).run(transactionId)
     db.prepare('DELETE FROM daily_expenses WHERE id = ?').run(Number(expense.lastInsertRowid))
+
+    const expenseTombstone = db.prepare(`
+      SELECT entity_sync_id, origin_device_id, entity_version, deleted_at
+      FROM sync_tombstones
+      WHERE entity_type = 'expense' AND entity_sync_id = ?
+    `).get(expenseSync.sync_id) as {
+      entity_sync_id: string
+      origin_device_id: string
+      entity_version: number
+      deleted_at: string
+    }
+    assert.equal(expenseTombstone.entity_sync_id, expenseSync.sync_id)
+    assert.equal(expenseTombstone.origin_device_id, device.setting_value)
+    assert.equal(expenseTombstone.entity_version, 2)
+    assert.ok(expenseTombstone.deleted_at)
+
+    const removableTransaction = db.prepare(`
+      INSERT INTO daily_transactions
+        (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+      VALUES (?, 2, 'copy', '1', 25, '', 0)
+    `).run(day.id)
+    const removableTransactionId = Number(removableTransaction.lastInsertRowid)
+    const removableTransactionSync = db.prepare(
+      'SELECT sync_id FROM daily_transactions WHERE id = ?'
+    ).get(removableTransactionId) as { sync_id: string }
+    db.prepare('DELETE FROM daily_transactions WHERE id = ?').run(removableTransactionId)
+    const transactionTombstone = db.prepare(`
+      SELECT origin_device_id, entity_version
+      FROM sync_tombstones
+      WHERE entity_type = 'transaction' AND entity_sync_id = ?
+    `).get(removableTransactionSync.sync_id) as {
+      origin_device_id: string
+      entity_version: number
+    }
+    assert.equal(transactionTombstone.origin_device_id, device.setting_value)
+    assert.equal(transactionTombstone.entity_version, 2)
 
     const changes = db.prepare(`
       SELECT operation, entity_type, device_sequence, origin_device_id,
