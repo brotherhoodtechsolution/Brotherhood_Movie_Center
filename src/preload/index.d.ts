@@ -73,6 +73,28 @@ interface BrotherHoodAPI {
     confirmedFingerprint: string
   }) => Promise<PairingRegistrationResult>
   cancelSyncPairing: (offerId: string) => Promise<{ success: boolean }>
+  createLanKeyExchangeOffer: () => Promise<{ offer: unknown; localDeviceId: string }>
+  createLanKeyExchangeResponse: (offer: unknown) => Promise<{
+    response: unknown
+    peerDeviceId: string
+    peerFingerprint: string
+  }>
+  acceptLanKeyExchangeResponse: (data: { exchangeId: string; response: unknown }) => Promise<{
+    confirmation: unknown
+    peerDeviceId: string
+    peerFingerprint: string
+  }>
+  completeLanKeyExchangeResponse: (data: { exchangeId: string; confirmation: unknown }) => Promise<{
+    acknowledgement: unknown
+    stored: { success: true; peerDeviceId: string; keyId: string; createdAt: string }
+  }>
+  verifyLanKeyExchangeAcknowledgement: (data: { exchangeId: string; acknowledgement: unknown }) => Promise<{
+    success: true
+    peerDeviceId: string
+    keyId: string
+    createdAt: string
+  }>
+  cancelLanKeyExchange: (exchangeId: string) => Promise<{ success: boolean }>
   getUsers: () => Promise<{ id: number; username: string; role: 'admin' | 'manager' | 'cashier'; isActive: number; createdAt: string }[]>
   createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => Promise<{ success: boolean }>
   updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => Promise<{ success: boolean }>
