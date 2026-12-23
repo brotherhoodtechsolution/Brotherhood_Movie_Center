@@ -71,9 +71,10 @@ export default function DevicePairingPanel({
     setMessage('')
     try {
       const result = await window.api.createSyncPairingOffer()
+      const createdOffer = result.offer as { offer: { offerId: string } }
       setMode('offer')
       setStage('offer-created')
-      setOfferId(result.offer.offer.offerId)
+      setOfferId(createdOffer.offer.offerId)
       setExpiresAt(result.expiresAt)
       setOfferCode(result.pairingCode)
       setOutgoingMessage(JSON.stringify(result.offer, null, 2))
