@@ -16,6 +16,7 @@ import { syncBootstrapManifestMigration } from '../src/main/database/migrations/
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
+import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
 function createDatabase(): Database.Database {
@@ -1355,5 +1356,44 @@ test('failed bootstrap import rolls back all records and resets apply guard', ()
   } finally {
     source.close()
     receiver.close()
+  }
+})
+
+
+test('encrypted bootstrap package round-trips without exposing plaintext records', () => {
+  const source = createDatabase()
+  try {
+    source.prepare("UPDATE business_profile SET business_name = 'Private Business Name' WHERE id = 1").run()
+    source.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 1)').run()
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const key = createSyncBootstrapEncryptionKey()
+    const encrypted = encryptSyncBootstrapPackage(snapshot, key)
+    const encryptedText = encrypted.toString('utf8')
+
+    assert.equal(encryptedText.includes('Private Business Name'), false)
+    assert.equal(encryptedText.includes(snapshot.sourceDeviceId), false)
+    assert.deepEqual(decryptSyncBootstrapPackage(encrypted, key), snapshot)
+    assert.equal(key.length, 32)
+  } finally {
+    source.close()
+  }
+})
+
+test('encrypted bootstrap package rejects incorrect keys and altered authentication tags', () => {
+  const source = createDatabase()
+  try {
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const key = createSyncBootstrapEncryptionKey()
+    const encrypted = encryptSyncBootstrapPackage(snapshot, key)
+    const wrongKey = createSyncBootstrapEncryptionKey()
+    assert.throws(() => decryptSyncBootstrapPackage(encrypted, wrongKey), /authentication failed/)
+
+    const envelope = JSON.parse(encrypted.toString('utf8')) as { authTag: string }
+    const first = envelope.authTag[0]
+    envelope.authTag = (first === 'A' ? 'B' : 'A') + envelope.authTag.slice(1)
+    const altered = Buffer.from(JSON.stringify(envelope), 'utf8')
+    assert.throws(() => decryptSyncBootstrapPackage(altered, key), /authentication failed/)
+  } finally {
+    source.close()
   }
 })
