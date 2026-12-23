@@ -85,8 +85,8 @@ function validateChange(change: IncomingSyncChange): void {
       break
     case 'transaction':
       requiredString(change.payload, 'businessDaySyncId')
-      requiredNumber(change.payload, 'entryOrder')
-      requiredString(change.payload, 'category')
+      if (!Number.isSafeInteger(requiredNumber(change.payload, 'entryOrder')) || requiredNumber(change.payload, 'entryOrder') < 1) throw new Error('Invalid sync payload field: entryOrder')
+      if (!['series_movies', 'amharic_movie', 'hind_eng_movies', 'copy', 'print', 'scan_music', 'repair', 'ps'].includes(requiredString(change.payload, 'category'))) throw new Error('Invalid transaction category.')
       requiredNumber(change.payload, 'unit')
       requiredNumber(change.payload, 'price')
       optionalString(change.payload, 'customerName')
@@ -205,6 +205,19 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   }
   if (change.operation === 'DELETE' && change.entityType === 'business_profile') {
     return 'The business profile cannot be deleted by synchronization.'
+  }
+  if (change.entityType === 'transaction' && change.operation !== 'DELETE') {
+    const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?')
+      .get(change.payload.businessDaySyncId) as { id: number } | undefined
+    if (parent) {
+      const duplicate = db.prepare(`
+        SELECT id FROM daily_transactions
+        WHERE business_day_id = ? AND entry_order = ? AND category = ?
+          AND id != ?
+        LIMIT 1
+      `).get(parent.id, change.payload.entryOrder, change.payload.category, existing?.id ?? -1)
+      if (duplicate) return 'Another transaction already uses this business-day order and category.'
+    }
   }
   if (change.entityType === 'business_profile' && change.operation === 'UPDATE') {
     const singleton = db.prepare('SELECT sync_id FROM business_profile WHERE id = 1').get() as { sync_id: string } | undefined
@@ -349,8 +362,11 @@ export function applyIncomingSyncChange(
 
     db.prepare("UPDATE sync_inbox SET apply_status = 'applied', applied_at = CURRENT_TIMESTAMP, last_error = NULL WHERE change_id = ?")
       .run(change.changeId)
+    const hasPendingConflicts = db.prepare(
+      "SELECT 1 FROM sync_conflict_records WHERE origin_device_id = ? AND resolution_status = 'pending' LIMIT 1"
+    ).get(change.originDeviceId)
     db.prepare('UPDATE sync_state SET last_server_sequence = ?, last_sync_at = CURRENT_TIMESTAMP, sync_status = ? WHERE device_id = ?')
-      .run(change.deviceSequence, 'idle', change.originDeviceId)
+      .run(change.deviceSequence, hasPendingConflicts ? 'conflict' : 'idle', change.originDeviceId)
     db.prepare('INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id) VALUES (?, ?)')
       .run(change.originDeviceId, change.changeId)
 
