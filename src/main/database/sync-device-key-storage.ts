@@ -299,7 +299,7 @@ export async function signLocalDeviceMessage(
   storageDirectory: string,
   message: Uint8Array
 ): Promise<string> {
-  if (!await safeStorage.isEncryptionAvailable()) {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) {
     throw new Error('OS-backed secure storage is unavailable.')
   }
   const deviceId = getLocalDeviceId(db)
