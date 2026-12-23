@@ -1242,7 +1242,10 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     const removed = source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 2, 'Removed expense', 3)").run(day.id)
     source.prepare('DELETE FROM daily_expenses WHERE id = ?').run(Number(removed.lastInsertRowid))
 
+    const sourceDevice = source.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
+    const sourceSequence = source.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(sourceDevice.setting_value) as { next_sequence: number }
     const snapshot = createSyncBootstrapSnapshot(source)
+    assert.equal(snapshot.sourceLastSequence, sourceSequence.next_sequence)
     const localDevice = receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
     const localSequence = receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }
     const result = importSyncBootstrapSnapshot(receiver, snapshot)
@@ -1265,6 +1268,11 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     assert.equal(imported.day_sync_id, (source.prepare('SELECT sync_id FROM business_days').get() as { sync_id: string }).sync_id)
     assert.equal((receiver.prepare('SELECT SUM(amount) AS total FROM bill_payments').get() as { total: number }).total, 5)
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_tombstones').get() as { count: number }).count, 1)
+    const sourceBaseline = receiver.prepare('SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?').get(snapshot.sourceDeviceId) as { last_server_sequence: number; sync_status: string }
+    const sourcePeer = receiver.prepare('SELECT status FROM devices WHERE id = ?').get(snapshot.sourceDeviceId) as { status: string }
+    assert.equal(sourceBaseline.last_server_sequence, snapshot.sourceLastSequence)
+    assert.equal(sourceBaseline.sync_status, 'bootstrap_review_required')
+    assert.equal(sourcePeer.status, 'bootstrap_pending')
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
     assert.equal((receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value, localDevice.setting_value)
     assert.equal((receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }).next_sequence, localSequence.next_sequence)
