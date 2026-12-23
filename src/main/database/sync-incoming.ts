@@ -203,7 +203,8 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     const duplicateDate = db.prepare(`
       SELECT sync_id FROM business_days
       WHERE ethiopian_year = ? AND ethiopian_month = ? AND ethiopian_day = ?
-    `).get(requiredNumber(p, 'ethiopianYear'), requiredNumber(p, 'ethiopianMonth'), requiredNumber(p, 'ethiopianDay')) as { sync_id: string } | undefined
+        AND sync_id != ?
+    `).get(requiredNumber(p, 'ethiopianYear'), requiredNumber(p, 'ethiopianMonth'), requiredNumber(p, 'ethiopianDay'), change.entitySyncId) as { sync_id: string } | undefined
     if (duplicateDate && duplicateDate.sync_id !== change.entitySyncId) return 'A different business-day UUID already uses this Ethiopian date.'
   }
 
