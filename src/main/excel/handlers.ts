@@ -1,11 +1,12 @@
 import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 
-import { dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import ExcelJS from 'exceljs'
 import { basename, extname } from 'path'
 import { readFile } from 'node:fs/promises'
 import { getDatabase } from '../database/connection'
 import { requireRole } from '../auth'
+import { registerSecureIpcHandler } from '../ipc-security'
 
 const ethiopianMonths = [
   'Meskerem',
@@ -276,7 +277,7 @@ async function readExcelWorkbook(
 }
 
 export function registerExcelHandlers(): void {
-  ipcMain.handle('excel:import-preview', async () => {
+  registerSecureIpcHandler('excel:import-preview', async () => {
     requireRole('admin', 'manager')
     const result = await dialog.showOpenDialog({
       title: 'Select Brother Hood Excel Workbook',
@@ -322,7 +323,7 @@ export function registerExcelHandlers(): void {
     }
   })
 
-  ipcMain.handle('excel:import-confirm', () => {
+  registerSecureIpcHandler('excel:import-confirm', () => {
     requireRole('admin', 'manager')
     if (!pendingImport) {
       throw new Error('Please select and preview an Excel workbook first')
@@ -433,7 +434,7 @@ export function registerExcelHandlers(): void {
 
 
   // Excel Export
-  ipcMain.handle('excel:export', async (_event, year: unknown, month: unknown) => {
+  registerSecureIpcHandler('excel:export', async (_event, year: unknown, month: unknown) => {
     requireRole('admin', 'manager')
     if (
       !Number.isInteger(year) ||

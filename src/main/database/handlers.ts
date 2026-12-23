@@ -1,4 +1,4 @@
-import { ipcMain, dialog, app } from 'electron'
+import { dialog, app } from 'electron'
 import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -9,6 +9,14 @@ import {
   getDatabasePath
 } from './connection'
 import { requireRole } from '../auth'
+import { registerSecureIpcHandler } from '../ipc-security'
+
+const requiredBackupTables = ['business_days', 'daily_transactions', 'daily_expenses', 'business_profile', 'app_settings', 'users', 'audit_logs'] as const
+function validateBackupSchema(database: Database.Database): void {
+ const tables = new Set((database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((table) => table.name))
+ const missing = requiredBackupTables.filter((table) => !tables.has(table))
+ if (missing.length) throw new Error('Incomplete Brotherhood Movie Center backup. Missing tables: ' + missing.join(', '))
+}
 
 const categories = [
   'series_movies',
@@ -120,7 +128,7 @@ export function registerDatabaseHandlers(): void {
   const db = getDatabase()
 
     // Get General Settings
-  ipcMain.handle('settings:get-general', () => {
+  registerSecureIpcHandler('settings:get-general', () => {
     requireRole('admin', 'manager', 'cashier')
     const rows = db
       .prepare('SELECT setting_key, setting_value FROM app_settings')
@@ -132,7 +140,7 @@ export function registerDatabaseHandlers(): void {
   })
 
   // Get Calendar & Regional Settings
-ipcMain.handle('settings:get-regional', () => {
+registerSecureIpcHandler('settings:get-regional', () => {
     requireRole('admin')
   const rows = db
     .prepare(`
@@ -153,7 +161,7 @@ ipcMain.handle('settings:get-regional', () => {
 })
 
 // Save Calendar & Regional Settings
-ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
+registerSecureIpcHandler('settings:save-regional', (_event, value: unknown) => {
     requireRole('admin')
   const data = getObject(value)
 
@@ -196,7 +204,7 @@ ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
 })
 
 // Get Excel & Documents Settings
-ipcMain.handle('settings:get-documents', () => {
+registerSecureIpcHandler('settings:get-documents', () => {
     requireRole('admin')
   console.log('GET DOCUMENT SETTINGS: handler called')
   const rows = db
@@ -218,7 +226,7 @@ ipcMain.handle('settings:get-documents', () => {
 })
 
 // Save Excel & Documents Settings
-ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
+registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => {
     requireRole('admin')
   console.log('SAVE DOCUMENT SETTINGS: handler called', value)
   const data = getObject(value)
@@ -258,7 +266,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 })
 
   // Save General Settings
-  ipcMain.handle('settings:save-general', (_event, value: unknown) => {
+  registerSecureIpcHandler('settings:save-general', (_event, value: unknown) => {
     requireRole('admin')
     const data = getObject(value)
 
@@ -306,7 +314,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Create database backup
-  ipcMain.handle('backup:create', async () => {
+  registerSecureIpcHandler('backup:create', async () => {
     requireRole('admin')
     const defaultName = `BrotherHood_Backup_${new Date()
       .toISOString()
@@ -333,7 +341,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Restore database from a backup
-  ipcMain.handle('backup:restore', async () => {
+  registerSecureIpcHandler('backup:restore', async () => {
     requireRole('admin')
     const result = await dialog.showOpenDialog({
       title: 'Select Database Backup',
@@ -366,15 +374,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         throw new Error('The selected backup is damaged.')
       }
 
-      const tables = validationDb
-        .prepare(
-          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )
-        .get() as { count: number }
-
-      if (tables.count === 0) {
-        throw new Error('The selected file does not contain a valid database.')
-      }
+      validateBackupSchema(validationDb)
 
       validationDb.close()
       validationDb = null
@@ -406,6 +406,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       if (restoredIntegrity[0]?.integrity_check !== 'ok') {
         throw new Error('Restored database verification failed.')
       }
+      validateBackupSchema(restoredDb)
 
       // Restart the application to reload all records
       setTimeout(() => {
@@ -455,7 +456,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Select business logo
-    ipcMain.handle('business:select-logo', async () => {
+    registerSecureIpcHandler('business:select-logo', async () => {
     requireRole('admin')
       const result = await dialog.showOpenDialog({
         title: 'Select Business Logo',
@@ -479,7 +480,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     })
 
     // Get business profile
-  ipcMain.handle('business:get-profile', () => {
+  registerSecureIpcHandler('business:get-profile', () => {
     requireRole('admin')
     return db
       .prepare(`
@@ -497,7 +498,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Get business logo image
-  ipcMain.handle('business:get-logo', async () => {
+  registerSecureIpcHandler('business:get-logo', async () => {
     requireRole('admin', 'manager', 'cashier')
     const profile = db
       .prepare('SELECT logo_path AS logoPath FROM business_profile WHERE id = 1')
@@ -532,7 +533,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save business profile
-  ipcMain.handle('business:save-profile', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('business:save-profile', (_event, rawData: unknown) => {
     requireRole('admin')
     const data = getObject(rawData)
 
@@ -585,7 +586,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get daily accounting record
-  ipcMain.handle('accounting:get-daily', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:get-daily', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
@@ -657,7 +658,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get dashboard statistics (all-time or selected Ethiopian date range)
-  ipcMain.handle('dashboard:get-stats', (_event, rawData?: unknown) => {
+  registerSecureIpcHandler('dashboard:get-stats', (_event, rawData?: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     let dateFilter = ''
     const params: number[] = []
@@ -796,7 +797,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get the latest five income and expense records for the dashboard.
-  ipcMain.handle('dashboard:get-recent-activity', () => {
+  registerSecureIpcHandler('dashboard:get-recent-activity', () => {
     requireRole('admin', 'manager', 'cashier')
     return db.prepare(`
       SELECT
@@ -833,7 +834,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get all transactions
-  ipcMain.handle('transactions:get-all', () => {
+  registerSecureIpcHandler('transactions:get-all', () => {
     requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
@@ -863,7 +864,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Monthly accounting report
-  ipcMain.handle('accounting:get-monthly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:get-monthly', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
 
@@ -965,7 +966,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Get monthly Z-Report
-  ipcMain.handle('reports:get-monthly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('reports:get-monthly', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
@@ -1083,7 +1084,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get yearly Z-Report
-  ipcMain.handle('reports:get-yearly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('reports:get-yearly', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
@@ -1190,7 +1191,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Save a transaction
-  ipcMain.handle('transactions:save', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('transactions:save', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
@@ -1238,7 +1239,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Retrieve outstanding customer bills.
-  ipcMain.handle('unpaid-bills:get-all', () => {
+  registerSecureIpcHandler('unpaid-bills:get-all', () => {
     requireRole('admin', 'manager', 'cashier')
     return db.prepare(`
     SELECT t.id, t.customer_name AS customerName, t.category, t.unit, t.price,
@@ -1253,7 +1254,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Record a payment and keep its history.
-  ipcMain.handle('unpaid-bills:record-payment', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('unpaid-bills:record-payment', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const id = Number(data.id)
@@ -1273,7 +1274,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Delete an individual income transaction
-  ipcMain.handle('transactions:delete', (_event, rawId: unknown) => {
+  registerSecureIpcHandler('transactions:delete', (_event, rawId: unknown) => {
     requireRole('admin', 'manager')
     const id = Number(rawId)
 
@@ -1293,7 +1294,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Delete an individual expense
-  ipcMain.handle('expenses:delete', (_event, rawId: unknown) => {
+  registerSecureIpcHandler('expenses:delete', (_event, rawId: unknown) => {
     requireRole('admin', 'manager')
     const id = Number(rawId)
 
@@ -1314,7 +1315,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Get all expenses
-  ipcMain.handle('expenses:get-all', () => {
+  registerSecureIpcHandler('expenses:get-all', () => {
     requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
@@ -1341,7 +1342,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save an expense
-  ipcMain.handle('expenses:save', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('expenses:save', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
@@ -1377,7 +1378,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save complete daily accounting record
-  ipcMain.handle('accounting:save-daily', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:save-daily', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)

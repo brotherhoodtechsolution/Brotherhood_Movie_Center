@@ -57,6 +57,12 @@ function Settings({ theme, onThemeChange, initialSection }: SettingsProps): Reac
 
   const [restoreLoading, setRestoreLoading] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordMessage, setPasswordMessage] = useState('')
+  const [passwordError, setPasswordError] = useState('')
 
   const [generalSettings, setGeneralSettings] = useState({
   confirmDelete: true,
@@ -313,6 +319,16 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     } finally {
       setRestoreLoading(false)
     }
+  }
+
+  const handleChangePassword = async (): Promise<void> => {
+    setPasswordMessage(''); setPasswordError('')
+    if (newPassword.length < 6 || newPassword.length > 128) { setPasswordError('New password must be between 6 and 128 characters.'); return }
+    if (newPassword !== confirmNewPassword) { setPasswordError('The new passwords do not match.'); return }
+    setPasswordSaving(true)
+    try { await window.api.changePassword({ currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setConfirmNewPassword(''); setPasswordMessage('Your password was changed successfully.') }
+    catch (error) { setPasswordError(error instanceof Error ? error.message : 'Unable to change password.') }
+    finally { setPasswordSaving(false) }
   }
 
   return (
@@ -731,15 +747,17 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     </div>
 
     <div className="security-setting-item">
-      <div className="security-item-icon">
-        <ShieldCheck size={21} />
-      </div>
-      <div className="security-item-info">
-        <h4>Administrator Password</h4>
-        <p>Change your application administrator password.</p>
-      </div>
-      <span className="security-status">Not configured</span>
+      <div className="security-item-icon"><ShieldCheck size={21} /></div>
+      <div className="security-item-info"><h4>Change Your Password</h4><p>Verify your current password before choosing a new one (6–128 characters).</p></div>
     </div>
+    <div className="profile-form-grid">
+      <label>Current password<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>
+      <label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={6} maxLength={128} autoComplete="new-password" /></label>
+      <label>Confirm new password<input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} minLength={6} maxLength={128} autoComplete="new-password" /></label>
+    </div>
+    <button className="profile-save-button" onClick={() => void handleChangePassword()} disabled={passwordSaving || !currentPassword || !newPassword || !confirmNewPassword}>{passwordSaving ? 'Changing password...' : 'Change Password'}</button>
+    {passwordError && <p className="database-error" role="alert">{passwordError}</p>}
+    {passwordMessage && <p className="user-success-message" role="status">{passwordMessage}</p>}
 
     <div className="security-setting-item">
       <div className="security-item-icon">

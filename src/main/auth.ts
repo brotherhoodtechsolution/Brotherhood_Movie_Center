@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { registerSecureIpcHandler } from './ipc-security'
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { getDatabase } from './database/connection'
 
@@ -107,12 +107,12 @@ export function getCurrentSession(): AuthSession | null {
 export function registerAuthHandlers(): void {
   const db = getDatabase()
 
-  ipcMain.handle('auth:get-status', () => {
+  registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
     return { setupRequired: result.count === 0, session: refreshCurrentSession() }
   })
 
-  ipcMain.handle('auth:setup-admin', (_event, raw: unknown) => {
+  registerSecureIpcHandler('auth:setup-admin', (_event, raw: unknown) => {
     const data = raw as Record<string, unknown>
     const count = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
     if (count.count !== 0) throw new Error('Administrator setup has already been completed')
@@ -127,7 +127,7 @@ export function registerAuthHandlers(): void {
     return { success: true, session: currentSession }
   })
 
-  ipcMain.handle('auth:login', (_event, raw: unknown) => {
+  registerSecureIpcHandler('auth:login', (_event, raw: unknown) => {
     enforceLoginLimit()
     const data = raw as Record<string, unknown>
     const username = normalizeUsername(data?.username)
@@ -151,7 +151,7 @@ export function registerAuthHandlers(): void {
   })
 
 
-  ipcMain.handle('users:list', () => {
+  registerSecureIpcHandler('users:list', () => {
     requireRole('admin')
     return db.prepare(`
       SELECT id, username, app_role AS role, is_active AS isActive, created_at AS createdAt
@@ -159,7 +159,7 @@ export function registerAuthHandlers(): void {
     `).all()
   })
 
-  ipcMain.handle('users:create', (_event, raw: unknown) => {
+  registerSecureIpcHandler('users:create', (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
     const username = normalizeUsername(data?.username)
@@ -174,7 +174,7 @@ export function registerAuthHandlers(): void {
     return { success: true }
   })
 
-  ipcMain.handle('users:update', (_event, raw: unknown) => {
+  registerSecureIpcHandler('users:update', (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
     const id = Number(data?.id)
@@ -200,7 +200,7 @@ export function registerAuthHandlers(): void {
     return { success: true }
   })
 
-  ipcMain.handle('users:reset-password', (_event, raw: unknown) => {
+  registerSecureIpcHandler('users:reset-password', (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
     const id = Number(data?.id)
@@ -214,7 +214,20 @@ export function registerAuthHandlers(): void {
     return { success: true }
   })
 
-  ipcMain.handle('auth:logout', () => {
+    registerSecureIpcHandler('auth:change-password', (_event, raw: unknown) => {
+    const session = requireRole('admin', 'manager', 'cashier')
+    const data = raw as Record<string, unknown>
+    const currentPassword = validatePassword(data?.currentPassword)
+    const newPassword = validatePassword(data?.newPassword)
+    if (currentPassword === newPassword) throw new Error('Your new password must be different from your current password')
+    const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?').get(session.id) as { passwordHash: string } | undefined
+    if (!account || !verifyPassword(currentPassword, account.passwordHash)) throw new Error('Your current password is incorrect')
+    db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hashPassword(newPassword), session.id)
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-change', 'users', ?, 'User changed their own password')").run(session.id, session.id)
+    return { success: true }
+  })
+
+registerSecureIpcHandler('auth:logout', () => {
     if (currentSession) {
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'logout', 'users', ?)").run(currentSession.id, currentSession.id)
     }
