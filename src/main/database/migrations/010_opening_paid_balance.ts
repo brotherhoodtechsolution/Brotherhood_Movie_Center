@@ -58,17 +58,24 @@ export const openingPaidBalanceMigration: Migration = {
     // Older fully-paid records may predate the individual payment-event ledger.
     // Preserve that amount as an opening balance, excluding payments already
     // represented by immutable bill_payment rows.
-    db.exec(`
-      UPDATE daily_transactions
-      SET opening_paid_balance = MAX(
-        amount_paid - COALESCE((
-          SELECT SUM(p.amount)
-          FROM bill_payments p
-          WHERE p.transaction_id = daily_transactions.id
-        ), 0),
-        0
-      )
-    `)
+    // This is a schema backfill, not a user edit. Suppress outbox triggers
+    // so upgrading an existing database does not emit synthetic sync changes.
+    db.prepare('UPDATE sync_apply_context SET active = 1 WHERE id = 1').run()
+    try {
+      db.exec(`
+        UPDATE daily_transactions
+        SET opening_paid_balance = MAX(
+          amount_paid - COALESCE((
+            SELECT SUM(p.amount)
+            FROM bill_payments p
+            WHERE p.transaction_id = daily_transactions.id
+          ), 0),
+          0
+        )
+      `)
+    } finally {
+      db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
+    }
 
     extendTransactionSyncTrigger(db, 'trg_sync_daily_transactions_insert')
     extendTransactionSyncTrigger(db, 'trg_sync_daily_transactions_update')
