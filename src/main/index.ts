@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, nativeImage, safeStorage } from 'electron'
 import { join } from 'path'
 import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
@@ -10,6 +10,7 @@ import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
+import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
 
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
@@ -178,6 +179,19 @@ app.whenReady().then(() => {
 
   initializeDatabase(database)
   runMigrations(database)
+
+  // Keep the per-installation signing private key outside SQLite and backups.
+  // If OS-backed encryption is unavailable, leave synchronization disabled.
+  try {
+    const signingIdentity = ensureLocalDeviceSigningKey(
+      database,
+      safeStorage,
+      join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
+    )
+    console.log('Local device signing identity is ready:', signingIdentity.keyFingerprint)
+  } catch (error) {
+    console.error('Device signing identity unavailable; synchronization remains disabled:', error)
+  }
 
   void runAutomaticBackup().catch((error) => {
     console.error('Automatic database backup failed:', error)
