@@ -141,6 +141,10 @@ test('LAN sync frames enforce freshness and strict envelope shape', async () => 
       () => openLanSyncFrame({ ...frame, unexpected: true }, key, DEVICE_B, verify, 1_800_000_000_000),
       /invalid shape/
     )
+    assert.throws(
+      () => openLanSyncFrame({ ...frame, recipientDeviceId: DEVICE_A }, key, DEVICE_A, verify, 1_800_000_000_000),
+      /two different devices/
+    )
     await assert.rejects(
       () => createLanSyncFrame(payload, key, DEVICE_A, DEVICE_B, 4, async () => 'bad-signature'),
       /invalid Ed25519 signature/
