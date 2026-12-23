@@ -27,6 +27,17 @@ const settingSections = [
 
 type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 
+type OutstandingBillAlert = {
+  id: number
+  customerName: string
+  category: string
+  balance: number
+  year: number
+  month: number
+  day: number
+}
+
+
 interface SettingsProps {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
@@ -94,6 +105,28 @@ const [documentSettings, setDocumentSettings] = useState({
 const [documentLoading, setDocumentLoading] = useState(false)
 const [documentSaving, setDocumentSaving] = useState(false)
 const [documentMessage, setDocumentMessage] = useState('')
+
+const [outstandingAlerts, setOutstandingAlerts] = useState<OutstandingBillAlert[]>([])
+const [alertsLoading, setAlertsLoading] = useState(false)
+const [alertsError, setAlertsError] = useState('')
+
+
+  useEffect(() => {
+    if (activeSection !== 'Notifications') return
+    let active = true
+    setAlertsLoading(true)
+    setAlertsError('')
+    window.api.getUnpaidBills()
+      .then((result) => {
+        if (!active) return
+        setOutstandingAlerts(Array.isArray(result) ? result as OutstandingBillAlert[] : [])
+      })
+      .catch((error: unknown) => {
+        if (active) setAlertsError(error instanceof Error ? error.message : 'Could not load outstanding bill alerts.')
+      })
+      .finally(() => { if (active) setAlertsLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
 
   useEffect(() => {
     const loadBusinessProfile = async (): Promise<void> => {
@@ -897,6 +930,53 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {documentMessage && (
         <p className="settings-message">{documentMessage}</p>
       )}
+    </div>
+  </div>
+) : activeSection === 'Notifications' ? (
+  <div className="notifications-settings">
+    <div className="security-intro">
+      <div className="security-icon"><Bell size={28} /></div>
+      <div>
+        <h3>Business Alerts</h3>
+        <p>Outstanding customer bills that need follow-up. These alerts are based on saved business records.</p>
+      </div>
+    </div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info">
+        <span>Unpaid bills requiring attention</span>
+        <strong>{outstandingAlerts.length}</strong>
+      </div>
+      <div className="documents-setting-info">
+        <span>Total outstanding balance</span>
+        <strong>Br {outstandingAlerts.reduce((total, bill) => total + Number(bill.balance || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+      </div>
+    </div>
+    {alertsLoading ? <p>Loading business alerts...</p> : alertsError ? <p className="database-error" role="alert">{alertsError}</p> : outstandingAlerts.length === 0 ? <p className="settings-message">No outstanding bill alerts. All recorded customer bills are paid.</p> : (
+      <div className="documents-setting-card">
+        <h4>Customers to Follow Up</h4>
+        {outstandingAlerts.map((bill) => (
+          <div className="documents-setting-info" key={bill.id}>
+            <span>{bill.customerName} · {bill.day}/{bill.month}/{bill.year}</span>
+            <strong>Br {Number(bill.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+          </div>
+        ))}
+      </div>
+    )}
+    <button className="profile-save-button" type="button" onClick={() => setActiveSection('Notifications')}>Refresh Alerts</button>
+  </div>
+) : activeSection === 'System Information' ? (
+  <div className="system-information-settings">
+    <div className="security-intro">
+      <div className="security-icon"><Monitor size={28} /></div>
+      <div><h3>System Information</h3><p>Application environment information available in this window.</p></div>
+    </div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info"><span>Application</span><strong>Brotherhood Movie Center</strong></div>
+      <div className="documents-setting-info"><span>Publisher</span><strong>Brotherhood Tech Solution</strong></div>
+      <div className="documents-setting-info"><span>Platform</span><strong>{window.navigator.platform || 'Not reported by browser'}</strong></div>
+      <div className="documents-setting-info"><span>Browser runtime</span><strong>{window.navigator.userAgent}</strong></div>
+      <div className="documents-setting-info"><span>Storage mode</span><strong>Local SQLite database</strong></div>
+      <p>Version and database diagnostics are not currently exposed to the settings screen.</p>
     </div>
   </div>
 ) : (
