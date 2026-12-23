@@ -393,3 +393,65 @@ export function verifyDeviceMessage(
     signature.fill(0)
   }
 }
+
+/**
+ * Verifies a peer signature against one exact active credential. This is used
+ * when a security decision must bind the proof to the credential recorded by
+ * the caller, rather than whichever active credential happens to be selected.
+ */
+export function verifyDeviceMessageForCredential(
+  db: Database.Database,
+  deviceId: string,
+  credentialId: string,
+  message: Uint8Array,
+  signatureBase64Url: string,
+  now = new Date().toISOString()
+): boolean {
+  if (typeof deviceId !== 'string' || !UUID_PATTERN.test(deviceId) ||
+      typeof credentialId !== 'string' || !credentialId || credentialId.length > 128) return false;
+  if (typeof signatureBase64Url !== 'string' ||
+      !/^[A-Za-z0-9_-]{86}$/.test(signatureBase64Url)) return false;
+  let signature: Buffer;
+  try {
+    signature = Buffer.from(signatureBase64Url, 'base64url');
+    if (signature.toString('base64url') !== signatureBase64Url || signature.length !== 64) return false;
+  } catch {
+    return false;
+  }
+  let payload: Buffer;
+  try {
+    payload = signaturePayload(message);
+  } catch {
+    signature.fill(0);
+    return false;
+  }
+  try {
+    const row = db.prepare(`
+      SELECT c.public_key_der_base64, c.key_fingerprint_sha256, c.credential_id
+      FROM device_credentials c
+      INNER JOIN devices d ON d.id = c.device_id
+      WHERE c.device_id = ? AND c.credential_id = ?
+        AND c.status = 'active' AND d.status = 'active'
+    `).get(deviceId, credentialId) as {
+      public_key_der_base64: string
+      key_fingerprint_sha256: string
+      credential_id: string
+    } | undefined;
+    if (!row) return false;
+    const parsedPublicKey = validatePublicKey(row.public_key_der_base64);
+    if (parsedPublicKey.fingerprint !== row.key_fingerprint_sha256) return false;
+    const valid = cryptoVerify(null, payload, parsedPublicKey.key, signature);
+    if (valid) {
+      db.prepare(`
+        UPDATE device_credentials SET last_authenticated_at = ?
+        WHERE credential_id = ? AND device_id = ? AND status = 'active'
+      `).run(now, row.credential_id, deviceId);
+    }
+    return valid;
+  } catch {
+    return false;
+  } finally {
+    payload.fill(0);
+    signature.fill(0);
+  }
+}
