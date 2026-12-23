@@ -9,6 +9,7 @@ import { durableSyncTombstonesMigration } from './006_durable_sync_tombstones'
 import { syncApplyContextMigration } from './007_sync_apply_context'
 import { genericSyncConflictsMigration } from './008_generic_sync_conflicts'
 import { syncInboxFingerprintMigration } from './009_sync_inbox_fingerprint'
+import { openingPaidBalanceMigration } from './010_opening_paid_balance'
 
 export interface Migration {
   version: number
@@ -25,7 +26,8 @@ const migrations: Migration[] = [
   durableSyncTombstonesMigration,
   syncApplyContextMigration,
   genericSyncConflictsMigration,
-  syncInboxFingerprintMigration
+  syncInboxFingerprintMigration,
+  openingPaidBalanceMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
