@@ -243,7 +243,7 @@ export default function DevicePairingPanel({
       {mode === 'idle' ? (
         <div className="user-row-actions">
           <button type="button" onClick={() => void startOffer()} disabled={busy}><Plus size={15} /> Create offer on this computer</button>
-          <button type="button" onClick={() => { setMode('join'); setStage('idle'); setError(''); setMessage('') }} disabled={busy}><Link2 size={15} /> Join using another computer's offer</button>
+          <button type="button" onClick={() => { setMode('join'); setStage('idle'); setError(''); setMessage('') }} disabled={busy}><Link2 size={15} /> Join using another computer&apos;s offer</button>
         </div>
       ) : (
         <div className="device-pairing-workflow">
@@ -284,7 +284,7 @@ export default function DevicePairingPanel({
 
           {mode === 'join' && stage === 'response-created' && (
             <>
-              <p className="user-empty-state">Offer expires: {expiresAt ? new Date(expiresAt).toLocaleString() : '—'}. Compare the peer fingerprint below with the local fingerprint shown on the offer computer's Registered Devices panel, using a separate trusted channel.</p>
+              <p className="user-empty-state">Offer expires: {expiresAt ? new Date(expiresAt).toLocaleString() : '—'}. Compare the peer fingerprint below with the local fingerprint shown on the offer computer&apos;s Registered Devices panel, using a separate trusted channel.</p>
               <p><strong>Peer device fingerprint</strong></p>
               <code className="device-pairing-fingerprint">{peerFingerprint}</code>
               <label className="device-pairing-field">Peer device name on this computer
@@ -306,7 +306,7 @@ export default function DevicePairingPanel({
 
           {mode === 'offer' && stage === 'response-accepted' && (
             <>
-              <p className="user-empty-state">Compare this peer fingerprint with the local fingerprint shown as “This computer” on the other computer's Registered Devices panel, using a separate trusted channel.</p>
+              <p className="user-empty-state">Compare this peer fingerprint with the local fingerprint shown as “This computer” on the other computer&apos;s Registered Devices panel, using a separate trusted channel.</p>
               <p><strong>Peer device fingerprint</strong></p>
               <code className="device-pairing-fingerprint">{peerFingerprint}</code>
               <label className="device-pairing-field">Peer device name on this computer
