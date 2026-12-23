@@ -11,6 +11,9 @@ import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
 
+// Use the company name instead of Electron's default development identity.
+app.setName('Brotherhood Tech Solution')
+
 async function runAutomaticBackup(): Promise<void> {
   const database = getDatabase()
   const enabled = database
@@ -127,7 +130,8 @@ function createWindow(): void {
     height: 670,
     show: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    title: 'Brotherhood Tech Solution',
+    icon: nativeImage.createFromPath(icon.startsWith('file://') ? fileURLToPath(icon) : icon),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
