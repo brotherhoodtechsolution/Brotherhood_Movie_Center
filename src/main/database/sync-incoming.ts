@@ -63,7 +63,7 @@ function canonicalize(value: unknown): unknown {
   return value
 }
 function fingerprintChange(change: IncomingSyncChange): string {
-  return createHash('sha256').update(JSON.stringify(canonicalize(change))).digest('hex')
+  return createHash('sha256').update(JSON.stringify(canonicalize(change)) ?? '').digest('hex')
 }
 function requiredUuid(payload: Record<string, unknown>, key: string): string {
   const value = requiredString(payload, key)
@@ -88,7 +88,7 @@ function validateChange(change: IncomingSyncChange): void {
   switch (change.entityType) {
     case 'business_day': {
       const year = requiredNumber(change.payload, 'ethiopianYear'), month = requiredNumber(change.payload, 'ethiopianMonth'), day = requiredNumber(change.payload, 'ethiopianDay')
-      if (!Number.isSafeInteger(year) || year < 1 || !Number.isSafeInteger(month) || month < 1 || month > 13 || !Number.isSafeInteger(day) || day < 1 || day > (month === 13 ? 6 : 30)) throw new Error('Invalid Ethiopian business-day date.')
+      if (!Number.isSafeInteger(year) || year < 1 || !Number.isSafeInteger(month) || month < 1 || month > 13 || !Number.isSafeInteger(day) || day < 1 || day > (month === 13 ? (year % 4 === 3 ? 6 : 5) : 30)) throw new Error('Invalid Ethiopian business-day date.')
       if (change.payload.gregorianDate !== null && change.payload.gregorianDate !== undefined) requiredString(change.payload, 'gregorianDate')
       break
     }
