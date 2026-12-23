@@ -110,7 +110,9 @@ function verifyApprovedPeer(
 ): boolean {
   try {
     const current = getApprovedIdentity(db, deviceId)
-    if (current.credentialId !== credentialId || current.keyFingerprint !== fingerprint) return false
+    // Credential IDs are database-local. The public-key fingerprint is the
+    // cross-device identity binding; use the local ID only for vault storage.
+    if (!UUID_PATTERN.test(credentialId) || current.keyFingerprint !== fingerprint) return false
     return verifyDeviceMessage(db, deviceId, message, signature)
   } catch {
     return false
@@ -243,10 +245,10 @@ export class LanKeyExchangeSessionManager {
         const currentPeer = getApprovedIdentity(this.db, created.state.peer.deviceId)
         if (currentLocal.credentialId !== identity.credentialId ||
             currentLocal.keyFingerprint !== identity.keyFingerprint ||
-            currentPeer.credentialId !== created.state.peer.credentialId ||
             currentPeer.keyFingerprint !== created.state.peer.keyFingerprint) {
           throw new Error('A device credential changed during LAN key exchange setup.')
         }
+        created.state.peer.credentialId = currentPeer.credentialId
       } catch (error) {
         clearLanKeyExchangeState(created.state)
         throw error
@@ -277,8 +279,7 @@ export class LanKeyExchangeSessionManager {
       const peer = getApprovedIdentity(
         this.db, response.responder?.deviceId
       )
-      if (peer.credentialId !== response.responder.credentialId ||
-          peer.keyFingerprint !== response.responder.keyFingerprint) {
+      if (peer.keyFingerprint !== response.responder.keyFingerprint) {
         throw new Error('LAN key exchange peer credential changed after approval.')
       }
       const accepted = await acceptLanKeyExchangeResponse(
@@ -289,10 +290,10 @@ export class LanKeyExchangeSessionManager {
         const currentPeer = getApprovedIdentity(this.db, accepted.state.peer.deviceId)
         if (currentLocal.credentialId !== state.offer.initiator.credentialId ||
             currentLocal.keyFingerprint !== state.offer.initiator.keyFingerprint ||
-            currentPeer.credentialId !== accepted.state.peer.credentialId ||
             currentPeer.keyFingerprint !== accepted.state.peer.keyFingerprint) {
           throw new Error('A device credential changed during LAN key exchange confirmation.')
         }
+        accepted.state.peer.credentialId = currentPeer.credentialId
       } catch (error) {
         clearLanKeyExchangeState(accepted.state)
         throw error
