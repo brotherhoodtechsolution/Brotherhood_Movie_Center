@@ -52,6 +52,7 @@ export default function YearManagement(): React.JSX.Element {
   const [report, setReport] = useState<YearReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [businessName, setBusinessName] = useState('Brotherhood Movie Center')
 
   useEffect(() => {
     let active = true
@@ -59,10 +60,12 @@ export default function YearManagement(): React.JSX.Element {
       setLoading(true)
       setError('')
       try {
-        const [incomeResult, expenseResult] = await Promise.all([
+        const [incomeResult, expenseResult, profile] = await Promise.all([
           window.api.getTransactions(),
-          window.api.getExpenses()
+          window.api.getExpenses(),
+          window.api.getBusinessProfile()
         ])
+        if (profile?.businessName?.trim()) setBusinessName(profile.businessName.trim())
         const income = Array.isArray(incomeResult) ? incomeResult as YearRecord[] : []
         const expenses = Array.isArray(expenseResult) ? expenseResult as YearRecord[] : []
         const availableYears = Array.from(new Set([
@@ -106,20 +109,22 @@ export default function YearManagement(): React.JSX.Element {
   }, [selectedYear])
 
   const monthsWithActivity = useMemo(
-    () => report?.monthlySummary?.filter((item) => item.incomeCount > 0 || item.expenseCount > 0).length ?? 0,
+    () => months.filter((_, index) => report?.monthlySummary?.some(
+      (item) => item.month === index + 1 && (item.incomeCount > 0 || item.expenseCount > 0)
+    )).length,
     [report]
   )
 
   return (
-    <section className="reports-page">
-      <div className="reports-header">
+    <section className="reports-page year-management-page">
+      <div className="reports-header no-print">
         <div>
           <h2>Year Management</h2>
           <p>Review business activity and financial performance by Ethiopian calendar year.</p>
         </div>
       </div>
 
-      <div className="reports-controls">
+      <div className="reports-controls no-print">
         <div className="reports-filters">
           <label>
             Select Ethiopian Year
@@ -141,10 +146,11 @@ export default function YearManagement(): React.JSX.Element {
       ) : report ? (
         <div className="reports-print-area">
           <div className="reports-print-heading">
-            <div className="reports-business-name">BROTHER HOOD MOVIE CENTER</div>
-            <h2>YEAR OVERVIEW</h2>
-            <p>Ethiopian Year: {report.year}</p>
-            <p>{monthsWithActivity} of 13 months have recorded activity.</p>
+            <div className="year-report-kicker">ANNUAL FINANCIAL STATEMENT</div>
+            <div className="reports-business-name">{businessName}</div>
+            <h2>YEARLY FINANCIAL SUMMARY</h2>
+            <p className="year-report-period">ETHIOPIAN CALENDAR · FINANCIAL YEAR {report.year}</p>
+            <p className="year-report-activity">{monthsWithActivity} of 13 months with recorded activity</p>
           </div>
 
           <div className="reports-stat-grid">
@@ -202,9 +208,9 @@ export default function YearManagement(): React.JSX.Element {
               </table>
             </div>
           </div>
-          <div className="reports-footer">
-            <p><CalendarDays size={14} /> Yearly financial overview for {selectedYear}</p>
-            <p>Amounts are displayed in Ethiopian Birr (ETB).</p>
+          <div className="reports-footer year-report-footer">
+            <p><CalendarDays size={14} /> Prepared on {new Date().toLocaleDateString('en-GB')}</p>
+            <p>All amounts are in Ethiopian Birr (ETB) · This report is generated from locally recorded business transactions.</p>
           </div>
         </div>
       ) : (

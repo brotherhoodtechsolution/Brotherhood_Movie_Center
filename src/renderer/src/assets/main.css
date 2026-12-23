@@ -4414,3 +4414,212 @@ button {
 .user-reset-modal button { padding: 9px 13px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--input-bg); color: var(--text-primary); cursor: pointer; }
 @media (max-width: 850px) { .user-create-form { grid-template-columns: 1fr 1fr; } .user-role-guidance { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .user-create-form { grid-template-columns: 1fr; } .user-management-intro { align-items: flex-start; flex-wrap: wrap; } .user-refresh-button { margin-left: 0; } }
+
+
+/* Dedicated Year Management print layout */
+@page year-summary {
+  size: A4 landscape;
+  margin: 9mm 11mm;
+}
+
+@media print {
+  body:has(.year-management-page) {
+    background: #fff !important;
+  }
+
+  body:has(.year-management-page) * {
+    visibility: hidden !important;
+  }
+
+  body:has(.year-management-page) .year-management-page,
+  body:has(.year-management-page) .year-management-page * {
+    visibility: visible !important;
+  }
+
+  .year-management-page {
+    page: year-summary;
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    color: #172033 !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+  }
+
+  .year-management-page .no-print {
+    display: none !important;
+  }
+
+  .year-management-page .reports-print-area {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    color: #172033 !important;
+  }
+
+  .year-management-page .reports-print-heading {
+    margin: 0 0 5mm !important;
+    padding: 0 0 4mm !important;
+    border-bottom: 2px solid #b18a3b !important;
+    text-align: left !important;
+  }
+
+  .year-management-page .year-report-kicker {
+    margin-bottom: 2mm !important;
+    color: #8a6a2d !important;
+    font-size: 8pt !important;
+    font-weight: 700 !important;
+    letter-spacing: 2px !important;
+  }
+
+  .year-management-page .reports-business-name {
+    margin: 0 0 2mm !important;
+    color: #142033 !important;
+    font-size: 19pt !important;
+    font-weight: 800 !important;
+    letter-spacing: .4px !important;
+  }
+
+  .year-management-page .reports-print-heading h2 {
+    margin: 0 0 2mm !important;
+    color: #142033 !important;
+    font-size: 12pt !important;
+    font-weight: 700 !important;
+    letter-spacing: 1.4px !important;
+  }
+
+  .year-management-page .reports-print-heading p {
+    margin: 1mm 0 !important;
+    color: #536174 !important;
+    font-size: 8pt !important;
+  }
+
+  .year-management-page .year-report-period {
+    font-weight: 700 !important;
+  }
+
+  .year-management-page .reports-stat-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 5mm !important;
+    margin: 0 0 5mm !important;
+  }
+
+  .year-management-page .reports-stat-card {
+    gap: 2mm !important;
+    min-height: 0 !important;
+    padding: 4mm 5mm !important;
+    border: 1px solid #d9dee7 !important;
+    border-top: 2px solid #b18a3b !important;
+    border-radius: 2mm !important;
+    background: #f8f9fb !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .year-management-page .reports-stat-card span {
+    color: #526074 !important;
+    font-size: 8pt !important;
+    font-weight: 700 !important;
+  }
+
+  .year-management-page .reports-stat-card strong {
+    color: #142033 !important;
+    font-size: 15pt !important;
+    font-weight: 800 !important;
+  }
+
+  .year-management-page .reports-stat-card small {
+    color: #667085 !important;
+    font-size: 7.5pt !important;
+  }
+
+  .year-management-page .reports-section {
+    margin: 0 !important;
+  }
+
+  .year-management-page .reports-section h3 {
+    margin: 0 0 2.5mm !important;
+    color: #142033 !important;
+    font-size: 10pt !important;
+    font-weight: 700 !important;
+  }
+
+  .year-management-page .reports-table-wrapper {
+    overflow: visible !important;
+    border: 1px solid #d6dbe3 !important;
+    border-radius: 1.5mm !important;
+  }
+
+  .year-management-page .reports-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    color: #172033 !important;
+    font-size: 8pt !important;
+  }
+
+  .year-management-page .reports-table th {
+    padding: 2.5mm 3mm !important;
+    background: #e9edf3 !important;
+    color: #263449 !important;
+    font-size: 7.5pt !important;
+    font-weight: 700 !important;
+    white-space: nowrap !important;
+  }
+
+  .year-management-page .reports-table td {
+    padding: 2.15mm 3mm !important;
+    border-bottom: 1px solid #e4e7ec !important;
+    color: #263449 !important;
+    font-size: 7.5pt !important;
+    white-space: nowrap !important;
+  }
+
+  .year-management-page .reports-table tbody tr:nth-child(even) {
+    background: #f7f8fa !important;
+  }
+
+  .year-management-page .reports-table tfoot tr {
+    background: #eef1f5 !important;
+    border-top: 1.5px solid #aeb7c4 !important;
+  }
+
+  .year-management-page .reports-table tfoot th {
+    padding: 2.8mm 3mm !important;
+    background: #eef1f5 !important;
+    color: #142033 !important;
+    font-size: 7.5pt !important;
+    font-weight: 800 !important;
+  }
+
+  .year-management-page .reports-footer {
+    display: flex !important;
+    justify-content: space-between !important;
+    gap: 8mm !important;
+    margin-top: 4mm !important;
+    padding-top: 2.5mm !important;
+    border-top: 1px solid #d6dbe3 !important;
+    text-align: left !important;
+  }
+
+  .year-management-page .reports-footer p {
+    margin: 0 !important;
+    color: #667085 !important;
+    font-size: 7pt !important;
+  }
+
+  .year-management-page .reports-stat-card,
+  .year-management-page .reports-table tr,
+  .year-management-page .reports-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
