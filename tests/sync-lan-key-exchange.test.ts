@@ -101,7 +101,7 @@ test('LAN key exchange rejects altered signed responses and does not release a s
     () => acceptLanKeyExchangeResponse(
       offered.state, altered, verifier(peers), signer(a.privateKey), NOW + 200
     ),
-    /does not match the signed offer|signature/
+    /does not match the signed offer|not signed by the approved peer credential|signature/
   )
   assert.equal(offered.state.consumed, true)
   clearLanKeyExchangeState(responded.state)
