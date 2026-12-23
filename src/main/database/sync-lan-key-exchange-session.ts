@@ -22,7 +22,6 @@ import { provisionLanPeerTransportKeys } from './sync-lan-key-storage.ts'
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_ACTIVE_EXCHANGES = 5
 const MAX_MESSAGE_BYTES = 64 * 1024
-const EXCHANGE_LIFETIME_MS = 3 * 60 * 1000
 
 export interface LanKeyExchangeOfferResult {
   offer: LanKeyExchangeOffer
