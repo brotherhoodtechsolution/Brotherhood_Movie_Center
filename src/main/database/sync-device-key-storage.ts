@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3'
 import {
   createHash,
+  sign as cryptoSign,
+  verify as cryptoVerify,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
@@ -21,8 +23,8 @@ import { join } from 'node:path'
 export interface SecureStorageAdapter {
   isEncryptionAvailable(): boolean
   getSelectedStorageBackend(): string
-  encryptString(value: string): Buffer
-  decryptString(value: Buffer): string
+  encryptString(value: string): Promise<Buffer>
+  decryptString(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>
 }
 
 interface StoredDeviceKeyEnvelope {
@@ -103,13 +105,13 @@ function readEnvelope(filePath: string, deviceId: string): StoredDeviceKeyEnvelo
   return value as unknown as StoredDeviceKeyEnvelope
 }
 
-function createEncryptedEnvelope(
+async function createEncryptedEnvelope(
   deviceId: string,
   safeStorage: SecureStorageAdapter
-): StoredDeviceKeyEnvelope {
+): Promise<StoredDeviceKeyEnvelope> {
   const pair = generateKeyPairSync('ed25519')
   const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
-  const encrypted = safeStorage.encryptString(privateKeyPem)
+  const encrypted = await safeStorage.encryptString(privateKeyPem)
   if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
     throw new Error('Secure storage did not return encrypted key data.')
   }
@@ -121,16 +123,19 @@ function createEncryptedEnvelope(
   }
 }
 
-function validateKeyPair(envelope: StoredDeviceKeyEnvelope, safeStorage: SecureStorageAdapter): void {
-  let privatePem: string
+async function decryptAndValidatePrivateKey(
+  envelope: StoredDeviceKeyEnvelope,
+  safeStorage: SecureStorageAdapter
+): Promise<{ privateKey: KeyObject; rotatedCiphertext?: string }> {
+  let decrypted: { result: string; shouldReEncrypt: boolean }
   try {
-    privatePem = safeStorage.decryptString(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
+    decrypted = await safeStorage.decryptString(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
   } catch {
     throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.')
   }
   let privateKey: KeyObject
   try {
-    privateKey = createPrivateKey(privatePem)
+    privateKey = createPrivateKey(decrypted.result)
   } catch {
     throw new Error('Decrypted device private key is invalid.')
   }
@@ -142,11 +147,17 @@ function validateKeyPair(envelope: StoredDeviceKeyEnvelope, safeStorage: SecureS
   if (!derivedPublic.equals(expectedPublic)) {
     throw new Error('Stored device public and private keys do not match.')
   }
+  if (!decrypted.shouldReEncrypt) return { privateKey }
+  const encrypted = await safeStorage.encryptString(decrypted.result)
+  if (!Buffer.isBuffer(encrypted) || encrypted.length === 0) {
+    throw new Error('Secure storage could not rotate the encrypted device key.')
+  }
+  return { privateKey, rotatedCiphertext: encrypted.toString('base64') }
 }
 
-function persistEnvelope(directory: string, envelope: StoredDeviceKeyEnvelope): void {
+function persistEnvelope(directory: string, envelope: StoredDeviceKeyEnvelope, replace = false): void {
   const filePath = join(directory, KEY_FILE_NAME)
-  if (existsSync(filePath)) throw new Error('Device key file already exists; refusing to replace it.')
+  if (existsSync(filePath) && !replace) throw new Error('Device key file already exists; refusing to replace it.')
   const temporaryPath = join(directory, `.device-key-${randomUUID()}.tmp`)
   const content = JSON.stringify(envelope)
   if (Buffer.byteLength(content, 'utf8') > MAX_ENVELOPE_BYTES) {
@@ -218,13 +229,13 @@ function registerLocalCredential(
  * encrypted by Electron safeStorage and never returned or written to SQLite.
  * If encryption is unavailable, this function fails closed.
  */
-export function ensureLocalDeviceSigningKey(
+export async function ensureLocalDeviceSigningKey(
   db: Database.Database,
   safeStorage: SecureStorageAdapter,
   storageDirectory: string,
   platform: NodeJS.Platform = process.platform
-): LocalDeviceKeyInfo {
-  if (!safeStorage.isEncryptionAvailable()) {
+): Promise<LocalDeviceKeyInfo> {
+  if (!await safeStorage.isEncryptionAvailable()) {
     throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
   }
   if (platform === 'linux') {
@@ -247,10 +258,14 @@ export function ensureLocalDeviceSigningKey(
     if (existing) {
       throw new Error('Registered local credential exists but its private key file is missing. Recovery review is required.')
     }
-    envelope = createEncryptedEnvelope(deviceId, safeStorage)
+    envelope = await createEncryptedEnvelope(deviceId, safeStorage)
     persistEnvelope(storageDirectory, envelope)
   }
-  validateKeyPair(envelope, safeStorage)
+  const loadedKey = await decryptAndValidatePrivateKey(envelope, safeStorage)
+  if (loadedKey.rotatedCiphertext) {
+    envelope = { ...envelope, encryptedPrivateKeyBase64: loadedKey.rotatedCiphertext }
+    persistEnvelope(storageDirectory, envelope, true)
+  }
   const parsed = validatePublicKey(envelope.publicKeyDerBase64)
   const credentialId = registerLocalCredential(db, deviceId, envelope.publicKeyDerBase64)
   return {
@@ -259,5 +274,101 @@ export function ensureLocalDeviceSigningKey(
     keyFingerprint: parsed.fingerprint,
     credentialId,
     storage: 'electron-safe-storage'
+  }
+}
+
+
+const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1\\0', 'utf8')
+const MAX_SIGNED_MESSAGE_BYTES = 1024 * 1024
+
+function signaturePayload(message: Uint8Array): Buffer {
+  if (!(message instanceof Uint8Array) || message.byteLength === 0 ||
+      message.byteLength > MAX_SIGNED_MESSAGE_BYTES) {
+    throw new Error('Device signature message must contain between 1 byte and 1 MiB.')
+  }
+  return Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(message)])
+}
+
+/**
+ * Signs a protocol message with this installation's private key. The private
+ * key is decrypted only in the main process and is never returned to callers.
+ */
+export async function signLocalDeviceMessage(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  storageDirectory: string,
+  message: Uint8Array
+): Promise<string> {
+  if (!await safeStorage.isEncryptionAvailable()) {
+    throw new Error('OS-backed secure storage is unavailable.')
+  }
+  const deviceId = getLocalDeviceId(db)
+  const envelope = readEnvelope(join(storageDirectory, KEY_FILE_NAME), deviceId)
+  if (!envelope) throw new Error('Local device signing key is missing; recovery review is required.')
+  const loaded = await decryptAndValidatePrivateKey(envelope, safeStorage)
+  if (loaded.rotatedCiphertext) {
+    persistEnvelope(storageDirectory, {
+      ...envelope,
+      encryptedPrivateKeyBase64: loaded.rotatedCiphertext
+    }, true)
+  }
+  const payload = signaturePayload(message)
+  try {
+    return cryptoSign(null, payload, loaded.privateKey).toString('base64url')
+  } finally {
+    payload.fill(0)
+  }
+}
+
+/**
+ * Verifies a peer signature against its currently active, non-revoked public
+ * credential. A valid signature updates last_authenticated_at.
+ */
+export function verifyDeviceMessage(
+  db: Database.Database,
+  deviceId: string,
+  message: Uint8Array,
+  signatureBase64Url: string,
+  now = new Date().toISOString()
+): boolean {
+  if (typeof deviceId !== 'string' || !UUID_PATTERN.test(deviceId)) return false
+  if (typeof signatureBase64Url !== 'string' ||
+      !/^[A-Za-z0-9_-]{86}$/.test(signatureBase64Url)) return false
+  let signature: Buffer
+  try {
+    signature = Buffer.from(signatureBase64Url, 'base64url')
+    if (signature.toString('base64url') !== signatureBase64Url || signature.length !== 64) return false
+  } catch {
+    return false
+  }
+  let payload: Buffer
+  try {
+    payload = signaturePayload(message)
+  } catch {
+    return false
+  }
+  try {
+    const row = db.prepare(`
+      SELECT c.public_key_der_base64
+      FROM device_credentials c
+      INNER JOIN devices d ON d.id = c.device_id
+      WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+      LIMIT 1
+    `).get(deviceId) as { public_key_der_base64: string } | undefined
+    if (!row) return false
+    const publicKey = validatePublicKey(row.public_key_der_base64).key
+    const valid = cryptoVerify(null, payload, publicKey, signature)
+    if (valid) {
+      db.prepare(`
+        UPDATE device_credentials SET last_authenticated_at = ?
+        WHERE device_id = ? AND status = 'active'
+      `).run(now, deviceId)
+    }
+    return valid
+  } catch {
+    return false
+  } finally {
+    payload.fill(0)
+    signature.fill(0)
   }
 }
