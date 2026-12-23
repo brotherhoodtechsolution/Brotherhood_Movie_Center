@@ -550,7 +550,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           </div>
         )}
 
-        <OrderAcceptanceNotifications />
+        {session.role !== 'cashier' && <OrderAcceptanceNotifications />}
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
