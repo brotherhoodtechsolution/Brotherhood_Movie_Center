@@ -72,7 +72,7 @@ The first synchronization between computers must therefore use an explicit admin
 
 Legacy paid transactions require special treatment: the unpaid-bills migration marks older no-customer income rows as fully paid but does not create individual `bill_payments` events for them. A bootstrap must preserve that historical `amount_paid` opening balance separately from the explicit payment-event ledger; it must not fabricate payment dates or pretend those legacy balances were recorded as individual payment events.
 
-The import/apply engine must suppress local outbox triggers while applying remote/bootstrap data and must preserve the original source UUID, entity version, and origin metadata. Until those import safeguards and validation checks exist, initial bootstrap and live transport remain disabled.
+The import/apply engine must suppress local outbox triggers while applying remote/bootstrap data and must preserve the original source UUID, entity version, and origin metadata. Migration 007 adds a transaction-scoped `sync_apply_context` guard to sync capture and tombstone triggers. The `withSyncApplyContext` helper owns a synchronous SQLite transaction, enables the guard only for the batch, and rolls back imported rows and the guard together on failure. This is a local apply primitive, not yet a complete validated transport/import engine. Until the remaining import safeguards and validation checks exist, initial bootstrap and live transport remain disabled.
 ## Conflict policy
 
 - Independent inserts with different UUIDs can coexist.
