@@ -189,6 +189,7 @@ function validateResponse(response: LanKeyExchangeResponse, offer: LanKeyExchang
   if (!response || typeof response !== 'object' || response.version !== PROTOCOL_VERSION ||
       response.exchangeId !== offer.exchangeId || !Number.isSafeInteger(response.createdAt) ||
       response.createdAt < offer.createdAt - MAX_CLOCK_SKEW_MS ||
+      response.createdAt > now + MAX_CLOCK_SKEW_MS ||
       response.createdAt > offer.expiresAt || now > offer.expiresAt) {
     throw new Error('LAN key exchange response is invalid or expired.')
   }
@@ -345,12 +346,19 @@ export async function acceptLanKeyExchangeResponse(
     initiatorDeviceId: state.offer.initiator.deviceId,
     responderDeviceId: response.responder.deviceId
   }
-  const confirmation = {
-    ...unsigned,
-    signature: await sign(confirmationUnsigned(
-      unsigned.exchangeId, unsigned.transcriptDigest,
-      unsigned.initiatorDeviceId, unsigned.responderDeviceId
-    ))
+  let confirmation: LanKeyExchangeConfirmation
+  try {
+    confirmation = {
+      ...unsigned,
+      signature: await sign(confirmationUnsigned(
+        unsigned.exchangeId, unsigned.transcriptDigest,
+        unsigned.initiatorDeviceId, unsigned.responderDeviceId
+      ))
+    }
+  } catch (error) {
+    sharedSecret.fill(0)
+    state.consumed = true
+    throw error
   }
   state.consumed = true
   return {
@@ -404,12 +412,19 @@ export async function completeLanKeyExchangeResponse(
     responderDeviceId: state.response.responder.deviceId,
     initiatorDeviceId: state.peer.deviceId
   }
-  const acknowledgement = {
-    ...ackUnsigned,
-    signature: await sign(acknowledgementUnsigned(
-      ackUnsigned.exchangeId, ackUnsigned.transcriptDigest,
-      ackUnsigned.responderDeviceId, ackUnsigned.initiatorDeviceId
-    ))
+  let acknowledgement: LanKeyExchangeAcknowledgement
+  try {
+    acknowledgement = {
+      ...ackUnsigned,
+      signature: await sign(acknowledgementUnsigned(
+        ackUnsigned.exchangeId, ackUnsigned.transcriptDigest,
+        ackUnsigned.responderDeviceId, ackUnsigned.initiatorDeviceId
+      ))
+    }
+  } catch (error) {
+    sharedSecret.fill(0)
+    state.consumed = true
+    throw error
   }
   state.consumed = true
   return { acknowledgement, sharedSecret }
