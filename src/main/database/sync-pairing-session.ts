@@ -289,7 +289,7 @@ export class SyncPairingSessionManager {
       )
       sessionKey = verified.sessionKey
       const credential = registerAuthenticatedPairingPeer(
-        this.db, verified.peerIdentity, deviceName, adminUserId
+        this.db, state.peerIdentity, deviceName, adminUserId
       )
       return {
         acknowledgement: verified.acknowledgement,
