@@ -8,7 +8,8 @@ import {
   getDatabase,
   getDatabasePath
 } from './connection'
-import { requireRole } from '../auth'
+import { registerAuthHandlers, requireRole } from '../auth'
+import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 
 const requiredBackupTables = ['business_days', 'daily_transactions', 'daily_expenses', 'business_profile', 'app_settings', 'users', 'audit_logs'] as const
@@ -341,7 +342,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
     // Restore database from a backup
-  registerSecureIpcHandler('backup:restore', async () => {
+  registerSecureIpcHandler('backup:restore', async (event) => {
     requireRole('admin')
     const result = await dialog.showOpenDialog({
       title: 'Select Database Backup',
@@ -408,10 +409,18 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       }
       validateBackupSchema(restoredDb)
 
-      // Relaunch only after the restore IPC response has had time to return.
-      // Use app.quit() so Electron performs its normal shutdown lifecycle
-      // (including before-quit database cleanup) before the new process starts.
+      // Give the restore IPC response time to return before refreshing the app.
       setTimeout(() => {
+        if (is.dev) {
+          // The dev server owns the Electron process. Do not relaunch Electron
+          // independently or it may lose the Vite renderer URL.
+          // Re-register handlers so they capture the newly opened database.
+          registerAuthHandlers()
+          registerDatabaseHandlers()
+          if (!event.sender.isDestroyed()) event.sender.reload()
+          return
+        }
+
         app.relaunch()
         app.quit()
       }, 1500)
