@@ -152,3 +152,8 @@ The feature branch now includes a local-only incoming-change processor and a gen
 ## Current limitations
 
 The repository now has a local outbox journal, durable tombstones, a guarded incoming processor, generic conflict records, and a local-only initial bootstrap snapshot/import service. It still has no administrator approval UI, production pairing flow, conflict-resolution workflow, LAN/Drive transport, Google OAuth flow, Telegram integration, or completed recovery workflow. No live synchronization is enabled.
+
+
+### Authenticated pairing handshake (local protocol only)
+
+The authenticated pairing coordinator wraps the existing one-time X25519/HKDF/HMAC handshake with Ed25519 identity proofs at all four stages: offer, response, confirmation, and acknowledgement. Each proof binds the exact canonical offer or complete ephemeral-key transcript, the stage label, the device UUID, and the signing-key fingerprint. Both sides verify proof-of-possession before releasing the session key. The coordinator returns the other device's public key and fingerprint as a pending-approval identity only; it does not insert a device row, register or activate a credential, or authorize synchronization. An administrator workflow must explicitly register and approve each peer. The coordinator is not connected to IPC, a network listener, LAN, Google Drive, or Telegram.
