@@ -30,7 +30,7 @@ export type SyncApplyResult =
 const supportedEntities = new Set<SyncEntityType>([
   'business_day', 'transaction', 'expense', 'bill_payment', 'business_profile'
 ])
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i\nconst changeIdPattern = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -57,7 +57,7 @@ function optionalString(payload: Record<string, unknown>, key: string): string {
 
 function validateChange(change: IncomingSyncChange): void {
   if (!isObject(change)) throw new Error('Invalid incoming sync change.')
-  if (!uuidPattern.test(change.changeId) || !uuidPattern.test(change.originDeviceId) ||
+  if (!changeIdPattern.test(change.changeId) || !uuidPattern.test(change.originDeviceId) ||
       !uuidPattern.test(change.entitySyncId)) throw new Error('Invalid sync identity.')
   if (!Number.isSafeInteger(change.deviceSequence) || change.deviceSequence < 1) {
     throw new Error('Invalid device sequence.')
@@ -126,7 +126,7 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
     'SELECT entity_version FROM sync_tombstones WHERE entity_type = ? AND entity_sync_id = ?'
   ).get(change.entityType, change.entitySyncId) as { entity_version: number } | undefined
 
-  if (tombstone && tombstone.entity_version >= change.entityVersion) return 'A newer or equal deletion already exists.'
+  if (tombstone) return 'This entity has a recorded deletion; automatic resurrection is not allowed.'
   if (change.operation === 'INSERT' && existing) return 'The entity UUID already exists locally.'
   if (change.operation === 'UPDATE' && !existing) return 'The entity to update does not exist locally.'
   if (change.operation === 'DELETE' && !existing && !tombstone) return null
@@ -171,7 +171,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
 
   switch (change.entityType) {
     case 'business_day': {
-      const values = [requiredNumber(p, 'ethiopianYear'), requiredNumber(p, 'ethiopianMonth'), requiredNumber(p, 'ethiopianDay'), optionalString(p, 'gregorianDate'), change.entitySyncId, version]
+      const values = [requiredNumber(p, 'ethiopianYear'), requiredNumber(p, 'ethiopianMonth'), requiredNumber(p, 'ethiopianDay'), (p.gregorianDate === null || p.gregorianDate === undefined ? null : requiredString(p, 'gregorianDate')), change.entitySyncId, version]
       if (change.operation === 'INSERT') db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
       else db.prepare('UPDATE business_days SET ethiopian_year = ?, ethiopian_month = ?, ethiopian_day = ?, gregorian_date = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 4), version, existing!.id)
       break
