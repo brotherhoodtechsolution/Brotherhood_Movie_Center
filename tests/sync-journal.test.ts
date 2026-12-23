@@ -756,3 +756,136 @@ test('incoming sync processor rejects sequence gaps without recording partial in
     db.close()
   }
 })
+
+
+test('incoming transactions, payments and expenses resolve parents by UUID', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const daySyncId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const transactionSyncId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const paymentSyncId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const expenseSyncId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    registerSyncPeer(db, peerId)
+
+    withSyncApplyContext(db, () => {
+      db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version) VALUES (2018, 2, 3, ?, 1)')
+        .run(daySyncId)
+    })
+
+    const transactionChange: IncomingSyncChange = {
+      changeId: '22222222222242228222222222222222',
+      originDeviceId: peerId,
+      deviceSequence: 1,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionSyncId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: transactionSyncId,
+        version: 1,
+        businessDaySyncId: daySyncId,
+        entryOrder: 1,
+        category: 'copy',
+        unit: 2,
+        price: 40,
+        customerName: 'Remote customer',
+        amountPaid: 10
+      }
+    }
+    const transactionResult = applyIncomingSyncChange(db, transactionChange)
+    const localTransaction = db.prepare('SELECT id, sync_id, business_day_id FROM daily_transactions WHERE sync_id = ?')
+      .get(transactionSyncId) as { id: number; sync_id: string; business_day_id: number }
+    assert.equal(transactionResult.status, 'applied')
+
+    const paymentChange: IncomingSyncChange = {
+      changeId: '33333333333343338333333333333333',
+      originDeviceId: peerId,
+      deviceSequence: 2,
+      protocolVersion: 1,
+      entityType: 'bill_payment',
+      entitySyncId: paymentSyncId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: paymentSyncId,
+        version: 1,
+        transactionSyncId,
+        amount: 10,
+        paidAt: '2026-12-23 10:00:00'
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, paymentChange).status, 'applied')
+
+    const expenseChange: IncomingSyncChange = {
+      changeId: '44444444444444448444444444444444',
+      originDeviceId: peerId,
+      deviceSequence: 3,
+      protocolVersion: 1,
+      entityType: 'expense',
+      entitySyncId: expenseSyncId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: expenseSyncId,
+        version: 1,
+        businessDaySyncId: daySyncId,
+        entryOrder: 1,
+        usedFor: 'Remote expense',
+        cost: 8
+      }
+    }
+    assert.equal(applyIncomingSyncChange(db, expenseChange).status, 'applied')
+
+    const payment = db.prepare('SELECT sync_id, transaction_id, amount FROM bill_payments WHERE sync_id = ?')
+      .get(paymentSyncId) as { sync_id: string; transaction_id: number; amount: number }
+    const expense = db.prepare('SELECT sync_id, business_day_id, cost FROM daily_expenses WHERE sync_id = ?')
+      .get(expenseSyncId) as { sync_id: string; business_day_id: number; cost: number }
+    const outbox = db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }
+    const acknowledgements = db.prepare('SELECT COUNT(*) AS count FROM sync_acknowledgements WHERE peer_device_id = ?')
+      .get(peerId) as { count: number }
+
+    assert.equal(localTransaction.sync_id, transactionSyncId)
+    assert.equal(payment.transaction_id, localTransaction.id)
+    assert.equal(payment.amount, 10)
+    assert.equal(expense.business_day_id, localTransaction.business_day_id)
+    assert.equal(expense.cost, 8)
+    assert.equal(outbox.count, 0)
+    assert.equal(acknowledgements.count, 3)
+  } finally {
+    db.close()
+  }
+})
+
+test('incoming payment deletion becomes a conflict and never creates a payment tombstone', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange({
+      entityType: 'bill_payment',
+      entitySyncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      operation: 'DELETE',
+      entityVersion: 2,
+      payload: {
+        syncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        version: 2,
+        transactionSyncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        deletedAt: '2026-12-23 10:00:00'
+      }
+    })
+    registerSyncPeer(db, change.originDeviceId)
+
+    const result = applyIncomingSyncChange(db, change)
+    const conflict = db.prepare('SELECT reason, resolution_status FROM sync_conflict_records WHERE change_id = ?')
+      .get(change.changeId) as { reason: string; resolution_status: string }
+    const tombstone = db.prepare("SELECT COUNT(*) AS count FROM sync_tombstones WHERE entity_type = 'bill_payment'")
+      .get() as { count: number }
+
+    assert.equal(result.status, 'conflict')
+    assert.match(conflict.reason, /append-only/)
+    assert.equal(conflict.resolution_status, 'pending')
+    assert.equal(tombstone.count, 0)
+  } finally {
+    db.close()
+  }
+})
