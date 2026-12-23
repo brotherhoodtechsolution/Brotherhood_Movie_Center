@@ -253,6 +253,7 @@ export function registerAuthHandlers(): void {
         d.registered_at AS registeredAt,
         d.last_seen_at AS lastSeenAt,
         d.status AS deviceStatus,
+        CASE WHEN d.id = (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id') THEN 1 ELSE 0 END AS isLocalDevice,
         s.sync_status AS syncStatus,
         c.credential_id AS credentialId,
         c.status AS credentialStatus,
