@@ -221,17 +221,18 @@ function registerLocalCredential(
 export function ensureLocalDeviceSigningKey(
   db: Database.Database,
   safeStorage: SecureStorageAdapter,
-  storageDirectory: string
+  storageDirectory: string,
+  platform: NodeJS.Platform = process.platform
 ): LocalDeviceKeyInfo {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('OS-backed secure storage is unavailable. Device signing key was not created or saved.')
   }
-  if (process.platform === 'linux') {
+  if (platform === 'linux') {
     const backend = safeStorage.getSelectedStorageBackend()
     if (!['gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
       throw new Error('The selected secure-storage backend is not sufficiently protected. Device signing key was not created or saved.')
     }
-  } else if (process.platform !== 'win32' && process.platform !== 'darwin') {
+  } else if (platform !== 'win32' && platform !== 'darwin') {
     throw new Error('This operating system does not have a supported secure-storage provider.')
   }
   const deviceId = getLocalDeviceId(db)
