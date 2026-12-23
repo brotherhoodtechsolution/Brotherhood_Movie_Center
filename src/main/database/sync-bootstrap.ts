@@ -142,6 +142,10 @@ function isEmptyReceiver(db: Database.Database): void {
   }
 }
 
+export function assertValidSyncBootstrapSnapshot(snapshot: unknown): asserts snapshot is SyncBootstrapSnapshot {
+  validateSnapshot(snapshot as SyncBootstrapSnapshot)
+}
+
 function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   if (!snapshot || snapshot.protocolVersion !== 1) throw new Error('Unsupported bootstrap snapshot version.')
   assertUuid(snapshot.snapshotId, 'snapshotId')
