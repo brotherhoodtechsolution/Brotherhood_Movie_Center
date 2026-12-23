@@ -36,6 +36,7 @@ import {
 } from '../src/main/database/sync-pairing-authenticated.ts'
 import { SyncPairingSessionManager } from '../src/main/database/sync-pairing-session.ts'
 import { provisionLanPeerTransportKeys, getLanPeerTransportKeys } from '../src/main/database/sync-lan-key-storage.ts'
+import { LanKeyExchangeSessionManager } from '../src/main/database/sync-lan-key-exchange-session.ts'
 
 import {
   acceptSyncPairingResponse,
@@ -2146,6 +2147,64 @@ test('LAN transport key provisioning rejects pending peers and recovery-review s
     }
   } finally {
     db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('approved devices exchange and store matching LAN transport keys without exposing the secret', async () => {
+  const dbA = createDatabase()
+  const dbB = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-exchange-session-'))
+  try {
+    const storageA = createMockSecureStorage()
+    const storageB = createMockSecureStorage()
+    const pathA = join(directory, 'device-a')
+    const pathB = join(directory, 'device-b')
+    const localA = await ensureLocalDeviceSigningKey(dbA, storageA, pathA)
+    const localB = await ensureLocalDeviceSigningKey(dbB, storageB, pathB)
+
+    const peerA = registerDeviceCredential(dbB, localA.deviceId, localA.publicKeyDerBase64)
+    const peerB = registerDeviceCredential(dbA, localB.deviceId, localB.publicKeyDerBase64)
+    activateDeviceCredential(dbA, peerB.credentialId)
+    activateDeviceCredential(dbB, peerA.credentialId)
+    dbA.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localB.deviceId)
+    dbB.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localA.deviceId)
+    dbA.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localB.deviceId)
+    dbB.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localA.deviceId)
+
+    const managerA = new LanKeyExchangeSessionManager(dbA, storageA, pathA)
+    const managerB = new LanKeyExchangeSessionManager(dbB, storageB, pathB)
+
+    const offered = await managerA.createOffer()
+    const responded = await managerB.createResponse(offered.offer)
+    const confirmed = await managerA.acceptResponse(
+      offered.offer.exchangeId, responded.response
+    )
+    const completed = await managerB.completeResponse(
+      offered.offer.exchangeId, confirmed.confirmation
+    )
+    const storedA = await managerA.verifyAcknowledgement(
+      offered.offer.exchangeId, completed.acknowledgement
+    )
+
+    assert.equal(completed.stored.success, true)
+    assert.equal(storedA.success, true)
+    assert.equal(completed.stored.peerDeviceId, localA.deviceId)
+    assert.equal(storedA.peerDeviceId, localB.deviceId)
+
+    const keysA = await getLanPeerTransportKeys(dbA, storageA, pathA, localB.deviceId)
+    const keysB = await getLanPeerTransportKeys(dbB, storageB, pathB, localA.deviceId)
+    assert.deepEqual(keysA.outgoingKey, keysB.incomingKey)
+    assert.deepEqual(keysA.incomingKey, keysB.outgoingKey)
+    assert.notDeepEqual(keysA.outgoingKey, keysA.incomingKey)
+    keysA.outgoingKey.fill(0)
+    keysA.incomingKey.fill(0)
+    keysB.outgoingKey.fill(0)
+    keysB.incomingKey.fill(0)
+  } finally {
+    dbA.close()
+    dbB.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })
