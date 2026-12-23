@@ -80,7 +80,7 @@ test('approved devices derive the same LAN transport secret through signed ephem
 
   assert.equal(initiatorSecret.length, 32)
   assert.deepEqual(initiatorSecret, completed.sharedSecret)
-  assert.deepEqual(initiatorSecret, completed.sharedSecret)
+  assert.equal(accepted.state.sharedSecret.every((byte) => byte === 0), true)
   initiatorSecret.fill(0)
   completed.sharedSecret.fill(0)
   clearLanKeyExchangeState(accepted.state)
