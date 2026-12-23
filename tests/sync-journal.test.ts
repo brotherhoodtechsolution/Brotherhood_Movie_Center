@@ -1274,6 +1274,36 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     assert.equal(sourceBaseline.sync_status, 'bootstrap_review_required')
     assert.equal(sourcePeer.status, 'bootstrap_pending')
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
+
+    // After administrator approval/pairing activates the source peer, its first
+    // post-snapshot change must be exactly the next sequence after the baseline.
+    receiver.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(snapshot.sourceDeviceId)
+    source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 3, 'Added after bootstrap', 12)").run(day.id)
+    const outgoing = source.prepare(`
+      SELECT id, device_id, entity_type, entity_sync_id, operation, payload,
+        protocol_version, device_sequence, entity_version, origin_device_id
+      FROM sync_queue WHERE device_sequence = ?
+    `).get(snapshot.sourceLastSequence + 1) as {
+      id: string; device_id: string; entity_type: string; entity_sync_id: string
+      operation: string; payload: string; protocol_version: number
+      device_sequence: number; entity_version: number; origin_device_id: string
+    }
+    assert.ok(outgoing)
+    assert.equal(outgoing.device_sequence, snapshot.sourceLastSequence + 1)
+    const applied = applyIncomingSyncChange(receiver, {
+      changeId: outgoing.id,
+      originDeviceId: outgoing.origin_device_id,
+      deviceSequence: outgoing.device_sequence,
+      protocolVersion: outgoing.protocol_version,
+      entityType: outgoing.entity_type as IncomingSyncChange['entityType'],
+      entitySyncId: outgoing.entity_sync_id,
+      operation: outgoing.operation as IncomingSyncChange['operation'],
+      entityVersion: outgoing.entity_version,
+      payload: JSON.parse(outgoing.payload) as Record<string, unknown>
+    })
+    assert.equal(applied.status, 'applied')
+    assert.equal(applied.lastSequence, snapshot.sourceLastSequence + 1)
+    assert.equal((receiver.prepare("SELECT COUNT(*) AS count FROM daily_expenses WHERE used_for = 'Added after bootstrap'").get() as { count: number }).count, 1)
     assert.equal((receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value, localDevice.setting_value)
     assert.equal((receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }).next_sequence, localSequence.next_sequence)
     assert.equal((receiver.prepare('SELECT phone FROM business_profile WHERE id = 1').get() as { phone: string }).phone, '+251900000000')
