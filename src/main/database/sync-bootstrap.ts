@@ -236,6 +236,7 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
         !Number.isFinite(Date.parse(item.deletedAt))) {
       throw new Error('Invalid tombstone in bootstrap.')
     }
+    if (ids.has(item.entitySyncId)) throw new Error('Bootstrap tombstone conflicts with an active record: ' + item.entitySyncId)
     const key = item.entityType + ':' + item.entitySyncId
     if (tombstoneKeys.has(key)) throw new Error('Duplicate bootstrap tombstone: ' + key)
     tombstoneKeys.add(key)
@@ -245,28 +246,24 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
 
 /** Creates a consistent, portable snapshot. Local integer IDs, credentials and file paths are excluded. */
 export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstrapSnapshot {
-  const localDevice = db.prepare(
-    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-  ).get() as { setting_value: string } | undefined
-  if (!localDevice?.setting_value) throw new Error('This computer has no registered sync identity.')
-  const sequence = db.prepare(
-    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
-  ).get(localDevice.setting_value) as { next_sequence: number } | undefined
-  if (!sequence) throw new Error('This computer sync sequence is missing.')
-  const pending = db.prepare(`
-    SELECT
-      (SELECT COUNT(*) FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')) AS incoming,
-      (SELECT COUNT(*) FROM sync_conflict_records WHERE resolution_status = 'pending') AS conflicts,
-      (SELECT COUNT(*) FROM sync_state WHERE device_id = ? AND sync_status IN ('recovery_required', 'bootstrap_review_required')) AS recovery
-  `).get(localDevice.setting_value) as { incoming: number; conflicts: number; recovery: number }
-  if (pending.incoming || pending.conflicts || pending.recovery) {
-    throw new Error('Bootstrap export is paused until this computer has no unapplied incoming changes, unresolved conflicts, or recovery review.')
-  }
   const read = db.transaction((): BootstrapBody => {
     const device = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
     ).get() as { setting_value: string } | undefined
     if (!device?.setting_value) throw new Error('This computer has no registered sync identity.')
+    const sequence = db.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(device.setting_value) as { next_sequence: number } | undefined
+    if (!sequence) throw new Error('This computer sync sequence is missing.')
+    const pending = db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')) AS incoming,
+        (SELECT COUNT(*) FROM sync_conflict_records WHERE resolution_status = 'pending') AS conflicts,
+        (SELECT COUNT(*) FROM sync_state WHERE device_id = ? AND sync_status IN ('recovery_required', 'bootstrap_review_required')) AS recovery
+    `).get(device.setting_value) as { incoming: number; conflicts: number; recovery: number }
+    if (pending.incoming || pending.conflicts || pending.recovery) {
+      throw new Error('Bootstrap export is paused until this computer has no unapplied incoming changes, unresolved conflicts, or recovery review.')
+    }
     const profile = db.prepare(`
       SELECT sync_id AS syncId, business_name AS businessName, phone, email, address,
         registration_number AS registrationNumber, version, updated_at AS updatedAt
@@ -317,8 +314,9 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
     }
   })
   const body = read()
-  validateSnapshot({ ...body, contentSha256: digest(body) })
-  return { ...body, contentSha256: digest(body) }
+  const snapshot = { ...body, contentSha256: digest(body) }
+  validateSnapshot(snapshot)
+  return snapshot
 }
 
 /** Imports once into a genuinely empty receiver, atomically and without local outbox events. */
