@@ -34,6 +34,7 @@ import {
   verifyAuthenticatedSyncPairingConfirmation,
   completeAuthenticatedSyncPairing,
 } from '../src/main/database/sync-pairing-authenticated.ts'
+import { SyncPairingSessionManager } from '../src/main/database/sync-pairing-session.ts'
 
 import {
   acceptSyncPairingResponse,
@@ -1936,6 +1937,105 @@ test('device signatures verify on another database and fail after tampering or r
   } finally {
     sourceDb.close()
     receiverDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('pairing session managers complete a two-computer exchange and register both peers as pending', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-session-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const receiverAdmin = Number(receiverDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairreceiver', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const sourceAdmin = Number(sourceDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairsource', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const now = 1_800_000_000_000
+    const receiver = new SyncPairingSessionManager(receiverDb, storage, receiverDirectory)
+    const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
+
+    const offered = await receiver.createOffer(now)
+    assert.equal(offered.localDeviceId, receiverIdentity.deviceId)
+    assert.equal(JSON.stringify(offered.offer).includes(offered.pairingCode), false)
+
+    const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
+    assert.equal(responded.peer.deviceId, receiverIdentity.deviceId)
+    assert.equal(responded.peer.keyFingerprint, receiverIdentity.keyFingerprint)
+
+    const offerId = offered.offer.offer.offerId
+    const accepted = await receiver.acceptResponse(offerId, responded.response, now)
+    assert.equal(accepted.peer.deviceId, sourceIdentity.deviceId)
+    assert.equal(accepted.peer.keyFingerprint, sourceIdentity.keyFingerprint)
+
+    const acknowledged = await source.verifyConfirmation(
+      offerId, accepted.confirmation, 'Receiver computer',
+      receiverIdentity.keyFingerprint, sourceAdmin, now
+    )
+    assert.equal(acknowledged.registration.deviceId, receiverIdentity.deviceId)
+    assert.equal(acknowledged.registration.status, 'pending')
+    assert.equal(acknowledged.registration.approvalRequired, true)
+
+    const receiverRegistration = receiver.completeAcknowledgement(
+      offerId, acknowledged.acknowledgement, 'Source computer',
+      sourceIdentity.keyFingerprint, receiverAdmin, now
+    )
+    assert.equal(receiverRegistration.deviceId, sourceIdentity.deviceId)
+    assert.equal(receiverRegistration.status, 'pending')
+
+    for (const [db, peerId] of [
+      [receiverDb, sourceIdentity.deviceId],
+      [sourceDb, receiverIdentity.deviceId]
+    ] as const) {
+      assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
+      assert.equal((db.prepare('SELECT status FROM device_credentials WHERE device_id = ?').get(peerId) as { status: string }).status, 'pending')
+      assert.equal((db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(peerId) as { sync_status: string }).sync_status, 'pending_approval')
+    }
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('pairing session manager requires an exact out-of-band fingerprint confirmation', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-fingerprint-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const sourceAdmin = Number(sourceDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairadmin', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const now = 1_800_000_000_000
+    const receiver = new SyncPairingSessionManager(receiverDb, storage, receiverDirectory)
+    const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
+    const offered = await receiver.createOffer(now)
+    const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
+    const accepted = await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
+
+    await assert.rejects(
+      () => source.verifyConfirmation(
+        offered.offer.offer.offerId, accepted.confirmation, 'Receiver computer',
+        '0'.repeat(64), sourceAdmin, now
+      ),
+      /fingerprint was not confirmed/
+    )
+    assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })
