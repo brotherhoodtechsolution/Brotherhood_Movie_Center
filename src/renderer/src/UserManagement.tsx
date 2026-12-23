@@ -3,6 +3,19 @@ import { KeyRound, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react'
 
 type Role = 'admin' | 'manager' | 'cashier'
 interface UserRow { id: number; username: string; role: Role; isActive: number; createdAt: string }
+interface DeviceRow {
+  deviceId: string
+  deviceName: string
+  registeredAt: string
+  lastSeenAt: string | null
+  deviceStatus: string
+  isLocalDevice: number
+  syncStatus: string | null
+  credentialId: string | null
+  credentialStatus: 'pending' | 'active' | 'revoked' | null
+  keyFingerprint: string | null
+  lastAuthenticatedAt: string | null
+}
 
 const descriptions: Record<Role, string> = {
   admin: 'Full access, including user accounts and system settings.',
@@ -12,6 +25,7 @@ const descriptions: Record<Role, string> = {
 
 export default function UserManagement(): React.JSX.Element {
   const [users, setUsers] = useState<UserRow[]>([])
+  const [devices, setDevices] = useState<DeviceRow[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -22,29 +36,25 @@ export default function UserManagement(): React.JSX.Element {
   const [resetId, setResetId] = useState<number | null>(null)
   const [newPassword, setNewPassword] = useState('')
 
-  const loadUsers = useCallback(async (): Promise<void> => {
-    try { setUsers(await window.api.getUsers()); setError('') }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to load accounts') }
-    finally { setLoading(false) }
+  const loadManagementData = useCallback(async (): Promise<void> => {
+    try {
+      const [accounts, registeredDevices] = await Promise.all([
+        window.api.getUsers(),
+        window.api.getSyncDevices()
+      ])
+      setUsers(accounts)
+      setDevices(registeredDevices)
+      setError('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to load users and devices')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
-    let active = true
-    window.api.getUsers()
-      .then((result) => {
-        if (active) {
-          setUsers(result)
-          setError('')
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : 'Unable to load accounts')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => { active = false }
-  }, [])
+    void loadManagementData()
+  }, [loadManagementData])
 
   const createUser = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
@@ -52,7 +62,7 @@ export default function UserManagement(): React.JSX.Element {
       await window.api.createUser({ username, password, role })
       setUsername(''); setPassword(''); setRole('cashier')
       setMessage('Account created successfully.')
-      await loadUsers()
+      await loadManagementData()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to create account') }
     finally { setBusy(false) }
   }
@@ -65,6 +75,37 @@ export default function UserManagement(): React.JSX.Element {
       await loadUsers()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to update account') }
     finally { setBusy(false) }
+  }
+
+  const approveDevice = async (device: DeviceRow): Promise<void> => {
+    if (!device.credentialId || device.credentialStatus !== 'pending') return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await window.api.approveSyncDevice(device.credentialId)
+      setMessage(`Approved device: ${device.deviceName}`)
+      await loadManagementData()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to approve device')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revokeRegisteredDevice = async (device: DeviceRow): Promise<void> => {
+    if (device.isLocalDevice === 1 || device.deviceStatus === 'revoked') return
+    if (!window.confirm(`Revoke access for "${device.deviceName}"? This cannot be undone.`)) return
+    const reason = window.prompt('Enter a reason for revoking this device:')
+    if (!reason?.trim()) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await window.api.revokeSyncDevice({ deviceId: device.deviceId, reason: reason.trim() })
+      setMessage(`Revoked device: ${device.deviceName}`)
+      await loadManagementData()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to revoke device')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const resetPassword = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -83,7 +124,7 @@ export default function UserManagement(): React.JSX.Element {
       <section className="user-management-intro">
         <ShieldCheck size={25} />
         <div><h2>User accounts & permissions</h2><p>Administrator access is required to manage accounts and roles.</p></div>
-        <button className="user-refresh-button" onClick={() => { setLoading(true); void loadUsers() }} disabled={loading}><RefreshCw size={15} /> Refresh</button>
+        <button className="user-refresh-button" onClick={() => { setLoading(true); void loadManagementData() }} disabled={loading || busy}><RefreshCw size={15} /> Refresh</button>
       </section>
       <section className="panel user-create-panel">
         <div className="user-section-heading"><Plus size={18} /><h3>Create account</h3></div>
@@ -107,6 +148,26 @@ export default function UserManagement(): React.JSX.Element {
               <td><span className={user.isActive === 1 ? 'user-status-active' : 'user-status-disabled'}>{user.isActive === 1 ? 'Active' : 'Disabled'}</span></td>
               <td>{user.createdAt ? new Date(user.createdAt.replace(' ', 'T') + 'Z').toLocaleDateString() : '—'}</td>
               <td><div className="user-row-actions"><button onClick={() => { setResetId(user.id); setNewPassword('') }} disabled={busy}><KeyRound size={14} /> Reset password</button><button onClick={() => void updateUser(user, user.role, user.isActive !== 1)} disabled={busy}>{user.isActive === 1 ? 'Disable' : 'Enable'}</button></div></td>
+            </tr>)}
+          </tbody></table></div>
+        )}
+      </section>
+      <section className="panel user-list-panel device-management-panel">
+        <div className="user-section-heading"><ShieldCheck size={18} /><h3>Registered devices</h3><span>{devices.length} total</span></div>
+        <p className="user-empty-state">Review devices already registered on this computer. New-device pairing is not enabled from this screen yet.</p>
+        {loading ? <p className="user-empty-state">Loading devices…</p> : devices.length === 0 ? (
+          <p className="user-empty-state">No paired or registered devices.</p>
+        ) : (
+          <div className="user-table-wrap"><table className="user-table"><thead><tr><th>Device</th><th>Trust</th><th>Sync state</th><th>Last authenticated</th><th>Actions</th></tr></thead><tbody>
+            {devices.map((device) => <tr key={device.deviceId}>
+              <td><strong>{device.deviceName || 'Unnamed device'}</strong>{device.isLocalDevice === 1 && <span className="user-status-active"> This computer</span>}<small style={{ display: 'block', opacity: 0.7 }}>{device.deviceId}</small>{device.keyFingerprint && <small style={{ display: 'block', opacity: 0.7 }}>Key: {device.keyFingerprint.slice(0, 16)}…</small>}</td>
+              <td><span className={device.deviceStatus === 'active' ? 'user-status-active' : 'user-status-disabled'}>{device.deviceStatus.replaceAll('_', ' ')}{device.credentialStatus ? ` · ${device.credentialStatus} key` : ''}</span></td>
+              <td>{device.syncStatus?.replaceAll('_', ' ') ?? 'Not synced'}</td>
+              <td>{device.lastAuthenticatedAt ? new Date(device.lastAuthenticatedAt).toLocaleString() : device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : '—'}</td>
+              <td><div className="user-row-actions">
+                {device.deviceStatus === 'pending_approval' && device.credentialStatus === 'pending' && device.credentialId && <button onClick={() => void approveDevice(device)} disabled={busy}>Approve</button>}
+                {device.isLocalDevice !== 1 && device.deviceStatus !== 'revoked' && <button onClick={() => void revokeRegisteredDevice(device)} disabled={busy}>Revoke</button>}
+              </div></td>
             </tr>)}
           </tbody></table></div>
         )}
