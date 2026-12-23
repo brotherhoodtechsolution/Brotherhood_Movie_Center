@@ -100,6 +100,7 @@ Daily-accounting bulk replacement and Excel import must be refactored to emit th
 - New devices are not trusted merely because they can access the shared Drive folder.
 - Revoking a device stops future package access and invalidates its device credentials.
 - A restored backup must be reconciled with the current device identity and sequence state. If it would roll back identity or acknowledgements, pause sync and require recovery/pairing rather than guessing.
+- The current restore guard captures the installing computer's device UUID and sequence counter before replacing SQLite, restores that identity afterward, and preserves the greater sequence value. It refuses restore while outgoing changes, unapplied incoming changes, or unresolved conflicts remain. The restored device is marked `recovery_required`; transports must not resume until an administrator completes recovery review.
 - Provide a pre-sync backup, sync status, last successful sync, queued changes, connected transports, paired devices, and unresolved conflicts.
 - Keep a local export/recovery path if cloud credentials expire or the shared folder is removed.
 
