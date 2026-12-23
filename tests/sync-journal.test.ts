@@ -889,3 +889,63 @@ test('incoming payment deletion becomes a conflict and never creates a payment t
     db.close()
   }
 })
+
+
+test('incoming edits cannot silently change a transaction with payment history', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const daySyncId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const transactionSyncId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    registerSyncPeer(db, peerId)
+
+    withSyncApplyContext(db, () => {
+      const day = db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version) VALUES (2018, 2, 3, ?, 1)')
+        .run(daySyncId)
+      const transaction = db.prepare(`
+        INSERT INTO daily_transactions(
+          business_day_id, entry_order, category, unit, price, customer_name,
+          amount_paid, sync_id, version
+        ) VALUES (?, 1, 'copy', 1, 40, 'Paid customer', 10, ?, 1)
+      `).run(Number(day.lastInsertRowid), transactionSyncId)
+      db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version) VALUES (?, 10, ?, ?, 1)')
+        .run(Number(transaction.lastInsertRowid), '2026-12-23 10:00:00', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+    })
+
+    const change: IncomingSyncChange = {
+      changeId: '55555555555545558555555555555555',
+      originDeviceId: peerId,
+      deviceSequence: 1,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionSyncId,
+      operation: 'UPDATE',
+      entityVersion: 2,
+      payload: {
+        syncId: transactionSyncId,
+        version: 2,
+        businessDaySyncId: daySyncId,
+        entryOrder: 1,
+        category: 'copy',
+        unit: 1,
+        price: 50,
+        customerName: 'Paid customer',
+        amountPaid: 10
+      }
+    }
+
+    const result = applyIncomingSyncChange(db, change)
+    const local = db.prepare('SELECT price, amount_paid, version FROM daily_transactions WHERE sync_id = ?')
+      .get(transactionSyncId) as { price: number; amount_paid: number; version: number }
+    const conflict = db.prepare('SELECT reason FROM sync_conflict_records WHERE change_id = ?')
+      .get(change.changeId) as { reason: string }
+
+    assert.equal(result.status, 'conflict')
+    assert.equal(local.price, 40)
+    assert.equal(local.amount_paid, 10)
+    assert.equal(local.version, 1)
+    assert.match(conflict.reason, /payment history/)
+  } finally {
+    db.close()
+  }
+})
