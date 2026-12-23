@@ -11,6 +11,7 @@ import { genericSyncConflictsMigration } from './008_generic_sync_conflicts'
 import { syncInboxFingerprintMigration } from './009_sync_inbox_fingerprint'
 import { openingPaidBalanceMigration } from './010_opening_paid_balance'
 import { syncBootstrapManifestMigration } from './011_sync_bootstrap_manifest'
+import { deviceCredentialsMigration } from './012_device_credentials'
 
 export interface Migration {
   version: number
@@ -29,7 +30,8 @@ const migrations: Migration[] = [
   genericSyncConflictsMigration,
   syncInboxFingerprintMigration,
   openingPaidBalanceMigration,
-  syncBootstrapManifestMigration
+  syncBootstrapManifestMigration,
+  deviceCredentialsMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
