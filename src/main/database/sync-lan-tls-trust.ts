@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { createHash, X509Certificate } from 'node:crypto'
 import { verifyLanTlsCaAttestation, type LanTlsCaAttestation } from './sync-lan-tls-identity.ts'
 import { verifyDeviceMessageForCredential } from './sync-device-key-storage.ts'
 
@@ -118,13 +119,16 @@ export function revokeLanTlsCaTrust(
 }
 
 /** Returns only currently approved anchors belonging to active, approved peers. */
-export function listActiveLanTlsCaTrust(db: Database.Database): Array<{
+export function listActiveLanTlsCaTrust(
+  db: Database.Database,
+  now = Date.now()
+): Array<{
   deviceId: string
   credentialId: string
   certificatePem: string
   certificateSha256: string
 }> {
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT t.device_id AS deviceId, t.credential_id AS credentialId,
       t.certificate_pem AS certificatePem, t.certificate_sha256 AS certificateSha256
     FROM device_tls_ca_trust t
@@ -140,4 +144,23 @@ export function listActiveLanTlsCaTrust(db: Database.Database): Array<{
     certificatePem: string
     certificateSha256: string
   }>
+  return rows.filter((row) => {
+    try {
+      const certificate = new X509Certificate(row.certificatePem)
+      const validFrom = Date.parse(certificate.validFrom)
+      const validTo = Date.parse(certificate.validTo)
+      const fingerprint = createHash('sha256').update(certificate.raw).digest('hex')
+      return certificate.ca &&
+        certificate.subject === certificate.issuer &&
+        certificate.verify(certificate.publicKey) &&
+        Number.isFinite(validFrom) &&
+        Number.isFinite(validTo) &&
+        validFrom < validTo &&
+        now >= validFrom &&
+        now <= validTo &&
+        fingerprint === row.certificateSha256
+    } catch {
+      return false
+    }
+  })
 }
