@@ -12,6 +12,7 @@ import { registerAuthHandlers, requireRole } from '../auth'
 import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 import { runMigrations } from './migrations'
+import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdentitySnapshot } from './sync-device-identity'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -406,6 +407,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
 
     let validationDb: Database.Database | null = null
     let safetyBackupPath = ''
+    let localSyncIdentity: LocalSyncIdentitySnapshot | null = null
 
     try {
       // Validate the selected backup
@@ -434,7 +436,12 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         `BrotherHood_Safety_Backup_${timestamp}.db`
       )
 
-      await getDatabase().backup(safetyBackupPath)
+      // A restore must never clone another computer's identity or roll back this
+      // installation's sequence counter. Pause restore if this computer has
+      // unacknowledged sync work that could otherwise be lost.
+      const currentDb = getDatabase()
+      localSyncIdentity = captureLocalSyncIdentity(currentDb)
+      await currentDb.backup(safetyBackupPath)
 
       // Close the current database
       closeDatabase()
@@ -457,6 +464,10 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       validateBackupSchema(restoredDb)
       // Older valid backups may predate the latest sync journal migration.
       runMigrations(restoredDb)
+      if (!localSyncIdentity) {
+        throw new Error('Local device identity was not captured before restore.')
+      }
+      restoreLocalSyncIdentity(restoredDb, localSyncIdentity)
 
       // Give the restore IPC response time to return before refreshing the app.
       setTimeout(() => {
@@ -498,6 +509,9 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
 
       const recoveredDb = getDatabase()
       runMigrations(recoveredDb)
+      if (localSyncIdentity) {
+        restoreLocalSyncIdentity(recoveredDb, localSyncIdentity)
+      }
 
       console.log('Original database successfully recovered.')
     } catch (recoveryError) {

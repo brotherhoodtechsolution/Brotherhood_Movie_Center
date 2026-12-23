@@ -7,6 +7,7 @@ import { unpaidBillsMigration } from '../src/main/database/migrations/002_unpaid
 import { userRolesMigration } from '../src/main/database/migrations/003_user_roles.ts'
 import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
 import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
+import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
 function createDatabase(): Database.Database {
   const db = new Database(':memory:')
@@ -136,6 +137,71 @@ test('sync inbox deduplicates a received change and acknowledgements are idempot
     `)
     assert.equal(acknowledge.run('peer-1', 'change-1').changes, 1)
     assert.equal(acknowledge.run('peer-1', 'change-1').changes, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('database restore preserves this computer identity and never rolls its sequence backwards', () => {
+  const source = createDatabase()
+  const restored = createDatabase()
+  try {
+    const sourceDevice = source.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+    source.prepare(
+      'UPDATE sync_device_counters SET next_sequence = 37 WHERE device_id = ?'
+    ).run(sourceDevice.setting_value)
+    const snapshot = captureLocalSyncIdentity(source)
+
+    const backupDeviceId = 'backup-computer-device'
+    restored.prepare(
+      "UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'"
+    ).run(backupDeviceId)
+    restored.prepare(
+      "INSERT OR IGNORE INTO devices(id, device_name) VALUES (?, 'Backup Computer')"
+    ).run(backupDeviceId)
+    restored.prepare(
+      'INSERT OR IGNORE INTO sync_device_counters(device_id, next_sequence) VALUES (?, 9)'
+    ).run(snapshot.deviceId)
+
+    restoreLocalSyncIdentity(restored, snapshot)
+
+    const activeDevice = restored.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+    const counter = restored.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(snapshot.deviceId) as { next_sequence: number }
+    const syncState = restored.prepare(
+      'SELECT sync_status FROM sync_state WHERE device_id = ?'
+    ).get(snapshot.deviceId) as { sync_status: string }
+
+    assert.equal(activeDevice.setting_value, snapshot.deviceId)
+    assert.equal(counter.next_sequence, 37)
+    assert.equal(syncState.sync_status, 'recovery_required')
+  } finally {
+    source.close()
+    restored.close()
+  }
+})
+
+test('database restore is blocked while local outgoing sync work is pending', () => {
+  const db = createDatabase()
+  try {
+    const device = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }
+    db.prepare(`
+      INSERT INTO sync_queue(
+        id, device_id, entity_type, entity_sync_id, operation, payload, sync_status
+      ) VALUES ('pending-change', ?, 'transaction', 'transaction-1', 'UPDATE', '{}', 'pending')
+    `).run(device.setting_value)
+
+    assert.throws(
+      () => captureLocalSyncIdentity(db),
+      /unacknowledged changes or unresolved conflicts/
+    )
   } finally {
     db.close()
   }
