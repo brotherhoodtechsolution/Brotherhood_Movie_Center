@@ -123,3 +123,31 @@ test('LAN TLS CA trust rejects an attestation signed by a different device crede
     db.close()
   }
 })
+
+
+test('LAN TLS trust listing rejects expired, not-yet-valid and altered CA anchors', async () => {
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const db = database(publicKeyDerBase64)
+  try {
+    const attestation = await createLanTlsCaAttestation(
+      DEVICE_ID,
+      CA_CERTIFICATE,
+      async (message) => sign(
+        null,
+        Buffer.concat([Buffer.from('BMC-DEVICE-SIGNATURE-V1:'), Buffer.from(message)]),
+        pair.privateKey
+      ).toString('base64url')
+    )
+    approveAttestedLanTlsCa(db, attestation, 1)
+    assert.equal(listActiveLanTlsCaTrust(db, Date.parse('2026-12-23T20:04:42.000Z')).length, 0)
+    assert.equal(listActiveLanTlsCaTrust(db, Date.parse('2036-12-21T00:00:00.000Z')).length, 0)
+    assert.equal(listActiveLanTlsCaTrust(db).length, 1)
+
+    db.prepare('UPDATE device_tls_ca_trust SET certificate_pem = ? WHERE certificate_sha256 = ?')
+      .run('not a certificate', attestation.certificateSha256)
+    assert.equal(listActiveLanTlsCaTrust(db).length, 0)
+  } finally {
+    db.close()
+  }
+})
