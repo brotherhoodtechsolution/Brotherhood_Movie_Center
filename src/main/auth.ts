@@ -2,6 +2,8 @@ import { registerSecureIpcHandler } from './ipc-security'
 import { BrowserWindow } from 'electron'
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { getDatabase } from './database/connection'
+import { approvePairedDevice } from './database/sync-pairing-approval'
+import { revokeDevice } from './database/sync-device-credentials'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -241,6 +243,59 @@ export function registerAuthHandlers(): void {
     return { success: true, session: currentSession }
   })
 
+
+  registerSecureIpcHandler('sync-devices:list', () => {
+    requireRole('admin')
+    return db.prepare(`
+      SELECT
+        d.id AS deviceId,
+        d.device_name AS deviceName,
+        d.registered_at AS registeredAt,
+        d.last_seen_at AS lastSeenAt,
+        d.status AS deviceStatus,
+        s.sync_status AS syncStatus,
+        c.credential_id AS credentialId,
+        c.status AS credentialStatus,
+        c.key_fingerprint_sha256 AS keyFingerprint,
+        c.last_authenticated_at AS lastAuthenticatedAt
+      FROM devices d
+      LEFT JOIN sync_state s ON s.device_id = d.id
+      LEFT JOIN device_credentials c ON c.credential_id = (
+        SELECT credential_id FROM device_credentials
+        WHERE device_id = d.id
+        ORDER BY created_at DESC, credential_id DESC LIMIT 1
+      )
+      ORDER BY
+        CASE d.status WHEN 'pending_approval' THEN 0 WHEN 'bootstrap_pending' THEN 1 WHEN 'active' THEN 2 ELSE 3 END,
+        d.registered_at DESC
+    `).all()
+  })
+
+  registerSecureIpcHandler('sync-devices:approve', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    if (typeof data?.credentialId !== 'string' || data.credentialId.length > 64) {
+      throw new Error('Select a valid pending device credential.')
+    }
+    approvePairedDevice(db, data.credentialId, actor.id)
+    return { success: true }
+  })
+
+  registerSecureIpcHandler('sync-devices:revoke', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    if (typeof data?.deviceId !== 'string' || data.deviceId.length > 64) {
+      throw new Error('Select a valid device.')
+    }
+    if (typeof data?.reason !== 'string' || !data.reason.trim() || data.reason.trim().length > 500) {
+      throw new Error('Enter a reason for revoking this device.')
+    }
+    revokeDevice(db, data.deviceId, data.reason)
+    db.prepare(
+      "INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'device-revoked', 'devices', ?)"
+    ).run(actor.id, JSON.stringify({ deviceId: data.deviceId, reason: data.reason.trim() }))
+    return { success: true }
+  })
 
   registerSecureIpcHandler('users:list', () => {
     requireRole('admin')
