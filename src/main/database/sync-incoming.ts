@@ -265,10 +265,22 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     }
     case 'bill_payment': {
       if (change.operation !== 'INSERT') throw new Error('Bill payment events are append-only.')
-      const parent = db.prepare('SELECT id FROM daily_transactions WHERE sync_id = ?').get(requiredString(p, 'transactionSyncId')) as { id: number } | undefined
+      const parent = db.prepare('SELECT id, price FROM daily_transactions WHERE sync_id = ?').get(requiredString(p, 'transactionSyncId')) as { id: number; price: number } | undefined
       if (!parent) throw new Error('Incoming payment references an unknown transaction.')
       db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')
         .run(parent.id, requiredNumber(p, 'amount'), requiredString(p, 'paidAt'), change.entitySyncId, version)
+
+      // Keep the transaction's paid-balance projection aligned with its append-only
+      // payment events. Initial payments may already be included in the transaction
+      // INSERT payload, so MAX avoids counting those twice.
+      const paymentTotal = db.prepare(
+        'SELECT COALESCE(SUM(amount), 0) AS total FROM bill_payments WHERE transaction_id = ?'
+      ).get(parent.id) as { total: number }
+      if (paymentTotal.total > parent.price) {
+        throw new Error('Incoming payment events exceed the transaction price.')
+      }
+      db.prepare('UPDATE daily_transactions SET amount_paid = MAX(amount_paid, ?) WHERE id = ?')
+        .run(paymentTotal.total, parent.id)
       break
     }
     case 'business_profile': {
