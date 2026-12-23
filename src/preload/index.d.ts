@@ -52,10 +52,10 @@ interface BrotherHoodAPI {
     expiresAt: number
   }>
   acceptSyncPairingResponse: (data: { offerId: string; response: unknown }) => Promise<{
-    confirmation: unknown
     peer: PairingPeerPreview
     expiresAt: number
   }>
+  confirmSyncPairingPeerFingerprint: (data: { offerId: string; confirmedFingerprint: string }) => Promise<unknown>
   confirmSyncPairingPeerFingerprint: (data: { offerId: string; confirmedFingerprint: string }) => Promise<unknown>
   verifySyncPairingConfirmation: (data: {
     offerId: string
