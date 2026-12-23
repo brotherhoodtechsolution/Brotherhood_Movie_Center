@@ -45,8 +45,22 @@ test('password hashes use salted scrypt and verify only the original password', 
 })
 
 test('password verification safely rejects malformed stored hashes', () => {
-  for (const value of ['', 'plain-text', 'bcrypt:salt:hash', 'scrypt::', 'scrypt:bad:bad']) {
-    assert.equal(verifyPassword('anything', value), false)
+  const validSalt = 'a'.repeat(32)
+  const malformedHashes = [
+    '',
+    'plain-text',
+    'bcrypt:salt:hash',
+    'scrypt::',
+    'scrypt:bad:bad',
+    `scrypt:${validSalt}:short`,
+    `scrypt:${validSalt}:${'a'.repeat(127)}`,
+    `scrypt:${validSalt}:${'a'.repeat(129)}`,
+    `scrypt:${'a'.repeat(31)}:${'a'.repeat(128)}`,
+    `scrypt:${'g'.repeat(32)}:${'a'.repeat(128)}`,
+    `scrypt:${validSalt}:${'g'.repeat(128)}`
+  ]
+  for (const value of malformedHashes) {
+    assert.equal(verifyPassword('anything', value), false, `Expected malformed hash to be rejected: ${value}`)
   }
 })
 
