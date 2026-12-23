@@ -44,7 +44,8 @@ The timestamp window limits stale traffic but is not a substitute for the durabl
 - The existing manual pairing manager deliberately discards its ephemeral session key after identity exchange. It does not provision or persist the pairing secret or directional transport keys.
 - `src/main/database/sync-lan-key-storage.ts` now provides a main-process storage primitive for pairwise directional keys. It encrypts the complete peer-key vault with Electron safeStorage, keeps it outside SQLite/backups, binds each entry to the local device, peer UUID, active credential ID and SHA-256 fingerprint, replaces old keys on rotation, and refuses to load keys unless both devices and the exact peer credential are active and their sync states are `idle` or `synced`. Revocation and bootstrap/recovery review therefore block key retrieval immediately, even before encrypted-file cleanup. The local encrypted entry can also be explicitly removed. This module is not wired to IPC or a transport.
 - HTTPS server/client certificate provisioning and mutual TLS are not implemented. The encrypted frame is an additional application-layer protection, not a replacement for TLS.
-- No interface-selection UI, private-address validation, bind restrictions, firewall guidance, rate limiting, bounded streaming parser, listener lifecycle, retry loop, acknowledgement sender, or transport status UI exists.
+- `src/main/database/sync-lan-network-policy.ts` now provides a tested, fail-closed binding policy: callers must explicitly select a named interface and exact assigned IPv4 address; only RFC1918 private unicast addresses are accepted. Wildcard, public, loopback, link-local, multicast, broadcast, mismatched-interface, and unavailable-address selections are rejected. Ports below 1024 and outside the TCP range are rejected. This is policy groundwork only; there is not yet an interface-selection UI or socket listener.
+- HTTPS server/client certificate provisioning and mutual TLS remain unimplemented, as do firewall guidance, rate limiting, bounded streaming parsing, listener lifecycle, retry loop, acknowledgement sender, and transport status UI.
 - No conflict-resolution or post-restore recovery workflow is complete. Devices in `pending_approval`, `bootstrap_review_required`, or `recovery_required` must not exchange business data.
 
 Do not bind to `0.0.0.0`, a public interface, or expose a port to the internet. A LAN listener must remain disabled until key provisioning, mutual TLS, interface binding, authorization, replay handling, backpressure, and two-computer acceptance tests are implemented.
@@ -59,7 +60,7 @@ The local-only `sync-lan-key-storage.ts` module adds:
 - Strict gates requiring both local and peer devices to be active, their active Ed25519 credentials to exist, and both sync states to be `idle` or `synced`. Pending approval, revocation, bootstrap review, recovery review, and other states fail closed.
 - Re-provisioning replaces the prior entry for that peer; explicit local encrypted-entry removal is available. Database revocation blocks retrieval immediately even if the encrypted entry has not yet been removed.
 
-**Important limitation:** the current pairing wizard still discards its temporary session key and does not deliver a long-lived pairwise secret. The new vault accepts a 32-byte shared secret only as an internal main-process input; it does not generate, export, transfer, or expose that secret. There is no IPC or UI entry point. A separate post-approval authenticated provisioning/rotation handshake is required before these functions can be called safely in the application.
+**Current boundary:** the authenticated post-approval exchange is now orchestrated by the main-process session manager and surfaced through the administrator device-management flow. It derives the pairwise secret in memory and stores directional keys in the OS-encrypted vault. It still does not create a network listener or transmit business records.
 
 
 ## Authenticated post-approval key exchange protocol
@@ -83,3 +84,16 @@ The exchange binds both device UUIDs, credential IDs, public-key fingerprints, e
 The coordinator bounds active sessions, expires them after three minutes, makes each exchange single-use, and clears derived secret buffers on success and failure. The responder writes its encrypted peer-key entry before sending the final acknowledgement. The initiator writes its copy only after verifying that acknowledgement. The secret never crosses the IPC boundary; only the exchange message and a non-secret storage result are intended for the admin UI.
 
 The session manager is registered through admin-only secure IPC and surfaced in the Device Management screen as a manual copy/paste exchange. Both devices must already have approved each other before an exchange can start. Only public signed exchange messages cross IPC; the derived secret remains in main-process memory and is passed directly to the encrypted key vault. A successful exchange only provisions encrypted directional keys; it does not start a listener or transmit business records.
+
+
+## Explicit LAN interface binding policy
+
+`src/main/database/sync-lan-network-policy.ts` implements a pure, testable policy for the future listener configuration:
+
+- The caller must supply both a named interface and the exact address assigned to it; there is no automatic interface selection.
+- Only RFC1918 private IPv4 unicast addresses are accepted in this first version. Public, wildcard, loopback, link-local, multicast, and broadcast addresses are rejected.
+- The address must be present on the named, non-internal interface returned by the operating system.
+- The TCP port must be an integer from 1024 through 65535.
+- IPv6 and public-address binding are intentionally unsupported in this initial policy.
+
+This module is not connected to a socket or settings UI. It cannot start network communication by itself. Mutual TLS and certificate provisioning must be completed before a listener can be safely enabled.
