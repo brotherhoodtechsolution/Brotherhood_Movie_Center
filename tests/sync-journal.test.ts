@@ -12,8 +12,10 @@ import { syncApplyContextMigration } from '../src/main/database/migrations/007_s
 import { genericSyncConflictsMigration } from '../src/main/database/migrations/008_generic_sync_conflicts.ts'
 import { syncInboxFingerprintMigration } from '../src/main/database/migrations/009_sync_inbox_fingerprint.ts'
 import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
+import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
+import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
 
 function createDatabase(): Database.Database {
@@ -21,7 +23,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1217,5 +1219,103 @@ test('legacy-style income inserts retain their paid amount as an opening balance
     assert.equal(payload.openingPaidBalance, 20)
   } finally {
     db.close()
+  }
+})
+
+
+test('initial bootstrap transfers UUID-linked business history without changing receiver identity', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    source.prepare("UPDATE business_profile SET business_name = 'Brotherhood Movie Center', phone = '+251900000000' WHERE id = 1").run()
+    source.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 2, 3)').run()
+    const day = source.prepare('SELECT id FROM business_days WHERE ethiopian_year = 2018 AND ethiopian_month = 2 AND ethiopian_day = 3').get() as { id: number }
+    source.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price, customer_name,
+        amount_paid, opening_paid_balance
+      ) VALUES (?, 1, 'copy', 1, 40, 'Bootstrap customer', 15, 10)
+    `).run(day.id)
+    const transaction = source.prepare('SELECT id FROM daily_transactions WHERE business_day_id = ?').get(day.id) as { id: number }
+    source.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at) VALUES (?, 5, ?)').run(transaction.id, '2026-12-23 10:00:00')
+    source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Current expense', 8)").run(day.id)
+    const removed = source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 2, 'Removed expense', 3)").run(day.id)
+    source.prepare('DELETE FROM daily_expenses WHERE id = ?').run(Number(removed.lastInsertRowid))
+
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const localDevice = receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
+    const localSequence = receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }
+    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+
+    assert.deepEqual(result, {
+      snapshotId: snapshot.snapshotId,
+      businessDays: 1,
+      transactions: 1,
+      expenses: 1,
+      payments: 1,
+      tombstones: 1
+    })
+    const imported = receiver.prepare(`
+      SELECT t.sync_id, t.amount_paid, t.opening_paid_balance,
+        d.sync_id AS day_sync_id, t.business_day_id
+      FROM daily_transactions t JOIN business_days d ON d.id = t.business_day_id
+    `).get() as { sync_id: string; amount_paid: number; opening_paid_balance: number; day_sync_id: string; business_day_id: number }
+    assert.equal(imported.amount_paid, 15)
+    assert.equal(imported.opening_paid_balance, 10)
+    assert.equal(imported.day_sync_id, (source.prepare('SELECT sync_id FROM business_days').get() as { sync_id: string }).sync_id)
+    assert.equal((receiver.prepare('SELECT SUM(amount) AS total FROM bill_payments').get() as { total: number }).total, 5)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_tombstones').get() as { count: number }).count, 1)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value, localDevice.setting_value)
+    assert.equal((receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }).next_sequence, localSequence.next_sequence)
+    assert.equal((receiver.prepare('SELECT phone FROM business_profile WHERE id = 1').get() as { phone: string }).phone, '+251900000000')
+    assert.equal((receiver.prepare('SELECT logo_path FROM business_profile WHERE id = 1').get() as { logo_path: string }).logo_path, '')
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, snapshot), /no business history|already has business profile data/)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('bootstrap rejects tampered snapshots and receivers with existing business history', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    source.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 1)').run()
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const tampered = { ...snapshot, businessDays: [] }
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, tampered), /integrity check failed/)
+
+    receiver.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 2)').run()
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, snapshot), /no business history/)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('failed bootstrap import rolls back all records and resets apply guard', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    source.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 1)').run()
+    const day = source.prepare('SELECT id FROM business_days').get() as { id: number }
+    source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Trigger failure', 5)").run(day.id)
+    const snapshot = createSyncBootstrapSnapshot(source)
+    receiver.exec(`
+      CREATE TRIGGER fail_bootstrap_expense
+      BEFORE INSERT ON daily_expenses
+      BEGIN
+        SELECT RAISE(ABORT, 'forced bootstrap failure');
+      END;
+    `)
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, snapshot), /forced bootstrap failure/)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_imports').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT active FROM sync_apply_context WHERE id = 1').get() as { active: number }).active, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
+  } finally {
+    source.close()
+    receiver.close()
   }
 })
