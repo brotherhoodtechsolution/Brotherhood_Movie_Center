@@ -121,7 +121,6 @@ const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
   useEffect(() => {
     if (activeSection !== 'Security & Privacy') return
     let active = true
-    setAutoLockLoading(true)
     setAutoLockError('')
     window.api.getAutoLockSettings()
       .then((settings) => {
@@ -138,7 +137,6 @@ const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
   useEffect(() => {
     if (activeSection !== 'Notifications') return
     let active = true
-    setAlertsLoading(true)
     setAlertsError('')
     window.api.getUnpaidBills()
       .then((result) => {
