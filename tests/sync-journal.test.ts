@@ -1160,3 +1160,25 @@ test('incoming payments add to a legacy opening balance without double-counting 
     db.close()
   }
 })
+
+test('legacy-style income inserts retain their paid amount as an opening balance', () => {
+  const db = createDatabase()
+  try {
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 1, 2)').run()
+    const day = db.prepare('SELECT id FROM business_days WHERE ethiopian_year = 2018 AND ethiopian_month = 1 AND ethiopian_day = 2').get() as { id: number }
+    db.prepare(`
+      INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+      VALUES (?, 1, 'copy', 1, 20, '', 0)
+    `).run(day.id)
+
+    const transaction = db.prepare('SELECT amount_paid, opening_paid_balance FROM daily_transactions WHERE business_day_id = ?').get(day.id) as { amount_paid: number; opening_paid_balance: number }
+    assert.equal(transaction.amount_paid, 20)
+    assert.equal(transaction.opening_paid_balance, 20)
+
+    const update = db.prepare("SELECT payload FROM sync_queue WHERE entity_type = 'transaction' AND operation = 'UPDATE' ORDER BY rowid DESC LIMIT 1").get() as { payload: string } | undefined
+    assert.ok(update)
+    assert.equal(JSON.parse(update.payload).openingPaidBalance, 20)
+  } finally {
+    db.close()
+  }
+})
