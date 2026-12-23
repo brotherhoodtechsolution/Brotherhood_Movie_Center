@@ -12,7 +12,8 @@ const VERSION = 1
 const KEY_BYTES = 32
 const NONCE_BYTES = 12
 const TAG_BYTES = 16
-const MAX_PAYLOAD_BYTES = 1024 * 1024
+// Leave room for the signed header under signLocalDeviceMessage's 1 MiB limit.
+const MAX_PAYLOAD_BYTES = 1024 * 1024 - 2048
 const MAX_CLOCK_SKEW_MS = 2 * 60 * 1000
 const SIGNATURE_CONTEXT = Buffer.from('BMC-LAN-FRAME-SIGNATURE-V1:', 'utf8')
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
