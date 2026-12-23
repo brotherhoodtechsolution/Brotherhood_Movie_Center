@@ -95,6 +95,9 @@ interface BrotherHoodAPI {
     createdAt: string
   }>
   cancelLanKeyExchange: (exchangeId: string) => Promise<{ success: boolean }>
+  getOrders: () => Promise<{ id: number; customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string; status: 'pending' | 'accepted' | 'cancelled'; createdByName: string; createdAt: string; acceptedByName: string | null; acceptedAt: string | null }[]>
+  createOrder: (data: { customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string }) => Promise<{ success: boolean; id: number }>
+  acceptOrder: (id: number) => Promise<{ order: { id: number; customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string; status: 'pending' | 'accepted' | 'cancelled'; createdByName: string; createdAt: string; acceptedByName: string | null; acceptedAt: string | null }; acceptedBy: string }>
   getUsers: () => Promise<{ id: number; username: string; role: 'admin' | 'manager' | 'cashier'; isActive: number; createdAt: string }[]>
   createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => Promise<{ success: boolean }>
   updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => Promise<{ success: boolean }>
