@@ -204,15 +204,18 @@ export function registerDatabaseHandlers(): void {
     if (!itemDescription || itemDescription.length > 160) throw new Error('Order item is required (maximum 160 characters)')
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new Error('Quantity must be a whole number from 1 to 999')
     if (notes.length > 1000) throw new Error('Notes must be 1000 characters or fewer')
-    const result = db.prepare(`
-      INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id)
-    db.prepare(`
-      INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
-      VALUES (?, 'create', 'orders', ?, ?)
-    `).run(session.id, result.lastInsertRowid, `Created pending order for ${customerName}`)
-    return { success: true, id: Number(result.lastInsertRowid) }
+    const create = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id)
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+        VALUES (?, 'create', 'orders', ?, ?)
+      `).run(session.id, result.lastInsertRowid, `Created pending order for ${customerName}`)
+      return { success: true, id: Number(result.lastInsertRowid) }
+    })
+    return create()
   })
 
   registerSecureIpcHandler('orders:accept', (_event, value: unknown) => {
