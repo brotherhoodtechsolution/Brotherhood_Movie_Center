@@ -70,7 +70,8 @@ function parseOutgoingChange(row: QueueRow): OutgoingSyncChange {
   if (!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(row.id) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(row.origin_device_id) ||
       !Number.isSafeInteger(row.device_sequence) || row.device_sequence < 1 ||
-      !Number.isSafeInteger(row.protocol_version) || !Number.isSafeInteger(row.entity_version) ||
+      row.protocol_version !== 1 || !Number.isSafeInteger(row.entity_version) || row.entity_version < 1 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.entity_sync_id) ||
       !entityTypes.has(row.entity_type as SyncEntityType) ||
       !operations.has(row.operation as SyncOperation)) {
     throw new Error('An outgoing synchronization event has invalid envelope metadata.')
