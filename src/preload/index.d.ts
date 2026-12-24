@@ -25,6 +25,14 @@ interface BrotherHoodAPI {
   login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   logout: () => Promise<{ success: boolean }>
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
+  getLanListenerStatus: () => Promise<
+    | { state: 'stopped' }
+    | { state: 'starting' }
+    | { state: 'running'; address: string; port: number }
+    | { state: 'stopping'; address: string; port: number }
+  >
+  startLanListener: (data: { interfaceName: string; address: string; port: number }) => Promise<{ success: true; address: string; port: number }>
+  stopLanListener: () => Promise<{ success: true }>
   getSyncDevices: () => Promise<{
     deviceId: string
     deviceName: string
