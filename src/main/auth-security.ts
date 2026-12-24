@@ -68,18 +68,26 @@ export function assertCanUpdateUser(input: {
 
 export class LoginAttemptLimiter {
   private readonly attempts = new Map<string, number[]>()
+  private readonly maxAttempts: number
+  private readonly windowMs: number
+  private readonly maxTrackedAccounts: number
+  private readonly now: () => number
 
   constructor(
-    private readonly maxAttempts = 10,
-    private readonly windowMs = 15 * 60 * 1000,
-    private readonly maxTrackedAccounts = 1000,
-    private readonly now: () => number = Date.now
+    maxAttempts = 10,
+    windowMs = 15 * 60 * 1000,
+    maxTrackedAccounts = 1000,
+    now: () => number = Date.now
   ) {
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
       !Number.isSafeInteger(windowMs) || windowMs < 1 ||
       !Number.isSafeInteger(maxTrackedAccounts) || maxTrackedAccounts < 1) {
       throw new Error('Invalid login attempt limiter configuration')
     }
+    this.maxAttempts = maxAttempts
+    this.windowMs = windowMs
+    this.maxTrackedAccounts = maxTrackedAccounts
+    this.now = now
   }
 
   private recentAttempts(accountKey: string): number[] {
