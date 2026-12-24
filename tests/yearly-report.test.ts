@@ -19,13 +19,13 @@ test('yearly monthly summary aggregates every business day in each month', () =>
 
     const insertIncome = db.prepare(`
       INSERT INTO daily_transactions
-        (business_day_id, entry_order, category, unit, price)
-      VALUES (?, ?, ?, 1, ?)
+        (business_day_id, entry_order, category, unit, price, amount_paid)
+      VALUES (?, ?, ?, 1, ?, ?)
     `)
-    insertIncome.run(firstDay, 1, 'series_movies', 100)
-    insertIncome.run(firstDay, 2, 'copy', 25)
-    insertIncome.run(secondDay, 1, 'series_movies', 75)
-    insertIncome.run(nextMonthDay, 1, 'print', 40)
+    insertIncome.run(firstDay, 1, 'series_movies', 100, 60)
+    insertIncome.run(firstDay, 2, 'copy', 25, 25)
+    insertIncome.run(secondDay, 1, 'series_movies', 75, 0)
+    insertIncome.run(nextMonthDay, 1, 'print', 40, 40)
 
     const insertExpense = db.prepare(`
       INSERT INTO daily_expenses (business_day_id, entry_order, used_for, cost)
@@ -39,6 +39,8 @@ test('yearly monthly summary aggregates every business day in each month', () =>
       {
         month: 1,
         totalIncome: 200,
+        totalCollected: 85,
+        outstandingBalance: 115,
         totalExpenses: 30,
         incomeCount: 3,
         expenseCount: 2
@@ -46,6 +48,8 @@ test('yearly monthly summary aggregates every business day in each month', () =>
       {
         month: 2,
         totalIncome: 40,
+        totalCollected: 40,
+        outstandingBalance: 0,
         totalExpenses: 5,
         incomeCount: 1,
         expenseCount: 1
