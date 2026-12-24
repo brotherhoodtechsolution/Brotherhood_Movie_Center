@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  downloadGoogleDriveSyncPackage,
+  listGoogleDriveSyncPackages,
+  uploadGoogleDriveSyncPackage,
+  type GoogleDriveSyncPackageMetadata
+} from '../src/main/database/sync-google-drive-api.ts'
+
+const accessToken = 'google_access_token_value_long_enough_for_validation'
+const folderId = 'folder_123456789'
+const sender = '11111111-1111-4111-8111-111111111111'
+const recipient = '22222222-2222-4222-8222-222222222222'
+const changeId = '33333333-3333-4333-8333-333333333333'
+const packageBytes = Buffer.from('BMC encrypted test package bytes')
+
+function driveFile(size = packageBytes.length): Record<string, unknown> {
+  return {
+    id: 'drive_file_123456789',
+    name: 'bmc-sync-v1-' + changeId + '.bmc',
+    mimeType: 'application/octet-stream',
+    size: String(size),
+    createdTime: '2026-12-24T10:00:00.000Z',
+    appProperties: {
+      protocolVersion: '1',
+      senderDeviceId: sender,
+      recipientDeviceId: recipient,
+      changeId,
+      sequence: '7'
+    }
+  }
+}
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+function fileMetadata(): GoogleDriveSyncPackageMetadata {
+  return {
+    id: 'drive_file_123456789',
+    name: 'bmc-sync-v1-' + changeId + '.bmc',
+    size: packageBytes.length,
+    senderDeviceId: sender,
+    recipientDeviceId: recipient,
+    changeId,
+    sequence: 7,
+    createdTime: '2026-12-24T10:00:00.000Z'
+  }
+}
+
+test('Google Drive package listing scopes results to the selected folder and recipient', async () => {
+  let requestedUrl = ''
+  const page = await listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async (input, init) => {
+      requestedUrl = String(input)
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + accessToken)
+      return jsonResponse({ files: [driveFile()] })
+    }
+  })
+  const url = new URL(requestedUrl)
+  assert.equal(url.pathname, '/drive/v3/files')
+  assert.match(url.searchParams.get('q') ?? '', /folder_123456789/)
+  assert.match(url.searchParams.get('q') ?? '', new RegExp(recipient))
+  assert.equal(page.files.length, 1)
+  assert.equal(page.files[0].sequence, 7)
+})
+
+test('Google Drive package listing rejects malformed package metadata', async () => {
+  await assert.rejects(listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async () => jsonResponse({ files: [{ ...driveFile(), name: '../private.db' }] })
+  }), /metadata failed validation/)
+})
+
+test('Google Drive package upload sends bounded multipart encrypted bytes and validates returned identity', async () => {
+  let requestUrl = ''
+  let requestBody = ''
+  const uploaded = await uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7 },
+    encryptedPackage: packageBytes,
+    fetcher: async (input, init) => {
+      requestUrl = String(input)
+      requestBody = Buffer.from(init?.body as ArrayBuffer).toString('utf8')
+      assert.equal(init?.method, 'POST')
+      assert.match(new Headers(init?.headers).get('content-type') ?? '', /^multipart\/related; boundary=bmc_/)
+      return jsonResponse(driveFile())
+    }
+  })
+  assert.match(requestUrl, /uploadType=multipart/)
+  assert.match(requestBody, /BMC encrypted test package bytes/)
+  assert.equal(uploaded.changeId, changeId)
+  assert.equal(uploaded.recipientDeviceId, recipient)
+})
+
+test('Google Drive package download checks recipient and exact byte length', async () => {
+  const downloaded = await downloadGoogleDriveSyncPackage({
+    accessToken, file: fileMetadata(), expectedRecipientDeviceId: recipient,
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      assert.equal(url.searchParams.get('alt'), 'media')
+      return new Response(packageBytes, { status: 200, headers: { 'content-length': String(packageBytes.length) } })
+    }
+  })
+  assert.deepEqual(downloaded, packageBytes)
+  downloaded.fill(0)
+  await assert.rejects(downloadGoogleDriveSyncPackage({
+    accessToken, file: fileMetadata(), expectedRecipientDeviceId: sender,
+    fetcher: async () => new Response(packageBytes)
+  }), /not addressed to this device/)
+})
+
+test('Google Drive API errors do not leak response bodies or tokens', async () => {
+  await assert.rejects(listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async () => new Response('sensitive google error payload', { status: 401 })
+  }), /authorization expired or was revoked/)
+})
