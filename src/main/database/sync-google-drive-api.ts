@@ -240,6 +240,7 @@ async function findExistingGoogleDriveSyncPackage(input: {
   accessToken: string
   folderId: string
   descriptor: GoogleDriveSyncPackageDescriptor
+  encryptedPackage: Uint8Array
   fetcher: typeof fetch
 }): Promise<GoogleDriveSyncPackageMetadata | null> {
   const url = new URL(DRIVE_API + '/files')
@@ -299,6 +300,7 @@ export async function uploadGoogleDriveSyncPackage(input: {
     accessToken: input.accessToken,
     folderId: input.folderId,
     descriptor: input.descriptor,
+    encryptedPackage: input.encryptedPackage,
     fetcher: input.fetcher ?? fetch
   })
   if (existing) {
