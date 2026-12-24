@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   downloadGoogleDriveSyncPackage,
+  deleteGoogleDriveSyncPackage,
   listGoogleDriveSyncPackages,
   uploadGoogleDriveSyncPackage,
   verifyGoogleDriveSyncFolder,
@@ -181,6 +182,28 @@ test('Google Drive package download checks recipient and exact byte length', asy
   await assert.rejects(downloadGoogleDriveSyncPackage({
     accessToken, file: fileMetadata(), expectedRecipientDeviceId: sender,
     fetcher: async () => new Response(packageBytes)
+  }), /not addressed to this device/)
+})
+
+test('Google Drive package cleanup deletes only a package addressed to this device', async () => {
+  let requestUrl = ''
+  const file = fileMetadata()
+  await deleteGoogleDriveSyncPackage({
+    accessToken,
+    file,
+    expectedRecipientDeviceId: recipient,
+    fetcher: async (input, init) => {
+      requestUrl = String(input)
+      assert.equal(init?.method, 'DELETE')
+      return new Response(null, { status: 204 })
+    }
+  })
+  assert.match(requestUrl, /drive_file_123456789$/)
+  await assert.rejects(deleteGoogleDriveSyncPackage({
+    accessToken,
+    file,
+    expectedRecipientDeviceId: sender,
+    fetcher: async () => new Response(null, { status: 204 })
   }), /not addressed to this device/)
 })
 
