@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
 import { getYearlyMonthlySummary } from '../src/main/database/yearly-report.ts'
 
 test('yearly monthly summary aggregates every business day in each month', () => {
   const db = new Database(':memory:')
   try {
     initializeDatabase(db)
+    runMigrations(db)
 
     const insertDay = db.prepare(`
       INSERT INTO business_days (ethiopian_year, ethiopian_month, ethiopian_day)
