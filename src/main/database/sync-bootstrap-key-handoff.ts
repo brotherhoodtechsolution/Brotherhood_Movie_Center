@@ -17,7 +17,7 @@ export interface SyncBootstrapKeyContext {
   sourceDeviceId: string
   recipientDeviceId: string
   sourceLastSequence: number
-  contentSha256: string
+  encryptedPackageSha256: string
 }
 
 interface SyncBootstrapKeyEnvelope extends SyncBootstrapKeyContext {
@@ -37,7 +37,7 @@ function validateContext(value: SyncBootstrapKeyContext): void {
       !UUID_PATTERN.test(value.recipientDeviceId) ||
       value.sourceDeviceId === value.recipientDeviceId ||
       !Number.isSafeInteger(value.sourceLastSequence) || value.sourceLastSequence < 0 ||
-      !SHA256_PATTERN.test(value.contentSha256)) {
+      !SHA256_PATTERN.test(value.encryptedPackageSha256)) {
     throw new Error('Bootstrap key handoff context is invalid.')
   }
 }
@@ -58,7 +58,7 @@ function decodeBase64(value: unknown, expectedBytes: number, label: string): Buf
 function associatedData(context: SyncBootstrapKeyContext): Buffer {
   return Buffer.from(JSON.stringify([
     FORMAT, VERSION, ALGORITHM, context.snapshotId, context.sourceDeviceId,
-    context.recipientDeviceId, context.sourceLastSequence, context.contentSha256
+    context.recipientDeviceId, context.sourceLastSequence, context.encryptedPackageSha256
   ]), 'utf8')
 }
 
@@ -148,7 +148,7 @@ export function openSyncBootstrapKeyEnvelope(
   const value = parsed as Record<string, unknown>
   const expectedKeys = [
     'format', 'version', 'algorithm', 'snapshotId', 'sourceDeviceId',
-    'recipientDeviceId', 'sourceLastSequence', 'contentSha256',
+    'recipientDeviceId', 'sourceLastSequence', 'encryptedPackageSha256',
     'salt', 'nonce', 'authTag', 'wrappedKey'
   ]
   if (Object.keys(value).sort().join(',') !== expectedKeys.sort().join(',') ||
@@ -157,7 +157,7 @@ export function openSyncBootstrapKeyEnvelope(
       value.sourceDeviceId !== expectedContext.sourceDeviceId ||
       value.recipientDeviceId !== expectedContext.recipientDeviceId ||
       value.sourceLastSequence !== expectedContext.sourceLastSequence ||
-      value.contentSha256 !== expectedContext.contentSha256) {
+      value.encryptedPackageSha256 !== expectedContext.encryptedPackageSha256) {
     throw new Error('Bootstrap key envelope does not match the expected snapshot and peer.')
   }
   let salt: Buffer | undefined
