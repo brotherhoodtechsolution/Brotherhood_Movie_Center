@@ -82,6 +82,26 @@ test('Google Drive incoming processor accepts delayed authenticated packages and
   bytes.fill(0)
 })
 
+test('Google Drive incoming change processor refuses acknowledgement packages', async () => {
+  const bytes = await makePackage()
+  let loadedKey = false
+  const processor = createGoogleDriveIncomingPackageProcessor({
+    localDeviceId: LOCAL_ID,
+    loadIncomingKey: async () => {
+      loadedKey = true
+      return Buffer.from(key)
+    },
+    verifySignature: () => true,
+    applyChange: () => { throw new Error('must not apply') }
+  })
+  await assert.rejects(
+    processor(packageMetadata({ packageType: 'ack', size: bytes.length }), bytes),
+    /routing metadata is invalid/
+  )
+  assert.equal(loadedKey, false)
+  bytes.fill(0)
+})
+
 test('Google Drive incoming processor rejects routing metadata tampering before apply', async () => {
   const bytes = await makePackage()
   let applied = false
