@@ -194,6 +194,44 @@ export async function listGoogleDriveSyncPackages(input: {
   return { files, ...(typeof data.nextPageToken === 'string' ? { nextPageToken: data.nextPageToken } : {}) }
 }
 
+/** Finds a prior upload for the exact change so a retry after a lost response is idempotent. */
+async function findExistingGoogleDriveSyncPackage(input: {
+  accessToken: string
+  folderId: string
+  descriptor: GoogleDriveSyncPackageDescriptor
+  fetcher: typeof fetch
+}): Promise<GoogleDriveSyncPackageMetadata | null> {
+  const url = new URL(DRIVE_API + '/files')
+  const q = "'" + input.folderId + "' in parents and trashed = false" +
+    " and appProperties has { key='changeId' and value='" + input.descriptor.changeId + "' }" +
+    " and appProperties has { key='senderDeviceId' and value='" + input.descriptor.senderDeviceId + "' }"
+  url.searchParams.set('q', q)
+  url.searchParams.set('pageSize', '10')
+  url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,size,appProperties,createdTime)')
+  const response = await input.fetcher(url, {
+    headers: authHeaders(input.accessToken),
+    signal: AbortSignal.timeout(20_000)
+  })
+  await assertResponse(response, 'duplicate package lookup')
+  const data = await readJson<{ files?: unknown; nextPageToken?: unknown }>(response, MAX_LIST_RESPONSE_BYTES)
+  if (!Array.isArray(data.files) || data.files.length > 10 || data.nextPageToken !== undefined) {
+    throw new Error('Google Drive duplicate lookup returned an ambiguous result set.')
+  }
+  const matches = data.files.map(parsePackageMetadata)
+  if (matches.length > 1) {
+    throw new Error('Multiple Google Drive files exist for the same synchronization change; manual review is required.')
+  }
+  if (matches.length === 0) return null
+  const existing = matches[0]
+  if (existing.senderDeviceId !== input.descriptor.senderDeviceId ||
+      existing.recipientDeviceId !== input.descriptor.recipientDeviceId ||
+      existing.changeId !== input.descriptor.changeId ||
+      existing.sequence !== input.descriptor.sequence) {
+    throw new Error('An existing Google Drive package conflicts with this synchronization change.')
+  }
+  return existing
+}
+
 /** Uploads one bounded encrypted package. A deterministic package name supports duplicate lookup after retries. */
 export async function uploadGoogleDriveSyncPackage(input: {
   accessToken: string
@@ -210,6 +248,18 @@ export async function uploadGoogleDriveSyncPackage(input: {
   if (!(input.encryptedPackage instanceof Uint8Array) || input.encryptedPackage.byteLength < 1 ||
       input.encryptedPackage.byteLength > MAX_PACKAGE_BYTES) {
     throw new Error('Encrypted Google Drive package size is invalid.')
+  }
+  const existing = await findExistingGoogleDriveSyncPackage({
+    accessToken: input.accessToken,
+    folderId: input.folderId,
+    descriptor: input.descriptor,
+    fetcher: input.fetcher ?? fetch
+  })
+  if (existing) {
+    if (existing.size !== input.encryptedPackage.byteLength) {
+      throw new Error('An existing Google Drive package has a different size from the retried change.')
+    }
+    return existing
   }
   const boundary = 'bmc_' + randomBytes(18).toString('hex')
   const name = 'bmc-sync-v1-' + input.descriptor.changeId + '.bmc'
