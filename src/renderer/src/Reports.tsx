@@ -4,6 +4,8 @@ interface ReportTotals {
   year: number
   month?: number
   totalIncome: number
+  totalCollected: number
+  outstandingBalance: number
   incomeCount: number
   totalExpenses: number
   expenseCount: number
@@ -23,6 +25,8 @@ interface ReportTotals {
   dailySummary?: Array<{
     day: number
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     totalExpenses: number
     incomeCount: number
     expenseCount: number
@@ -213,9 +217,19 @@ export default function Reports({ initialMode = 'monthly' }: ReportsProps): Reac
             <div className="reports-stat-card">
               <span><TrendingUp size={17} /> Total Income</span>
               <strong>{formatMoney(report.totalIncome)}</strong>
-              <small>{report.incomeCount} income records</small>
+              <small>{report.incomeCount} sales records</small>
             </div>
 
+            <div className="reports-stat-card">
+              <span><Wallet size={17} /> Money Received</span>
+              <strong>{formatMoney(report.totalCollected)}</strong>
+              <small>Payments collected</small>
+            </div>
+            <div className="reports-stat-card">
+              <span><Receipt size={17} /> Outstanding Balance</span>
+              <strong>{formatMoney(report.outstandingBalance)}</strong>
+              <small>Unpaid customer balances</small>
+            </div>
             <div className="reports-stat-card">
               <span><Wallet size={17} /> Total Expenses</span>
               <strong>{formatMoney(report.totalExpenses)}</strong>
@@ -294,9 +308,12 @@ export default function Reports({ initialMode = 'monthly' }: ReportsProps): Reac
                 <thead>
                   <tr>
                     <th>{mode === 'monthly' ? 'Day' : 'Month'}</th>
-                    <th>Income</th>
+                    <th>Sales</th>
+                    <th>Received</th>
+                    <th>Outstanding</th>
                     <th>Expenses</th>
-                    <th>Net Income</th>
+                    <th>Net Profit</th>
+                    <th>Net Cash Flow</th>
                     <th>Records</th>
                   </tr>
                 </thead>
@@ -304,6 +321,8 @@ export default function Reports({ initialMode = 'monthly' }: ReportsProps): Reac
                   {(mode === 'monthly' ? report.dailySummary : report.monthlySummary)?.map((item) => {
                     const period = 'day' in item ? item.day : item.month
                     const income = item.totalIncome
+                    const received = item.totalCollected
+                    const outstanding = item.outstandingBalance
                     const expenses = item.totalExpenses
                     const records = item.incomeCount + item.expenseCount
 
@@ -315,8 +334,11 @@ export default function Reports({ initialMode = 'monthly' }: ReportsProps): Reac
                             : ethiopianMonths[item.month - 1]}
                         </td>
                         <td>{formatMoney(income)}</td>
+                        <td>{formatMoney(received)}</td>
+                        <td>{formatMoney(outstanding)}</td>
                         <td>{formatMoney(expenses)}</td>
                         <td>{formatMoney(income - expenses)}</td>
+                        <td>{formatMoney(received - expenses)}</td>
                         <td>{records}</td>
                       </tr>
                     )
