@@ -61,17 +61,6 @@ function toPem(label: string, value: ArrayBuffer): string {
   return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----`
 }
 
-function fingerprint(certificate: x509.X509Certificate): string {
-  return Buffer.from(certificate.rawData).toString('hex')
-}
-
-function sha256Fingerprint(certificate: x509.X509Certificate): string {
-  // Hash the DER certificate bytes, not its PEM formatting.
-  const bytes = Buffer.from(certificate.rawData)
-  const digest = webcrypto.subtle.digest('SHA-256', bytes)
-  return digest.then((value) => Buffer.from(value).toString('hex')) as unknown as string
-}
-
 function validateDnsName(value: string): string {
   if (typeof value !== 'string' || value.length > 253 || value !== value.trim() ||
       !value || value.includes('*') || value.split('.').some((label) =>
