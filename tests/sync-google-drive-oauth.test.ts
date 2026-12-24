@@ -62,6 +62,16 @@ test('Google Picker callback rejects state mismatch, other hosts, and multiple s
   assert.throws(() => parseGoogleDrivePickerCallback(callback.toString(), redirectUri, request.state), /exactly one/)
 })
 
+test('Google Picker callback rejects duplicate security parameters', () => {
+  const request = createGoogleDriveOAuthRequest(redirectUri)
+  const callback = new URL(redirectUri)
+  callback.searchParams.append('state', request.state)
+  callback.searchParams.append('state', request.state)
+  callback.searchParams.set('code', '4/0AbCdEfGhIjKlMnOpQrStUvWxYz')
+  callback.searchParams.set('picked_file_ids', 'folder_123456789')
+  assert.throws(() => parseGoogleDrivePickerCallback(callback.toString(), redirectUri, request.state), /ambiguous/)
+})
+
 test('Google OAuth code exchange validates token response and does not require a client secret', async () => {
   let requestBody = ''
   const tokens = await exchangeGoogleDriveAuthorizationCode({
