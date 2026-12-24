@@ -129,6 +129,7 @@ export function createDatabaseGoogleDriveIncomingPackageProcessor(
       const keys = await getLanPeerTransportKeys(
         db, safeStorage, storageDirectory, senderDeviceId, platform
       )
+      keys.outgoingKey.fill(0)
       return keys.incomingKey
     },
     verifySignature: (deviceId, message, signature) =>
