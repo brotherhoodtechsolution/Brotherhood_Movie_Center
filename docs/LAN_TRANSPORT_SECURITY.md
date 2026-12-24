@@ -144,7 +144,7 @@ The TLS CA fingerprint is a transport credential, not a replacement for the Ed25
 
 ### Implementation gate
 
-This section is a design contract, not working certificate code. Before enabling any listener, implement and test: CA and leaf issuance using a library supported by the app's actual Electron/Node runtime; encrypted private-key storage; administrator-reviewed peer trust registration; chain-to-device authorization; hostname/IP verification; expiry and rotation; revocation; and two-computer tests. The signed CA-attestation primitive exists, but it is not a trust-registration workflow. Do not use Node's newer experimental X.509 certificate-generation API unless the packaged Electron runtime explicitly supports it. The stable TLS and X509 parsing APIs are sufficient for connection validation, but certificate issuance must use a runtime-compatible implementation.
+Certificate issuance and encrypted storage are implemented with `@peculiar/x509` and OS-backed `safeStorage`. Startup provisions the local CA fail-closed and creates a signed CA attestation. The administrator-reviewed trust registry, peer certificate authorization, database-backed HTTPS server adapter, and outgoing HTTPS sender are also implemented as main-process primitives. The adapter and sender are not yet wired into an application listener/scheduler or administrator pairing UI. Before enabling transport, complete the remaining gates below and pass real two-computer tests.
 
 
 ## Administrator-approved TLS CA trust registry
@@ -152,3 +152,13 @@ This section is a design contract, not working certificate code. Before enabling
 `sync-lan-tls-trust.ts` and migration 014 add a database-backed trust registry. An incoming CA is accepted only when its self-signed certificate and fingerprint validate, its Ed25519 attestation verifies against the caller-supplied active-device verifier, the device is active and its sync state is `idle` or `synced`, and an active administrator explicitly approves it. The stored row is bound to the exact active credential and approval is audited. Revocation is audited and cannot be reversed for the same fingerprint; rotation must present a newly attested CA. `listActiveLanTlsCaTrust` filters out anchors whose device, credential, or sync state is no longer active/ready.
 
 **Integration boundary:** these functions are database/security primitives only. They are not exposed through IPC or UI and are not yet used to build TLS trust bundles or authorize presented certificate chains. No listener is enabled.
+
+
+## Current LAN transport implementation status
+
+- `sync-lan-https-server-adapter.ts` prepares a server certificate for one explicitly selected private IPv4 address, trusts only active administrator-approved peer CAs, and composes live peer-certificate authorization with the durable incoming frame processor. It does not open a socket.
+- `sync-lan-https-client.ts` claims one ordered outbox item, encrypts and signs it with the peer-specific directional transport key, and sends it over TLS 1.3 mutual authentication. The client pins the selected peer CA, checks the server certificate device CN and the IP subject alternative name, bounds the acknowledgement body, and persists an acknowledgement only when the returned change ID exactly matches the claimed outbox item. Failure uses the existing durable retry schedule.
+- Peer endpoints must be explicitly configured private IPv4 addresses and valid ports. No network scan, wildcard bind, public address, or default interface is used.
+- Unit tests cover server adapter composition, approved-CA-only trust, certificate IP binding, missing-trust rejection, and private endpoint validation.
+
+**Not yet production-operational:** no application lifecycle starts the LAN listener; no background coordinator schedules the outbound sender; pairing/approval and peer endpoint management are not exposed in the administrator UI; internet/Google Drive sync is not yet unified with LAN transport; and no two-computer interoperability, interruption, duplicate-delivery, or recovery test has been completed. Keep LAN disabled until those gates pass.
