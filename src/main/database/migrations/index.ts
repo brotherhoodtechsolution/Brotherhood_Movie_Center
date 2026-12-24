@@ -15,6 +15,7 @@ import { deviceCredentialsMigration } from './012_device_credentials'
 import { manualOrdersMigration } from './013_manual_orders'
 import { lanTlsCaTrustMigration } from './014_lan_tls_ca_trust'
 import { syncPeerDeliveryMigration } from './015_sync_peer_delivery'
+import { lanPeerEndpointMigration } from './016_lan_peer_endpoints'
 
 export interface Migration {
   version: number
@@ -37,7 +38,8 @@ const migrations: Migration[] = [
   deviceCredentialsMigration,
   manualOrdersMigration,
   lanTlsCaTrustMigration,
-  syncPeerDeliveryMigration
+  syncPeerDeliveryMigration,
+  lanPeerEndpointMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
