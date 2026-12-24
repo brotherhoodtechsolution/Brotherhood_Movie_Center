@@ -12,6 +12,8 @@ interface YearRecord {
 interface YearReport {
   year: number
   totalIncome: number
+  totalCollected: number
+  outstandingBalance: number
   incomeCount: number
   totalExpenses: number
   expenseCount: number
@@ -20,6 +22,8 @@ interface YearReport {
   monthlySummary: Array<{
     month: number
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     totalExpenses: number
     incomeCount: number
     expenseCount: number
@@ -166,6 +170,16 @@ export default function YearManagement(): React.JSX.Element {
               <small>{report.incomeCount} income records</small>
             </div>
             <div className="reports-stat-card">
+              <span>Money Received</span>
+              <strong>{money(report.totalCollected)}</strong>
+              <small>Payments collected</small>
+            </div>
+            <div className="reports-stat-card">
+              <span>Outstanding Balance</span>
+              <strong>{money(report.outstandingBalance)}</strong>
+              <small>Unpaid customer balances</small>
+            </div>
+            <div className="reports-stat-card">
               <span><Wallet size={17} /> Total Expenses</span>
               <strong>{money(report.totalExpenses)}</strong>
               <small>{report.expenseCount} expense records</small>
@@ -182,19 +196,24 @@ export default function YearManagement(): React.JSX.Element {
             <div className="reports-table-wrapper">
               <table className="reports-table">
                 <thead>
-                  <tr><th>Month</th><th>Income</th><th>Expenses</th><th>Net Income</th><th>Income Records</th><th>Expense Records</th></tr>
+                  <tr><th>Month</th><th>Sales</th><th>Received</th><th>Outstanding</th><th>Expenses</th><th>Net Profit</th><th>Net Cash Flow</th><th>Income Records</th><th>Expense Records</th></tr>
                 </thead>
                 <tbody>
                   {months.map((name, index) => {
                     const item = report.monthlySummary?.find((entry) => entry.month === index + 1)
                     const income = item?.totalIncome ?? 0
+                    const received = item?.totalCollected ?? 0
+                    const outstanding = item?.outstandingBalance ?? 0
                     const expenses = item?.totalExpenses ?? 0
                     return (
                       <tr key={name}>
                         <td>{index + 1} — {name}</td>
                         <td>{money(income)}</td>
+                        <td>{money(received)}</td>
+                        <td>{money(outstanding)}</td>
                         <td>{money(expenses)}</td>
                         <td>{money(income - expenses)}</td>
+                        <td>{money(received - expenses)}</td>
                         <td>{item?.incomeCount ?? 0}</td>
                         <td>{item?.expenseCount ?? 0}</td>
                       </tr>
@@ -205,8 +224,11 @@ export default function YearManagement(): React.JSX.Element {
                   <tr>
                     <th>Year total</th>
                     <th>{money(report.totalIncome)}</th>
+                    <th>{money(report.totalCollected)}</th>
+                    <th>{money(report.outstandingBalance)}</th>
                     <th>{money(report.totalExpenses)}</th>
                     <th>{money(report.netIncome)}</th>
+                    <th>{money(report.totalCollected - report.totalExpenses)}</th>
                     <th>{report.incomeCount}</th>
                     <th>{report.expenseCount}</th>
                   </tr>
