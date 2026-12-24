@@ -3,7 +3,11 @@ import {
   openLanSyncFrame,
   type LanFrameSignatureVerifier
 } from './sync-lan-protocol.ts'
-import type { IncomingSyncChange, SyncApplyResult } from './sync-incoming.ts'
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { verifyDeviceMessage } from './sync-device-key-storage.ts'
+import { getLanPeerTransportKeys } from './sync-lan-key-storage.ts'
+import { applyIncomingSyncChange, type IncomingSyncChange, type SyncApplyResult } from './sync-incoming.ts'
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -84,4 +88,34 @@ export function createLanIncomingFrameProcessor(
       transportKey.fill(0)
     }
   }
+}
+
+/**
+ * Production adapter using this installation's encrypted per-peer key vault,
+ * active Ed25519 credential registry, and transactional SQLite inbox.
+ * It does not start a listener or expose transport keys to the renderer.
+ */
+export function createDatabaseLanIncomingFrameProcessor(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  storageDirectory: string,
+  platform: NodeJS.Platform = process.platform
+): ReturnType<typeof createLanIncomingFrameProcessor> {
+  const local = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!local?.setting_value) throw new Error('Local sync device identity is missing.')
+
+  return createLanIncomingFrameProcessor({
+    localDeviceId: local.setting_value,
+    loadIncomingKey: async (peerDeviceId) => {
+      const keys = await getLanPeerTransportKeys(
+        db, safeStorage, storageDirectory, peerDeviceId, platform
+      )
+      return keys.incomingKey
+    },
+    verifySignature: (deviceId, message, signature) =>
+      verifyDeviceMessage(db, deviceId, message, signature),
+    applyChange: (change) => applyIncomingSyncChange(db, change)
+  })
 }
