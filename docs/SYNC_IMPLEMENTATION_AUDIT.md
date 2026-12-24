@@ -41,7 +41,7 @@ This audit retains that documented direction. It does not introduce a separate c
 - The application has administrator-mediated pairing, identity proofs, Ed25519 device credentials, device approval/revocation, and X25519 key exchange.
 - LAN framing supports authenticated encryption and signatures.
 - `sync-lan-https-server.ts` provides a TLS 1.3 mutual-authenticated HTTPS endpoint with peer authorization and a frame-processing callback.
-- LAN key storage and TLS CA trust are present.
+- LAN key storage and TLS CA trust are present. Per-device TLS CA/leaf issuance, OS-backed CA private-key storage, fail-closed startup provisioning, Ed25519-signed CA attestation, and a tested client-certificate authorization helper are also present. They are not yet wired into the HTTPS listener or administrator approval UI.
 
 ### Automated tests already present
 
