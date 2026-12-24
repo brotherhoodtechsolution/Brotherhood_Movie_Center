@@ -203,15 +203,18 @@ export async function listGoogleDriveSyncPackages(input: {
   accessToken: string
   folderId: string
   recipientDeviceId: string
+  senderDeviceId?: string
   pageToken?: string
   fetcher?: typeof fetch
 }): Promise<GoogleDriveSyncPackagePage> {
   assertDriveId(input.folderId, 'folder ID')
   assertUuid(input.recipientDeviceId, 'recipient identity')
+  if (input.senderDeviceId !== undefined) assertUuid(input.senderDeviceId, 'sender identity')
   if (input.pageToken !== undefined && (input.pageToken.length > 4096 || /[\r\n]/.test(input.pageToken))) {
     throw new Error('Google Drive page token is invalid.')
   }
-  const q = "'" + input.folderId + "' in parents and trashed = false and appProperties has { key='recipientDeviceId' and value='" + input.recipientDeviceId + "' }"
+  const q = "'" + input.folderId + "' in parents and trashed = false and appProperties has { key='recipientDeviceId' and value='" + input.recipientDeviceId + "' }" +
+    (input.senderDeviceId ? " and appProperties has { key='senderDeviceId' and value='" + input.senderDeviceId + "' }" : "")
   const url = new URL(DRIVE_API + '/files')
   url.searchParams.set('q', q)
   url.searchParams.set('pageSize', String(MAX_PAGE_SIZE))
