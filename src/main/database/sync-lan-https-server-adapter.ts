@@ -73,7 +73,7 @@ export async function createDatabaseLanHttpsServerOptions(
     port,
     tls: {
       key: serverCertificate.privateKeyPem,
-      cert: serverCertificate.certificatePem + '\\n' + localCa.certificatePem,
+      cert: serverCertificate.certificatePem + '\n' + localCa.certificatePem,
       ca: trustedPeers.map((peer) => peer.certificatePem)
     },
     authorizePeer: createLanTlsPeerAuthorizer(db),
