@@ -149,3 +149,8 @@ The Phase 3 building blocks have advanced beyond the earlier audit sections abov
 - `sync-lan-delivery-coordinator.ts` adds an explicitly invoked, single-flight, bounded sequential cycle for a caller-supplied approved peer list. It rejects duplicate identities and invalid endpoints and stops a peer's batch on idle or failure. It has no startup hook, timer, discovery, or implicit endpoint configuration.
 
 These components remain deliberately unconnected to application startup and administrator settings. No LAN listener or background sender is enabled. Peer configuration/approval UI, listener lifecycle controls, shared internet/LAN coordination, and real two-computer tests are still outstanding. The earlier gap list should be read with this progress update in mind; it is not evidence that the sender/client primitives are absent.
+
+
+## LAN listener application integration status
+
+The mutual-TLS LAN listener now has an explicit administrator-only start/stop/status path in Settings. The administrator supplies a specific interface name, private IPv4 address, and port; the main process rebuilds server TLS/trust configuration from current approved peer records and binds only to that selected address. Listener actions are audit-logged. Endpoint values are transient, no automatic startup/discovery is enabled, and this is only the inbound LAN endpoint: it does not by itself establish internet/cloud sync, connect peers, or complete end-to-end multi-computer acceptance. Persistent endpoint preferences, operational connection diagnostics, and real-network acceptance tests remain outstanding.
