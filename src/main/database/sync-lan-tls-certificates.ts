@@ -10,7 +10,6 @@ import { isIP } from 'node:net'
 import { webcrypto } from 'node:crypto'
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/
 const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const
 const CA_VALIDITY_MS = 5 * 365 * 24 * 60 * 60 * 1000
 const LEAF_VALIDITY_MS = 14 * 24 * 60 * 60 * 1000
