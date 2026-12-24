@@ -11,7 +11,7 @@ const CONTEXT: SyncBootstrapKeyContext = {
   sourceDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   recipientDeviceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   sourceLastSequence: 42,
-  contentSha256: 'd'.repeat(64)
+  encryptedPackageSha256: 'd'.repeat(64)
 }
 
 test('bootstrap snapshot key round-trips only with the paired secret and exact context', () => {
@@ -59,7 +59,7 @@ test('bootstrap key envelope binds recipient, source, snapshot, sequence, and pa
     { ...CONTEXT, sourceDeviceId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' },
     { ...CONTEXT, snapshotId: '11111111-1111-4111-8111-111111111111' },
     { ...CONTEXT, sourceLastSequence: 43 },
-    { ...CONTEXT, contentSha256: 'e'.repeat(64) }
+    { ...CONTEXT, encryptedPackageSha256: 'e'.repeat(64) }
   ]
   try {
     for (const context of mismatches) {
