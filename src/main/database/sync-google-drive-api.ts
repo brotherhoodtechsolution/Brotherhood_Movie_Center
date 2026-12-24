@@ -212,7 +212,8 @@ async function findExistingGoogleDriveSyncPackage(input: {
   const packageType = input.descriptor.packageType ?? 'change'
   const q = "'" + input.folderId + "' in parents and trashed = false" +
     " and appProperties has { key='changeId' and value='" + input.descriptor.changeId + "' }" +
-    " and appProperties has { key='senderDeviceId' and value='" + input.descriptor.senderDeviceId + "' }"
+    " and appProperties has { key='senderDeviceId' and value='" + input.descriptor.senderDeviceId + "' }" +
+    " and appProperties has { key='recipientDeviceId' and value='" + input.descriptor.recipientDeviceId + "' }"
   url.searchParams.set('q', q)
   url.searchParams.set('pageSize', '10')
   url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,size,appProperties,createdTime)')
