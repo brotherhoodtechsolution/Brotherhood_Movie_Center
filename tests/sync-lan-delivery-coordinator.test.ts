@@ -45,7 +45,10 @@ test('LAN coordinator stops retrying a peer after its first failed delivery', as
 })
 
 test('LAN coordinator rejects duplicate peers, invalid endpoints, and excessive batch limits', async () => {
-  const coordinator = createLanDeliveryCoordinator(async (peerId) => ({ status: 'idle' }))
+  const coordinator = createLanDeliveryCoordinator(async (peerId) => {
+    assert.ok(peerId)
+    return { status: 'idle' }
+  })
   await assert.rejects(coordinator.run([peers[0], peers[0]]), /duplicate device/)
   await assert.rejects(coordinator.run([{ ...peers[0], endpoint: { address: '8.8.8.8', port: 4444 } }]), /private unicast/)
   await assert.rejects(coordinator.run(peers, 21), /between 1 and 20/)
