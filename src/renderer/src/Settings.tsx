@@ -425,6 +425,14 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     finally { setPasswordSaving(false) }
   }
 
+  const handleRefreshLanStatus = async (): Promise<void> => {
+    setLanLoading(true)
+    setLanError('')
+    try { setLanStatus(await window.api.getLanListenerStatus()) }
+    catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener status.') }
+    finally { setLanLoading(false) }
+  }
+
   const handleStartLanListener = async (): Promise<void> => {
     setLanBusy(true); setLanError(''); setLanMessage('')
     try {
@@ -1060,7 +1068,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <p>Endpoint values are entered each time and are not saved between launches. Automatic listener startup and network discovery remain disabled.</p>
     </div>
     <div className="documents-save-actions">
-      <button className="profile-save-button" type="button" onClick={() => void handleStartLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'stopped' || !lanInterfaceName.trim() || !lanAddress.trim() || !lanPort.trim()}>{lanBusy ? 'Working...' : 'Start LAN Listener'}</button>
+      <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>
+      <button className="profile-save-button" type="button" onClick={() => void handleStartLanListener() disabled={lanLoading || lanBusy || lanStatus.state !== 'stopped' || !lanInterfaceName.trim() || !lanAddress.trim() || !lanPort.trim()}>{lanBusy ? 'Working...' : 'Start LAN Listener'}</button>
       <button className="profile-save-button" type="button" onClick={() => void handleStopLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'running'}>Stop LAN Listener</button>
     </div>
     {lanError && <p className="database-error" role="alert">{lanError}</p>}
