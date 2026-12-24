@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   assertCanUpdateUser,
   hashPassword,
+  LoginAttemptLimiter,
   normalizeUsername,
   validatePassword,
   validateRole,
@@ -107,4 +108,46 @@ test('non-administrator accounts can be disabled without affecting administrator
     actorId: 1, targetId: 2, targetRole: 'cashier', newRole: 'cashier',
     isActive: false, activeAdminCount: 1
   }))
+})
+
+test('login attempt limits are isolated per normalized account key', () => {
+  let now = 1_000
+  const limiter = new LoginAttemptLimiter(2, 60_000, 10, () => now)
+  limiter.recordFailure('alice')
+  limiter.recordFailure('alice')
+  assert.throws(() => limiter.assertAllowed('alice'), /Too many sign-in attempts/)
+  assert.doesNotThrow(() => limiter.assertAllowed('bob'))
+  limiter.recordFailure('bob')
+  assert.doesNotThrow(() => limiter.assertAllowed('bob'))
+})
+
+test('successful authentication resets only that account attempt history', () => {
+  const limiter = new LoginAttemptLimiter(2, 60_000, 10, () => 1_000)
+  limiter.recordFailure('alice')
+  limiter.recordFailure('alice')
+  limiter.recordFailure('bob')
+  limiter.reset('alice')
+  assert.doesNotThrow(() => limiter.assertAllowed('alice'))
+  assert.doesNotThrow(() => limiter.assertAllowed('bob'))
+  limiter.recordFailure('bob')
+  assert.throws(() => limiter.assertAllowed('bob'), /Too many sign-in attempts/)
+})
+
+test('login attempt limits expire after the configured window', () => {
+  let now = 1_000
+  const limiter = new LoginAttemptLimiter(2, 60_000, 10, () => now)
+  limiter.recordFailure('alice')
+  limiter.recordFailure('alice')
+  assert.throws(() => limiter.assertAllowed('alice'), /Too many sign-in attempts/)
+  now += 60_001
+  assert.doesNotThrow(() => limiter.assertAllowed('alice'))
+})
+
+test('login attempt tracking remains bounded when many account names are tried', () => {
+  const limiter = new LoginAttemptLimiter(2, 60_000, 2, () => 1_000)
+  limiter.recordFailure('alice')
+  limiter.recordFailure('bob')
+  limiter.recordFailure('charlie')
+  assert.doesNotThrow(() => limiter.assertAllowed('charlie'))
+  assert.doesNotThrow(() => limiter.assertAllowed('alice'))
 })
