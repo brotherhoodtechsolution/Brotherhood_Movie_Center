@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { isValidEthiopianDate } from '../../shared/ethiopian-calendar'
+import { getYearlyMonthlySummary } from './yearly-report'
 import {
   closeDatabase,
   getDatabase,
@@ -1317,27 +1318,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       ORDER BY totalCost DESC
     `).all(year)
 
-    const monthlySummary = db.prepare(`
-      SELECT
-        b.ethiopian_month AS month,
-        COALESCE(t.totalIncome, 0) AS totalIncome,
-        COALESCE(e.totalExpenses, 0) AS totalExpenses,
-        COALESCE(t.incomeCount, 0) AS incomeCount,
-        COALESCE(e.expenseCount, 0) AS expenseCount
-      FROM business_days b
-      LEFT JOIN (
-        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
-        FROM daily_transactions
-        GROUP BY business_day_id
-      ) t ON t.business_day_id = b.id
-      LEFT JOIN (
-        SELECT business_day_id, SUM(cost) AS totalExpenses, COUNT(*) AS expenseCount
-        FROM daily_expenses
-        GROUP BY business_day_id
-      ) e ON e.business_day_id = b.id
-      WHERE b.ethiopian_year = ?
-      ORDER BY b.ethiopian_month
-    `).all(year)
+    const monthlySummary = getYearlyMonthlySummary(db, year)
 
     return {
       year,
