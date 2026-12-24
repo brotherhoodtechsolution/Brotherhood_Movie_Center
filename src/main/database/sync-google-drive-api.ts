@@ -342,6 +342,27 @@ export async function uploadGoogleDriveSyncPackage(input: {
   }
 }
 
+/** Removes a package only after its durable protocol counterpart has been recorded. */
+export async function deleteGoogleDriveSyncPackage(input: {
+  accessToken: string
+  file: GoogleDriveSyncPackageMetadata
+  expectedRecipientDeviceId: string
+  fetcher?: typeof fetch
+}): Promise<void> {
+  const file = validateNormalizedPackageMetadata(input.file)
+  assertUuid(input.expectedRecipientDeviceId, 'recipient identity')
+  if (file.recipientDeviceId !== input.expectedRecipientDeviceId) {
+    throw new Error('Google Drive package is not addressed to this device.')
+  }
+  const url = new URL(DRIVE_API + '/files/' + encodeURIComponent(file.id))
+  const response = await (input.fetcher ?? fetch)(url, {
+    method: 'DELETE',
+    headers: authHeaders(input.accessToken),
+    signal: AbortSignal.timeout(20_000)
+  })
+  await assertResponse(response, 'package cleanup')
+}
+
 /** Downloads raw bytes only; caller must authenticate/decrypt the package before applying it. */
 export async function downloadGoogleDriveSyncPackage(input: {
   accessToken: string
