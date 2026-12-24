@@ -11,6 +11,7 @@ import {
   Bell,
   Monitor,
   Network,
+  Cloud,
   ChevronRight
 } from 'lucide-react'
 
@@ -20,6 +21,7 @@ const settingSections = [
   { name: 'Business Profile', description: 'Manage your movie center information', icon: Building2 },
   { name: 'Calendar & Regional', description: 'Ethiopian calendar, date and currency settings', icon: CalendarDays },
   { name: 'Security & Privacy', description: 'Password and security preferences', icon: ShieldCheck },
+  { name: 'Internet Sync', description: 'Connect a Google Drive folder for cloud synchronization', icon: Cloud },
   { name: 'LAN Network', description: 'Administrator-controlled local network listener', icon: Network },
   { name: 'Excel & Documents', description: 'Configure import, export and documents', icon: FileSpreadsheet },
   { name: 'Backup & Storage', description: 'Manage database backups and storage', icon: Database },
@@ -139,6 +141,11 @@ const [lanPeerPort, setLanPeerPort] = useState('8765')
 const [lanPeerSaving, setLanPeerSaving] = useState(false)
 const [lanDeliveryBusy, setLanDeliveryBusy] = useState(false)
 const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
+const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
+const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
+const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
+const [googleDriveMessage, setGoogleDriveMessage] = useState('')
+const [googleDriveError, setGoogleDriveError] = useState('')
 
 
   useEffect(() => {
@@ -157,6 +164,23 @@ const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
       .finally(() => { if (active) setAutoLockLoading(false) })
     return () => { active = false }
   }, [activeSection])
+  useEffect(() => {
+    if (activeSection !== 'Internet Sync') return
+    let active = true
+    setGoogleDriveLoading(true)
+    window.api.getGoogleDriveSyncStatus()
+      .then((status) => {
+        if (!active) return
+        setGoogleDriveConnected(status.connected)
+        setGoogleDriveError('')
+      })
+      .catch((error: unknown) => {
+        if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
+      })
+      .finally(() => { if (active) setGoogleDriveLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+
   useEffect(() => {
     if (activeSection !== 'LAN Network') return
     let active = true
@@ -445,6 +469,36 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try { await window.api.changePassword({ currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setConfirmNewPassword(''); setPasswordMessage('Your password was changed successfully.') }
     catch (error) { setPasswordError(error instanceof Error ? error.message : 'Unable to change password.') }
     finally { setPasswordSaving(false) }
+  }
+
+  const handleConnectGoogleDrive = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    setGoogleDriveMessage('Complete Google sign-in and choose the shared synchronization folder in your browser.')
+    try {
+      await window.api.connectGoogleDriveSync()
+      setGoogleDriveConnected(true)
+      setGoogleDriveMessage('Google Drive account and folder connected. Cloud synchronization delivery is not enabled yet.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Google Drive connection failed.')
+      setGoogleDriveMessage('')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleDisconnectGoogleDrive = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    try {
+      await window.api.disconnectGoogleDriveSync()
+      setGoogleDriveConnected(false)
+      setGoogleDriveMessage('Google Drive account disconnected from this computer.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
   }
 
   const handleRefreshLanStatus = async (): Promise<void> => {
@@ -1116,6 +1170,22 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {documentMessage && (
         <p className="settings-message">{documentMessage}</p>
       )}
+    </div>
+  </div>
+ ) : activeSection === 'Internet Sync' ? (
+  <div className="documents-settings">
+    <div className="security-intro"><div className="security-icon"><Cloud size={28} /></div><div><h3>Google Drive connection</h3><p>Authorize this computer to access one Google Drive folder for the future encrypted cloud-sync transport.</p></div></div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info"><span>Connection status</span><strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong></div>
+      <p>Each computer must be authorized separately using the Google account that has access to the shared synchronization folder. Google will ask you to choose one folder.</p>
+      <p>Only the Google Drive file access permission is requested. Refresh credentials are encrypted using this computer&apos;s operating-system secure storage.</p>
+      <p><strong>Important:</strong> Connecting an account only saves authorization and the selected folder. Automatic cloud synchronization and encrypted package delivery are not implemented yet.</p>
+      <div className="documents-save-actions">
+        <button className="profile-save-button" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>{googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}</button>
+        <button className="profile-save-button" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>Disconnect Google Drive</button>
+      </div>
+      {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
+      {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
     </div>
   </div>
  ) : activeSection === 'LAN Network' ? (
