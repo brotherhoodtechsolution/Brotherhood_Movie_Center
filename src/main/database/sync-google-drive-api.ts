@@ -133,6 +133,30 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   }
 }
 
+function validateNormalizedPackageMetadata(value: GoogleDriveSyncPackageMetadata): GoogleDriveSyncPackageMetadata {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Google Drive package metadata is invalid.')
+  }
+  assertDriveId(value.id, 'package ID')
+  assertUuid(value.senderDeviceId, 'sender identity')
+  assertUuid(value.recipientDeviceId, 'recipient identity')
+  assertUuid(value.changeId, 'change identity')
+  const packageType = value.packageType ?? 'change'
+  if (packageType !== 'change' && packageType !== 'ack') {
+    throw new Error('Google Drive package protocol metadata is invalid.')
+  }
+  assertSequence(value.sequence)
+  const expectedName = 'bmc-sync-v1-' + value.changeId +
+    (packageType === 'ack' ? '-ack' : '') + '.bmc'
+  if (value.name !== expectedName || !Number.isSafeInteger(value.size) ||
+      value.size < 1 || value.size > MAX_PACKAGE_BYTES ||
+      (value.createdTime !== undefined &&
+        (typeof value.createdTime !== 'string' || !Number.isFinite(Date.parse(value.createdTime))))) {
+    throw new Error('Google Drive package metadata failed validation.')
+  }
+  return { ...value, packageType }
+}
+
 export interface GoogleDriveSyncFolder {
   id: string
   name: string
@@ -325,7 +349,7 @@ export async function downloadGoogleDriveSyncPackage(input: {
   expectedRecipientDeviceId: string
   fetcher?: typeof fetch
 }): Promise<Buffer> {
-  const file = parsePackageMetadata(input.file)
+  const file = validateNormalizedPackageMetadata(input.file)
   assertUuid(input.expectedRecipientDeviceId, 'recipient identity')
   if (file.recipientDeviceId !== input.expectedRecipientDeviceId) {
     throw new Error('Google Drive package is not addressed to this device.')
