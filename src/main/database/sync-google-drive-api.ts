@@ -10,8 +10,11 @@ const MAX_PAGE_SIZE = 100
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,256}$/
 
+export type GoogleDriveSyncPackageType = 'change' | 'ack'
+
 export interface GoogleDriveSyncPackageMetadata {
   id: string
+  packageType: GoogleDriveSyncPackageType
   name: string
   size: number
   senderDeviceId: string
@@ -31,6 +34,7 @@ export interface GoogleDriveSyncPackageDescriptor {
   recipientDeviceId: string
   changeId: string
   sequence: number
+  packageType?: GoogleDriveSyncPackageType
 }
 
 function assertAccessToken(value: string): void {
@@ -103,12 +107,14 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   assertUuid(p.senderDeviceId as string, 'sender identity')
   assertUuid(p.recipientDeviceId as string, 'recipient identity')
   assertUuid(p.changeId as string, 'change identity')
-  if (p.protocolVersion !== '1' || typeof p.sequence !== 'string' || !/^[1-9][0-9]*$/.test(p.sequence)) {
+  const packageType = p.packageType === undefined ? 'change' : p.packageType
+  if ((packageType !== 'change' && packageType !== 'ack') || p.protocolVersion !== '1' || typeof p.sequence !== 'string' || !/^[1-9][0-9]*$/.test(p.sequence)) {
     throw new Error('Google Drive package protocol metadata is invalid.')
   }
   const sequence = Number(p.sequence)
   assertSequence(sequence)
-  if (typeof item.name !== 'string' || item.name !== 'bmc-sync-v1-' + p.changeId + '.bmc' ||
+  const expectedName = 'bmc-sync-v1-' + p.changeId + (packageType === 'ack' ? '-ack' : '') + '.bmc'
+  if (typeof item.name !== 'string' || item.name !== expectedName ||
       item.mimeType !== PACKAGE_MIME_TYPE || !Number.isSafeInteger(Number(item.size)) ||
       Number(item.size) < 1 || Number(item.size) > MAX_PACKAGE_BYTES ||
       (item.createdTime !== undefined && (typeof item.createdTime !== 'string' || !Number.isFinite(Date.parse(item.createdTime))))) {
@@ -116,6 +122,7 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   }
   return {
     id: item.id as string,
+    packageType,
     name: item.name,
     size: Number(item.size),
     senderDeviceId: p.senderDeviceId as string,
@@ -202,9 +209,11 @@ async function findExistingGoogleDriveSyncPackage(input: {
   fetcher: typeof fetch
 }): Promise<GoogleDriveSyncPackageMetadata | null> {
   const url = new URL(DRIVE_API + '/files')
+  const packageType = input.descriptor.packageType ?? 'change'
   const q = "'" + input.folderId + "' in parents and trashed = false" +
     " and appProperties has { key='changeId' and value='" + input.descriptor.changeId + "' }" +
-    " and appProperties has { key='senderDeviceId' and value='" + input.descriptor.senderDeviceId + "' }"
+    " and appProperties has { key='senderDeviceId' and value='" + input.descriptor.senderDeviceId + "' }" +
+    " and appProperties has { key='packageType' and value='" + packageType + "' }"
   url.searchParams.set('q', q)
   url.searchParams.set('pageSize', '10')
   url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,size,appProperties,createdTime)')
@@ -223,7 +232,8 @@ async function findExistingGoogleDriveSyncPackage(input: {
   }
   if (matches.length === 0) return null
   const existing = matches[0]
-  if (existing.senderDeviceId !== input.descriptor.senderDeviceId ||
+  if (existing.packageType !== (input.descriptor.packageType ?? 'change') ||
+      existing.senderDeviceId !== input.descriptor.senderDeviceId ||
       existing.recipientDeviceId !== input.descriptor.recipientDeviceId ||
       existing.changeId !== input.descriptor.changeId ||
       existing.sequence !== input.descriptor.sequence) {
@@ -262,13 +272,15 @@ export async function uploadGoogleDriveSyncPackage(input: {
     return existing
   }
   const boundary = 'bmc_' + randomBytes(18).toString('hex')
-  const name = 'bmc-sync-v1-' + input.descriptor.changeId + '.bmc'
+  const packageType = input.descriptor.packageType ?? 'change'
+  const name = 'bmc-sync-v1-' + input.descriptor.changeId + (packageType === 'ack' ? '-ack' : '') + '.bmc'
   const metadata = {
     name,
     mimeType: PACKAGE_MIME_TYPE,
     parents: [input.folderId],
     appProperties: {
       protocolVersion: '1',
+      packageType,
       senderDeviceId: input.descriptor.senderDeviceId,
       recipientDeviceId: input.descriptor.recipientDeviceId,
       changeId: input.descriptor.changeId,
@@ -291,7 +303,7 @@ export async function uploadGoogleDriveSyncPackage(input: {
     })
     await assertResponse(response, 'package upload')
     const result = parsePackageMetadata(await readJson<unknown>(response))
-    if (result.name !== name || result.senderDeviceId !== input.descriptor.senderDeviceId ||
+    if (result.packageType !== packageType || result.name !== name || result.senderDeviceId !== input.descriptor.senderDeviceId ||
         result.recipientDeviceId !== input.descriptor.recipientDeviceId ||
         result.changeId !== input.descriptor.changeId || result.sequence !== input.descriptor.sequence ||
         result.size !== input.encryptedPackage.byteLength) {
