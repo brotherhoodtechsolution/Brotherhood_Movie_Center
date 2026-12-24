@@ -1325,6 +1325,8 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   `)
   .get(year, year, year, year, year, year) as {
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     incomeCount: number
     totalExpenses: number
     expenseCount: number
