@@ -3,6 +3,11 @@ import {
   type LanFrameSignatureVerifier
 } from './sync-lan-protocol.ts'
 import type { IncomingSyncChange, SyncApplyResult } from './sync-incoming.ts'
+import { applyIncomingSyncChange } from './sync-incoming.ts'
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { verifyDeviceMessage } from './sync-device-key-storage.ts'
+import { getLanPeerTransportKeys } from './sync-lan-key-storage.ts'
 import type { GoogleDriveSyncPackageMetadata } from './sync-google-drive-api.ts'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -104,4 +109,30 @@ export function createGoogleDriveIncomingPackageProcessor(
       transportKey.fill(0)
     }
   }
+}
+
+/** Production adapter backed by this installation's approved peer keys and transactional SQLite inbox. */
+export function createDatabaseGoogleDriveIncomingPackageProcessor(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  storageDirectory: string,
+  platform: NodeJS.Platform = process.platform
+): ReturnType<typeof createGoogleDriveIncomingPackageProcessor> {
+  const local = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!local?.setting_value) throw new Error('Local sync device identity is missing.')
+
+  return createGoogleDriveIncomingPackageProcessor({
+    localDeviceId: local.setting_value,
+    loadIncomingKey: async (senderDeviceId) => {
+      const keys = await getLanPeerTransportKeys(
+        db, safeStorage, storageDirectory, senderDeviceId, platform
+      )
+      return keys.incomingKey
+    },
+    verifySignature: (deviceId, message, signature) =>
+      verifyDeviceMessage(db, deviceId, message, signature),
+    applyChange: (change) => applyIncomingSyncChange(db, change)
+  })
 }
