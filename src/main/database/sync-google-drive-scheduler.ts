@@ -5,6 +5,16 @@ import { deliverNextGoogleDriveSyncChange } from './sync-google-drive-delivery.t
 const DEFAULT_INTERVAL_MS = 60_000
 const MAX_PEERS_PER_CYCLE = 50
 
+export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
+  const configured = db.prepare(`
+    SELECT COUNT(*) AS configured
+    FROM app_settings
+    WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
+      AND length(setting_value) > 0
+  `).get() as { configured: number } | undefined
+  return configured?.configured === 2
+}
+
 export interface GoogleDriveSyncScheduler {
   start(): void
   stop(): Promise<void>
@@ -35,13 +45,7 @@ export function createGoogleDriveSyncScheduler(input: {
   const runNow = async (): Promise<void> => {
     if (activeRun) return activeRun
     const task = (async () => {
-      const connected = input.db.prepare(`
-        SELECT COUNT(*) AS configured
-        FROM app_settings
-        WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
-          AND length(setting_value) > 0
-      `).get() as { configured: number } | undefined
-      if (!connected || connected.configured !== 2) return
+      if (!isGoogleDriveSyncConfigured(input.db)) return
 
       const local = input.db.prepare(
         "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
