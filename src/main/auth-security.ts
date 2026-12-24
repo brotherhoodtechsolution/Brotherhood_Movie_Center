@@ -65,3 +65,50 @@ export function assertCanUpdateUser(input: {
     throw new Error('The last active administrator cannot be removed or downgraded')
   }
 }
+
+export class LoginAttemptLimiter {
+  private readonly attempts = new Map<string, number[]>()
+
+  constructor(
+    private readonly maxAttempts = 10,
+    private readonly windowMs = 15 * 60 * 1000,
+    private readonly maxTrackedAccounts = 1000,
+    private readonly now: () => number = Date.now
+  ) {
+    if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
+      !Number.isSafeInteger(windowMs) || windowMs < 1 ||
+      !Number.isSafeInteger(maxTrackedAccounts) || maxTrackedAccounts < 1) {
+      throw new Error('Invalid login attempt limiter configuration')
+    }
+  }
+
+  private recentAttempts(accountKey: string): number[] {
+    const cutoff = this.now() - this.windowMs
+    const recent = (this.attempts.get(accountKey) ?? []).filter((time) => time > cutoff)
+    this.attempts.delete(accountKey)
+    if (recent.length) this.attempts.set(accountKey, recent)
+    return recent
+  }
+
+  assertAllowed(accountKey: string): void {
+    if (this.recentAttempts(accountKey).length >= this.maxAttempts) {
+      throw new Error('Too many sign-in attempts. Please wait 15 minutes and try again.')
+    }
+  }
+
+  recordFailure(accountKey: string): void {
+    const recent = this.recentAttempts(accountKey)
+    recent.push(this.now())
+    this.attempts.delete(accountKey)
+    this.attempts.set(accountKey, recent)
+    while (this.attempts.size > this.maxTrackedAccounts) {
+      const oldest = this.attempts.keys().next().value
+      if (oldest === undefined) break
+      this.attempts.delete(oldest)
+    }
+  }
+
+  reset(accountKey: string): void {
+    this.attempts.delete(accountKey)
+  }
+}
