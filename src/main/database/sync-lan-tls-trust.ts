@@ -164,3 +164,40 @@ export function listActiveLanTlsCaTrust(
     }
   })
 }
+
+/**
+ * Authorizes a presented TLS client leaf against an administrator-approved
+ * CA, its paired device identity, and the active credential recorded at
+ * approval time. Any malformed certificate or registry error rejects access.
+ */
+export function authorizeLanTlsPeerCertificate(
+  db: Database.Database,
+  peerCertificate: { raw?: Buffer },
+  now = Date.now()
+): boolean {
+  try {
+    if (!peerCertificate || !Buffer.isBuffer(peerCertificate.raw) ||
+        peerCertificate.raw.length === 0 || peerCertificate.raw.length > 64 * 1024 ||
+        !Number.isFinite(now)) return false
+
+    const leaf = new X509Certificate(peerCertificate.raw)
+    if (leaf.ca || !leaf.subject.startsWith('CN=Brotherhood Movie Center client ')) return false
+
+    const deviceId = leaf.subject.slice('CN=Brotherhood Movie Center client '.length)
+    if (!DEVICE_ID_PATTERN.test(deviceId) ||
+        leaf.subject !== `CN=Brotherhood Movie Center client ${deviceId}`) return false
+
+    const validFrom = Date.parse(leaf.validFrom)
+    const validTo = Date.parse(leaf.validTo)
+    if (!Number.isFinite(validFrom) || !Number.isFinite(validTo) ||
+        validFrom >= validTo || now < validFrom || now > validTo ||
+        !leaf.keyUsage?.includes('1.3.6.1.5.5.7.3.2')) return false
+
+    const trusted = listActiveLanTlsCaTrust(db, now).find((item) => item.deviceId === deviceId)
+    if (!trusted) return false
+    const ca = new X509Certificate(trusted.certificatePem)
+    return leaf.issuer === ca.subject && leaf.verify(ca.publicKey)
+  } catch {
+    return false
+  }
+}
