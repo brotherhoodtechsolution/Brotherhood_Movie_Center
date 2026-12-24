@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { SyncEntityType, SyncOperation, IncomingSyncChange } from './sync-incoming.ts'
 
-export interface OutgoingSyncChange extends IncomingSyncChange {}
+export type OutgoingSyncChange = IncomingSyncChange
 export interface SyncDeliveryOptions { now?: Date; leaseMs?: number }
 export interface SyncDeliveryFailureOptions { now?: Date; retryDelayMs?: number }
 
@@ -114,6 +114,25 @@ export function markSyncPeerBootstrapReady(db: Database.Database, peerDeviceId: 
     if (!syncState || syncState.sync_status !== 'idle') {
       throw new Error('Peer bootstrap cannot be finalized before its approval and recovery review are complete.')
     }
+    const local = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
+    const counter = db.prepare(
+      'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+    ).get(local.setting_value) as { next_sequence: number } | undefined
+    if (!counter || baselineSequence > counter.next_sequence) {
+      throw new Error('Bootstrap sequence is ahead of this computer’s committed change history.')
+    }
+    const expectedCatchUpEvents = counter.next_sequence - baselineSequence
+    const availableCatchUpEvents = db.prepare(`
+      SELECT COUNT(*) AS count FROM sync_queue
+      WHERE device_id = ? AND origin_device_id = ? AND device_sequence > ?
+    `).get(local.setting_value, local.setting_value, baselineSequence) as { count: number }
+    if (availableCatchUpEvents.count !== expectedCatchUpEvents) {
+      throw new Error('The outgoing change history is incomplete after the bootstrap baseline; synchronization is paused for review.')
+    }
+
     db.prepare('INSERT OR IGNORE INTO sync_peer_delivery_state(peer_device_id) VALUES (?)').run(peerDeviceId)
     const current = db.prepare(
       'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
