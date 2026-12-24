@@ -93,6 +93,35 @@ test('Google Drive package listing scopes results to the selected folder and rec
   assert.equal(page.files[0].sequence, 7)
 })
 
+
+test('Google Drive package listing filters by sender and follows page tokens', async () => {
+  const requested: URL[] = []
+  const page = await listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient, senderDeviceId: sender,
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      requested.push(url)
+      if (requested.length === 1) return jsonResponse({ files: [driveFile()], nextPageToken: 'next-page-token' })
+      return jsonResponse({ files: [{ ...driveFile(), id: 'drive_file_987654321' }] })
+    }
+  })
+  assert.equal(requested.length, 1)
+  assert.match(requested[0].searchParams.get('q') ?? '', new RegExp(sender))
+  assert.equal(page.nextPageToken, 'next-page-token')
+  const second = await listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient, senderDeviceId: sender,
+    pageToken: page.nextPageToken,
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      requested.push(url)
+      return jsonResponse({ files: [{ ...driveFile(), id: 'drive_file_987654321' }] })
+    }
+  })
+  assert.equal(requested.length, 2)
+  assert.equal(requested[1].searchParams.get('pageToken'), 'next-page-token')
+  assert.equal(second.files[0].id, 'drive_file_987654321')
+})
+
 test('Google Drive package metadata requires the filename to match its change identity', async () => {
   await assert.rejects(listGoogleDriveSyncPackages({
     accessToken, folderId, recipientDeviceId: recipient,
