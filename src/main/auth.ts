@@ -15,6 +15,7 @@ import { listLanPeerEndpoints, saveLanPeerEndpoint } from './database/sync-lan-p
 import { deliverNextLanSyncChange } from './database/sync-lan-https-client'
 import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coordinator'
 import { authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
+import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -151,6 +152,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const authorization = await authorizeGoogleDriveFolder((url) => shell.openExternal(url))
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
+    await verifyGoogleDriveSyncFolder({ accessToken: authorization.tokens.accessToken, folderId: authorization.folderId })
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken!)
     try {
       const save = db.transaction(() => {
