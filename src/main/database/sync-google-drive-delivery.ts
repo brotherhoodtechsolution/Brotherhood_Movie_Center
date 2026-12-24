@@ -11,6 +11,7 @@ import {
 import {
   listGoogleDriveSyncPackages,
   downloadGoogleDriveSyncPackage,
+  deleteGoogleDriveSyncPackage,
   uploadGoogleDriveSyncPackage,
   type GoogleDriveSyncPackageMetadata
 } from './sync-google-drive-api.ts'
@@ -108,6 +109,12 @@ async function processIncomingChangePackages(input: {
       } finally {
         receipt.encryptedPackage.fill(0)
       }
+      await deleteGoogleDriveSyncPackage({
+        accessToken: input.accessToken,
+        file,
+        expectedRecipientDeviceId: input.localDeviceId,
+        fetcher: input.fetcher
+      })
       processed += 1
     } finally {
       bytes?.fill(0)
@@ -192,6 +199,12 @@ export async function deliverNextGoogleDriveSyncChange(
           platform
         })
         acknowledgeSyncDelivery(db, peerDeviceId, change.changeId)
+        await deleteGoogleDriveSyncPackage({
+          accessToken,
+          file: receiptFile,
+          expectedRecipientDeviceId: localDeviceId,
+          fetcher
+        })
         if (receipt.status === 'conflict') {
           db.prepare("UPDATE sync_state SET sync_status = 'conflict' WHERE device_id = ?")
             .run(peerDeviceId)
