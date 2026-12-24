@@ -6,7 +6,8 @@ import { createLanSyncFrame } from './sync-lan-protocol.ts'
 import {
   claimNextSyncDelivery,
   acknowledgeSyncDelivery,
-  failSyncDelivery
+  failSyncDelivery,
+  deferSyncDeliveryUntilAcknowledgement
 } from './sync-delivery.ts'
 import {
   listGoogleDriveSyncPackages,
@@ -288,9 +289,9 @@ export async function deliverNextGoogleDriveSyncChange(
       payload?.fill(0)
     }
 
-    failSyncDelivery(db, peerDeviceId, change.changeId,
-      'Package uploaded to Google Drive; waiting for the recipient acknowledgement.',
-      { retryDelayMs: WAIT_FOR_ACK_RETRY_MS })
+    deferSyncDeliveryUntilAcknowledgement(
+      db, peerDeviceId, change.changeId, WAIT_FOR_ACK_RETRY_MS
+    )
     return { status: 'uploaded', peerDeviceId, changeId: change.changeId, incomingProcessed }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization failure.'
