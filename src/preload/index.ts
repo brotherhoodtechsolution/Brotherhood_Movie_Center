@@ -16,6 +16,7 @@ const api = {
   logout: () => ipcRenderer.invoke('auth:logout'),
   changePassword: (data: { currentPassword: string; newPassword: string }) => ipcRenderer.invoke('auth:change-password', data),
   getLanListenerStatus: () => ipcRenderer.invoke('sync-lan-listener:status'),
+  getLanListenerSettings: () => ipcRenderer.invoke('sync-lan-listener:settings'),
   startLanListener: (data: { interfaceName: string; address: string; port: number }) => ipcRenderer.invoke('sync-lan-listener:start', data),
   stopLanListener: () => ipcRenderer.invoke('sync-lan-listener:stop'),
   getSyncDevices: () => ipcRenderer.invoke('sync-devices:list'),
