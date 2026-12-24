@@ -126,3 +126,15 @@ Keep user accounts, password hashes, active sessions, device secrets, machine-lo
 ## Audit conclusion
 
 The repository has reusable synchronization primitives and meaningful automated unit/integration tests. The remaining work is to connect them into complete, durable transport workflows, then add operator-facing recovery and end-to-end verification. The application must not be represented as supporting live multi-device internet/LAN synchronization until those acceptance tests pass.
+
+
+## LAN transport progress update
+
+The following Phase 3 building blocks are now implemented on the feature branch:
+
+- The mutual-TLS HTTPS server adapter composes the selected-IP server certificate, currently approved peer CA bundle, live database-backed client certificate authorization, and durable incoming frame processor. It prepares options only and does not start a listener.
+- The outbound HTTPS client claims one ordered outbox event, creates a signed/encrypted frame using the peer-specific directional key, connects only to an explicitly configured private IPv4 endpoint, pins the peer CA, validates the server device identity and IP SAN, and persists an acknowledgement only when the receiver returns the exact change ID.
+- Outbound network/protocol failures use the existing durable retry schedule. Duplicate receiver application remains safe through the durable inbox and duplicate acknowledgement path.
+- Automated coverage now includes the database-backed server adapter and private endpoint validation. The latest code validation completed with 117 tests passing, zero failures, lint, type-check, and application build successful.
+
+**Still outstanding:** no lifecycle/scheduler wires the sender or listener into the running application; no LAN listener is enabled; peer endpoint settings and approval/revocation workflows are not complete in the administrator UI; internet transport is not yet integrated with this sender; and two-computer acceptance tests have not been performed. The app must not yet be described as providing operational live LAN or internet synchronization.
