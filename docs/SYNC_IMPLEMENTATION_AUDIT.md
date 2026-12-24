@@ -219,7 +219,7 @@ This section supersedes earlier status statements in this audit that predate the
 - **LAN transport:** explicit administrator-controlled listener startup, peer endpoint storage, mutual-TLS delivery, and a manual bounded send action are implemented. It is not an automatic background LAN sync service.
 - **Not yet implemented:** Google Drive bootstrap snapshot transfer; authenticated delivery of the snapshot encryption key; resumable large-file transfer; a durable bootstrap-import/review acknowledgement; business-logo asset transfer; full conflict-resolution/recovery workflows; and real two-computer acceptance testing over both transports.
 - **Safety invariant:** a newly paired device remains ineligible for normal change delivery until it has imported the exact authenticated bootstrap, completed administrator review, and the source has recorded a verified bootstrap-ready state. A Drive upload alone must never satisfy this condition.
-- **Validation at this audit point:** CI validation for commit `40323428bf1ab3fbf99d2154e0d71d33d1185895` passed lint, unit tests, type-check, and application build. The Windows packaging job was still running when checked; do not treat packaging as passed until its job reports success.
+- **Validation at this audit point:** GitHub Actions run `51660386604` completed successfully for commit `3725486611efb49d0f21052de6185a5b11291ba4`. Both the validation job (lint, unit tests, type-check, application build) and Windows packaging job (installer build and artifact upload) passed. The workflow uploaded the `brotherhood-movie-center-windows-installer` artifact. This is CI verification, not a real two-computer synchronization acceptance test.
 
 
 ## Bootstrap key-handoff primitive — 2026-12-24
@@ -228,4 +228,4 @@ The feature branch now includes `sync-bootstrap-key-handoff.ts` and focused test
 
 **Integration is not complete:** this is a tested cryptographic primitive only. No production caller currently obtains the approved pairing secret, creates/transmits the envelope, unwraps it on the receiving computer, or coordinates it with a Drive/LAN bootstrap transfer. It must not be described as an operational key handoff or bootstrap transport.
 
-The latest commit's GitHub Actions validation job has passed lint, unit tests, type-check, and application build. The Windows installer packaging job remains in progress; its result is not yet known.
+GitHub Actions run `51660386604` for commit `3725486611efb49d0f21052de6185a5b11291ba4` completed successfully: lint, unit tests, type-check, application build, Windows installer build, and artifact upload all passed. The Windows installer artifact is available from the run. This does not validate bootstrap transfer or two-computer operation.
