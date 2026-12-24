@@ -16,6 +16,7 @@ import { deliverNextLanSyncChange } from './database/sync-lan-https-client'
 import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coordinator'
 import { authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
+import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -175,6 +176,40 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       encryptedRefreshToken.fill(0)
     }
     return { success: true, connected: true }
+  })
+
+  registerSecureIpcHandler('sync-google-drive:run', async () => {
+    const actor = requireRole('admin')
+    const local = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
+    const peers = db.prepare(`
+      SELECT d.id
+      FROM devices d
+      JOIN sync_peer_delivery_state state ON state.peer_device_id = d.id
+      JOIN sync_state peer_state ON peer_state.device_id = d.id
+      WHERE d.status = 'active' AND state.bootstrap_status = 'ready'
+        AND d.id <> ?
+      ORDER BY d.id
+      LIMIT 50
+    `).all(local.setting_value) as { id: string }[]
+    const results = []
+    for (const peer of peers) {
+      results.push(await deliverNextGoogleDriveSyncChange(
+        db, options.safeStorage, options.syncStorageDirectory, peer.id
+      ))
+    }
+    const summary = {
+      peerCount: results.length,
+      uploadedCount: results.filter((item) => item.status === 'uploaded').length,
+      acknowledgedCount: results.filter((item) => item.status === 'acknowledged').length,
+      failedCount: results.filter((item) => item.status === 'failed').length,
+      incomingProcessedCount: results.reduce((sum, item) => sum + item.incomingProcessed, 0)
+    }
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
+      .run(actor.id, JSON.stringify(summary))
+    return { ...summary, results }
   })
 
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
