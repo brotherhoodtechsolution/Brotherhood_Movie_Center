@@ -18,7 +18,9 @@ import { openingPaidBalanceMigration } from '../src/main/database/migrations/010
 import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
 import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
 import { manualOrdersMigration } from '../src/main/database/migrations/013_manual_orders.ts'
+import { syncPeerDeliveryMigration } from '../src/main/database/migrations/015_sync_peer_delivery.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
+import { acknowledgeSyncDelivery, claimNextSyncDelivery, failSyncDelivery, markSyncPeerBootstrapReady } from '../src/main/database/sync-delivery.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
@@ -52,7 +54,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -2256,3 +2258,90 @@ test('manual orders require valid customer details and record acceptance identit
   }
 })
 
+
+test('outgoing sync delivery waits for approved bootstrap, retries safely, and acknowledges in sequence', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    registerSyncPeer(db, peerId)
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 1)').run()
+    const queued = db.prepare("SELECT id, device_sequence FROM sync_queue WHERE entity_type = 'business_day'").get() as { id: string; device_sequence: number }
+
+    assert.throws(
+      () => claimNextSyncDelivery(db, peerId),
+      /approved initial bootstrap/
+    )
+    markSyncPeerBootstrapReady(db, peerId, 0)
+
+    const now = new Date()
+    const first = claimNextSyncDelivery(db, peerId, { now })
+    assert.ok(first)
+    assert.equal(first.changeId, queued.id)
+    assert.equal(first.deviceSequence, 1)
+    assert.equal(first.entityType, 'business_day')
+    assert.equal(first.payload.ethiopianYear, 2022)
+
+    assert.equal(failSyncDelivery(db, peerId, first.changeId, 'temporary network failure', { now, retryDelayMs: 1000 }), 1000)
+    assert.equal(claimNextSyncDelivery(db, peerId, { now }), null)
+
+    const retried = claimNextSyncDelivery(db, peerId, { now: new Date(now.getTime() + 1001) })
+    assert.ok(retried)
+    assert.equal(retried.changeId, first.changeId)
+    const attempts = db.prepare(
+      'SELECT attempt_count FROM sync_deliveries WHERE peer_device_id = ? AND change_id = ?'
+    ).get(peerId, first.changeId) as { attempt_count: number }
+    assert.equal(attempts.attempt_count, 2)
+
+    acknowledgeSyncDelivery(db, peerId, retried.changeId)
+    acknowledgeSyncDelivery(db, peerId, retried.changeId)
+    assert.equal(claimNextSyncDelivery(db, peerId, { now: new Date(now.getTime() + 2000) }), null)
+    const delivery = db.prepare(
+      'SELECT delivery_status FROM sync_deliveries WHERE peer_device_id = ? AND change_id = ?'
+    ).get(peerId, first.changeId) as { delivery_status: string }
+    const queue = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(first.changeId) as { sync_status: string }
+    assert.equal(delivery.delivery_status, 'acknowledged')
+    assert.equal(queue.sync_status, 'synced')
+  } finally {
+    db.close()
+  }
+})
+
+test('outgoing sync delivery respects bootstrap baselines and waits for every ready peer', () => {
+  const db = createDatabase()
+  try {
+    const peerA = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const peerB = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    registerSyncPeer(db, peerA)
+    registerSyncPeer(db, peerB)
+
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 1)').run()
+    const baselineEvent = db.prepare("SELECT id FROM sync_queue WHERE entity_type = 'business_day'").get() as { id: string }
+    markSyncPeerBootstrapReady(db, peerA, 1)
+    markSyncPeerBootstrapReady(db, peerB, 1)
+
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 2)').run()
+    const laterEvent = db.prepare("SELECT id, device_sequence FROM sync_queue WHERE entity_type = 'business_day' ORDER BY device_sequence DESC LIMIT 1").get() as { id: string; device_sequence: number }
+    const now = new Date()
+
+    const firstA = claimNextSyncDelivery(db, peerA, { now })
+    assert.ok(firstA)
+    assert.equal(firstA.changeId, laterEvent.id)
+    assert.equal(firstA.deviceSequence, 2)
+    acknowledgeSyncDelivery(db, peerA, firstA.changeId)
+
+    const afterA = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(laterEvent.id) as { sync_status: string }
+    assert.equal(afterA.sync_status, 'pending')
+
+    const firstB = claimNextSyncDelivery(db, peerB, { now })
+    assert.ok(firstB)
+    assert.equal(firstB.changeId, laterEvent.id)
+    acknowledgeSyncDelivery(db, peerB, firstB.changeId)
+
+    const afterBoth = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(laterEvent.id) as { sync_status: string }
+    assert.equal(afterBoth.sync_status, 'synced')
+    const skipped = db.prepare('SELECT COUNT(*) AS count FROM sync_deliveries WHERE change_id = ?').get(baselineEvent.id) as { count: number }
+    assert.equal(skipped.count, 0)
+  } finally {
+    db.close()
+  }
+})
