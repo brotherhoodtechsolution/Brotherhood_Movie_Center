@@ -27,7 +27,20 @@ interface BrotherHoodAPI {
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
   getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean }>
   connectGoogleDriveSync: () => Promise<{ success: true; connected: true }>
-  disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>
+  disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
+  runGoogleDriveSync: () => Promise<{
+    peerCount: number
+    uploadedCount: number
+    acknowledgedCount: number
+    failedCount: number
+    incomingProcessedCount: number
+    results: Array<
+      | { status: 'idle'; peerDeviceId: string; incomingProcessed: number }
+      | { status: 'uploaded'; peerDeviceId: string; changeId: string; incomingProcessed: number }
+      | { status: 'acknowledged'; peerDeviceId: string; changeId: string; acknowledgement: 'applied' | 'duplicate' | 'conflict'; incomingProcessed: number }
+      | { status: 'failed'; peerDeviceId: string; changeId: string | null; error: string; incomingProcessed: number }
+    >
+  }>
   getLanListenerStatus: () => Promise<
     | { state: 'stopped' }
     | { state: 'starting' }
