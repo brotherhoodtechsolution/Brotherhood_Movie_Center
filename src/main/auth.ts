@@ -419,7 +419,8 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       } catch (stopError) {
         throw new Error(
           'The listener started, but its settings could not be saved and the listener could not be stopped. ' +
-          (stopError instanceof Error ? stopError.message : 'Unknown shutdown error')
+          (stopError instanceof Error ? stopError.message : 'Unknown shutdown error'),
+          { cause: stopError }
         )
       }
       throw error
