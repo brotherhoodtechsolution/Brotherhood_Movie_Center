@@ -2017,8 +2017,8 @@ test('pairing session managers complete a two-computer exchange and register bot
       /until this peer is approved/
     )
 
-    approvePairedDevice(receiverDb, acknowledged.registration.credentialId, receiverAdmin)
-    approvePairedDevice(sourceDb, receiverRegistration.credentialId, sourceAdmin)
+    approvePairedDevice(receiverDb, receiverRegistration.credentialId, receiverAdmin)
+    approvePairedDevice(sourceDb, acknowledged.registration.credentialId, sourceAdmin)
     const receiverSecret = await getApprovedBootstrapPairingSecret(receiverDb, storage, sourceIdentity.deviceId)
     const sourceSecret = await getApprovedBootstrapPairingSecret(sourceDb, storage, receiverIdentity.deviceId)
     try {
