@@ -169,3 +169,17 @@ Certificate issuance and encrypted storage are implemented with `@peculiar/x509`
 `sync-lan-delivery-coordinator.ts` now provides an explicitly invoked, single-flight bounded cycle over a caller-supplied list of peer UUIDs and private IPv4 endpoints. It processes each peer serially, stops on idle or the first failed delivery, rejects duplicate peers and invalid endpoints, and caps a run at 20 changes per peer. It contains no timer, startup hook, discovery, endpoint defaults, or automatic network activity. The caller must supply the approved peer list and invoke a cycle deliberately.
 
 This coordinator is orchestration groundwork only. It is not registered in application startup, is not scheduled, and does not enable the HTTPS listener. Administrator-controlled peer endpoint persistence/UI, listener start/stop controls, and two-computer acceptance tests remain required.
+
+
+## Explicit listener lifecycle controller
+
+`sync-lan-listener-controller.ts` adds a main-process lifecycle primitive for the eventual administrator-controlled listener:
+
+- The listener remains stopped until a caller explicitly invokes `start()`; the controller has no startup hook, timer, or automatic retry.
+- A single server instance is allowed. Concurrent start/stop operations are rejected.
+- Listener configuration is prepared at start time, so current device and peer trust checks are re-evaluated rather than relying on stale prepared settings.
+- A failed preparation or bind returns the controller to the stopped state.
+- A failed close retains the server handle and reports the listener as running, allowing a deliberate stop retry instead of falsely reporting that the socket is closed.
+- Unit tests cover explicit start/stop, duplicate starts, failed preparation/bind, close retry, and overlapping lifecycle operations.
+
+**Current boundary:** this controller is not yet connected to IPC, an administrator settings screen, or application startup. No socket is started by merely importing or constructing it. Endpoint persistence, administrator authorization, visible listener status, and real two-computer acceptance tests are still required before enabling LAN transport.
