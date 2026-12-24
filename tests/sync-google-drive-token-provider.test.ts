@@ -6,11 +6,17 @@ import type { SecureStorageAdapter } from '../src/main/database/sync-device-key-
 const encrypted = Buffer.from('encrypted-refresh-token')
 const refreshToken = 'refresh_token_value_long_enough_for_google_oauth'
 
-function setup(options: { backend?: string; platform?: NodeJS.Platform; shouldReEncrypt?: boolean } = {}) {
+function setup(
+  options: { backend?: string; platform?: NodeJS.Platform; shouldReEncrypt?: boolean } = {}
+): {
+  db: import('better-sqlite3').Database
+  safeStorage: SecureStorageAdapter
+  getUpdated: () => string
+} {
   const settings = new Map<string, string>([['google_drive_refresh_token_encrypted', encrypted.toString('base64')]])
   let updated = ''
   const db = {
-    prepare: (sql: string) => ({
+    prepare: () => ({
       get: () => ({ setting_value: settings.get('google_drive_refresh_token_encrypted') }),
       run: (value: string) => { updated = value; settings.set('google_drive_refresh_token_encrypted', value) }
     })
