@@ -154,3 +154,9 @@ These components remain deliberately unconnected to application startup and admi
 ## LAN listener application integration status
 
 The mutual-TLS LAN listener now has an explicit administrator-only start/stop/status path in Settings. The administrator supplies a specific interface name, private IPv4 address, and port; the main process rebuilds server TLS/trust configuration from current approved peer records and binds only to that selected address. Listener actions are audit-logged. The interface name, private IPv4 address, and port are saved in `app_settings` only after a successful listener start and restored to the settings form on later launches. The listener never starts automatically, and discovery remains disabled. This is only the inbound LAN endpoint: it does not by itself establish internet/cloud sync, connect peers, or complete end-to-end multi-computer acceptance. Operational connection diagnostics and real-network acceptance tests remain outstanding.
+
+## LAN peer endpoint persistence foundation
+
+The feature branch now includes migration 016, which stores one explicit IPv4 address and port per peer in `sync_lan_peer_endpoints`. The database helper validates private IPv4/port policy and permits saving only when the peer is active, out of recovery, bootstrap-ready, and has an active approved TLS CA tied to an active device credential. Endpoint changes are transactionally audit-logged. Endpoint listing rechecks peer, bootstrap, and trust state on every read, so revoked or deactivated peers are not returned. Focused tests cover persistence, replacement, invalid/public endpoints, missing bootstrap/trust, revocation filtering, and audit rollback.
+
+This is a storage and validation foundation only. It is not yet connected to administrator IPC/UI or the LAN delivery coordinator, and it does not start network activity.
