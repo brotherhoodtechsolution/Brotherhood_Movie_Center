@@ -208,3 +208,15 @@ The feature branch now includes a first end-user connection flow:
 The selected folder ID is stored as a non-secret setting. Disconnect removes the local encrypted refresh token and folder selection. OAuth tokens are not returned to the renderer and are not written to logs.
 
 **Important limitation:** this milestone only connects the Google account and records the selected folder. It does not yet upload/download sync packages, refresh tokens for background jobs, coordinate cloud acknowledgements, or run cloud synchronization. LAN remains a separate manual transport. A real Google account authorization test and two-computer test are still required.
+
+
+## Current branch status correction — 2026-12-24
+
+This section supersedes earlier status statements in this audit that predate the latest transport work.
+
+- **Local protocol/bootstrap:** the local snapshot exporter/importer, AES-256-GCM package codec, receiver-empty checks, one-time manifest, receiver identity preservation, and `bootstrap_review_required` gate are implemented and covered by tests. The package codec does not transmit or persist its encryption key.
+- **Google Drive change transport:** desktop OAuth/Picker, OS-protected refresh-token storage, bounded 4 MiB change/ack package APIs, signed/encrypted change and acknowledgement frames, durable receipt handling, cleanup, and a 60-second in-process scheduler are implemented. The scheduler runs only while the app is open and only delivers to peers that have completed bootstrap/review. Upload acceptance is not treated as delivery.
+- **LAN transport:** explicit administrator-controlled listener startup, peer endpoint storage, mutual-TLS delivery, and a manual bounded send action are implemented. It is not an automatic background LAN sync service.
+- **Not yet implemented:** Google Drive bootstrap snapshot transfer; authenticated delivery of the snapshot encryption key; resumable large-file transfer; a durable bootstrap-import/review acknowledgement; business-logo asset transfer; full conflict-resolution/recovery workflows; and real two-computer acceptance testing over both transports.
+- **Safety invariant:** a newly paired device remains ineligible for normal change delivery until it has imported the exact authenticated bootstrap, completed administrator review, and the source has recorded a verified bootstrap-ready state. A Drive upload alone must never satisfy this condition.
+- **Validation at this audit point:** CI validation for commit `40323428bf1ab3fbf99d2154e0d71d33d1185895` passed lint, unit tests, type-check, and application build. The Windows packaging job was still running when checked; do not treat packaging as passed until its job reports success.
