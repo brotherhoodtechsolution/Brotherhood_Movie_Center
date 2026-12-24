@@ -152,9 +152,16 @@ const [lanError, setLanError] = useState('')
   useEffect(() => {
     if (activeSection !== 'LAN Network') return
     let active = true
-    window.api.getLanListenerStatus()
-      .then((status) => { if (active) { setLanStatus(status); setLanError('') } })
-      .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener status.') })
+    Promise.all([window.api.getLanListenerStatus(), window.api.getLanListenerSettings()])
+      .then(([status, settings]) => {
+        if (!active) return
+        setLanStatus(status)
+        setLanInterfaceName(settings.interfaceName)
+        setLanAddress(settings.address)
+        setLanPort(String(settings.port))
+        setLanError('')
+      })
+      .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener settings.') })
       .finally(() => { if (active) setLanLoading(false) })
     return () => { active = false }
   }, [activeSection])
@@ -427,8 +434,16 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   const handleRefreshLanStatus = async (): Promise<void> => {
     setLanLoading(true)
     setLanError('')
-    try { setLanStatus(await window.api.getLanListenerStatus()) }
-    catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener status.') }
+    try {
+      const [status, settings] = await Promise.all([
+        window.api.getLanListenerStatus(),
+        window.api.getLanListenerSettings()
+      ])
+      setLanStatus(status)
+      setLanInterfaceName(settings.interfaceName)
+      setLanAddress(settings.address)
+      setLanPort(String(settings.port))
+    } catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener settings.') }
     finally { setLanLoading(false) }
   }
 
@@ -437,7 +452,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try {
       const result = await window.api.startLanListener({ interfaceName: lanInterfaceName, address: lanAddress, port: Number(lanPort) })
       setLanStatus({ state: 'running', address: result.address, port: result.port })
-      setLanMessage('The LAN listener is running on the selected interface.')
+      setLanMessage('The LAN listener is running. Its endpoint settings have been saved for the next launch.')
     } catch (error) {
       setLanError(error instanceof Error ? error.message : 'Could not start the LAN listener.')
       try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
@@ -1064,7 +1079,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <label>Private IPv4 address<input value={lanAddress} onChange={(event) => setLanAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.20" disabled={lanBusy || lanStatus.state === 'running'} /></label>
         <label>Port<input type="number" min={1024} max={65535} step={1} value={lanPort} onChange={(event) => setLanPort(event.target.value)} disabled={lanBusy || lanStatus.state === 'running'} /></label>
       </div>
-      <p>Endpoint values are entered each time and are not saved between launches. Automatic listener startup and network discovery remain disabled.</p>
+      <p>Endpoint settings are saved only after the listener starts successfully. They are restored when this page opens, but the listener never starts automatically; an administrator must start it manually after each application launch. Network discovery remains disabled.</p>
     </div>
     <div className="documents-save-actions">
       <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>
