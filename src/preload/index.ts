@@ -19,6 +19,7 @@ const api = {
   getLanListenerSettings: () => ipcRenderer.invoke('sync-lan-listener:settings'),
   getLanPeerEndpoints: () => ipcRenderer.invoke('sync-lan-peer-endpoints:list'),
   saveLanPeerEndpoint: (data: { peerDeviceId: string; address: string; port: number }) => ipcRenderer.invoke('sync-lan-peer-endpoints:save', data),
+  runLanDelivery: (data?: { maxChangesPerPeer?: number }) => ipcRenderer.invoke('sync-lan-delivery:run', data),
   startLanListener: (data: { interfaceName: string; address: string; port: number }) => ipcRenderer.invoke('sync-lan-listener:start', data),
   stopLanListener: () => ipcRenderer.invoke('sync-lan-listener:stop'),
   getSyncDevices: () => ipcRenderer.invoke('sync-devices:list'),

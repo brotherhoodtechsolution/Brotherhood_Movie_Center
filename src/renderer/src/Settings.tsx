@@ -137,6 +137,8 @@ const [lanPeerDeviceId, setLanPeerDeviceId] = useState('')
 const [lanPeerAddress, setLanPeerAddress] = useState('')
 const [lanPeerPort, setLanPeerPort] = useState('8765')
 const [lanPeerSaving, setLanPeerSaving] = useState(false)
+const [lanDeliveryBusy, setLanDeliveryBusy] = useState(false)
+const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
 
 
   useEffect(() => {
@@ -482,6 +484,20 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setLanError(error instanceof Error ? error.message : 'Could not save the peer LAN endpoint.')
     } finally {
       setLanPeerSaving(false)
+    }
+  }
+
+  const handleRunLanDelivery = async (): Promise<void> => {
+    setLanDeliveryBusy(true)
+    setLanError('')
+    setLanDeliveryMessage('')
+    try {
+      const result = await window.api.runLanDelivery({ maxChangesPerPeer: 5 })
+      setLanDeliveryMessage(`LAN delivery finished: ${result.deliveredCount} change(s) acknowledged; ${result.failedCount} failed across ${result.peers.length} peer(s).`)
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not run LAN delivery.')
+    } finally {
+      setLanDeliveryBusy(false)
     }
   }
 
@@ -1144,6 +1160,9 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
           </div>
         ))}
       </div>
+      <p>Sending is manual. Each run attempts up to five queued changes per saved peer; the receiving computer must have its LAN listener running. No background schedule or network discovery is used.</p>
+      <button className="profile-save-button" type="button" onClick={() => void handleRunLanDelivery()} disabled={lanDeliveryBusy || lanLoading || lanPeerEndpoints.length === 0}>{lanDeliveryBusy ? 'Sending pending changes...' : 'Send Pending Changes Now'}</button>
+      {lanDeliveryMessage && <p className="user-success-message" role="status">{lanDeliveryMessage}</p>}
     </div>
     <div className="documents-save-actions">
       <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>

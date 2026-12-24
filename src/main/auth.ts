@@ -12,6 +12,8 @@ import { startLanMutualTlsServer } from './database/sync-lan-https-server'
 import { createLanListenerController } from './database/sync-lan-listener-controller'
 import { persistLanListenerEndpointSettings, readLanListenerEndpointSettings } from './database/sync-lan-listener-settings'
 import { listLanPeerEndpoints, saveLanPeerEndpoint } from './database/sync-lan-peer-endpoints'
+import { deliverNextLanSyncChange } from './database/sync-lan-https-client'
+import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coordinator'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -116,6 +118,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     startLanMutualTlsServer
   )
   activeLanListener = lanListener
+  const lanDeliveryCoordinator = createLanDeliveryCoordinator((peerDeviceId, endpoint) =>
+    deliverNextLanSyncChange(db, options.safeStorage, options.syncStorageDirectory, peerDeviceId, endpoint)
+  )
 
   registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
@@ -366,6 +371,24 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-lan-peer-endpoints:list', () => {
     requireRole('admin')
     return listLanPeerEndpoints(db)
+  })
+
+  registerSecureIpcHandler('sync-lan-delivery:run', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const maxChangesPerPeer = data.maxChangesPerPeer === undefined ? 5 : Number(data.maxChangesPerPeer)
+    if (!Number.isSafeInteger(maxChangesPerPeer) || maxChangesPerPeer < 1 || maxChangesPerPeer > 20) {
+      throw new Error('Choose a LAN delivery limit between 1 and 20 changes per peer.')
+    }
+    const peers = listLanPeerEndpoints(db)
+    if (peers.length === 0) throw new Error('No eligible trusted LAN peer endpoints are saved.')
+    const result = await lanDeliveryCoordinator.run(
+      peers.map(({ peerDeviceId, address, port }) => ({ peerDeviceId, endpoint: { address, port } })),
+      maxChangesPerPeer
+    )
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-delivery-cycle', 'sync', ?)")
+      .run(actor.id, JSON.stringify({ peerCount: result.peers.length, deliveredCount: result.deliveredCount, failedCount: result.failedCount, maxChangesPerPeer }))
+    return result
   })
 
   registerSecureIpcHandler('sync-lan-peer-endpoints:save', (_event, raw: unknown) => {
