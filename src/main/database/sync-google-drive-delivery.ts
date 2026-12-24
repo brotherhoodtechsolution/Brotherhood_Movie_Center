@@ -25,6 +25,7 @@ import {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_INCOMING_PER_CYCLE = 10
+const MAX_LIST_PAGES_PER_CYCLE = 10
 const WAIT_FOR_ACK_RETRY_MS = 60_000
 
 export type GoogleDriveDeliveryResult =
@@ -158,21 +159,30 @@ export async function deliverNextGoogleDriveSyncChange(
   try {
     const accessToken = await getGoogleDriveAccessToken(db, safeStorage, platform, fetcher)
     const folderId = readFolderId(db)
-    const page = await listGoogleDriveSyncPackages({
-      accessToken,
-      folderId,
-      recipientDeviceId: localDeviceId,
-      fetcher
-    })
+    const listedFiles: GoogleDriveSyncPackageMetadata[] = []
+    let pageToken: string | undefined
+    for (let pageNumber = 0; pageNumber < MAX_LIST_PAGES_PER_CYCLE; pageNumber += 1) {
+      const page = await listGoogleDriveSyncPackages({
+        accessToken,
+        folderId,
+        recipientDeviceId: localDeviceId,
+        senderDeviceId: peerDeviceId,
+        ...(pageToken ? { pageToken } : {}),
+        fetcher
+      })
+      listedFiles.push(...page.files)
+      if (!page.nextPageToken) break
+      pageToken = page.nextPageToken
+    }
 
     incomingProcessed = await processIncomingChangePackages({
       db, safeStorage, storageDirectory, platform, accessToken, folderId,
-      localDeviceId, peerDeviceId, files: page.files, fetcher
+      localDeviceId, peerDeviceId, files: listedFiles, fetcher
     })
 
     // Remove old acknowledgement packages whose durable sender-side receipt
     // was already committed. This also retries cleanup after transient Drive errors.
-    const staleAcknowledgements = page.files.filter((file) =>
+    const staleAcknowledgements = listedFiles.filter((file) =>
       file.packageType === 'ack' &&
       file.senderDeviceId === peerDeviceId &&
       file.recipientDeviceId === localDeviceId
@@ -198,7 +208,7 @@ export async function deliverNextGoogleDriveSyncChange(
         : { status: 'idle', peerDeviceId, incomingProcessed }
     }
 
-    const receiptFile = page.files.find((file) =>
+    const receiptFile = listedFiles.find((file) =>
       file.packageType === 'ack' &&
       file.senderDeviceId === peerDeviceId &&
       file.recipientDeviceId === localDeviceId &&
