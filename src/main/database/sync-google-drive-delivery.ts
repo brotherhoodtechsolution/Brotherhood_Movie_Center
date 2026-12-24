@@ -169,6 +169,28 @@ export async function deliverNextGoogleDriveSyncChange(
       localDeviceId, peerDeviceId, files: page.files, fetcher
     })
 
+    // Remove old acknowledgement packages whose durable sender-side receipt
+    // was already committed. This also retries cleanup after transient Drive errors.
+    const staleAcknowledgements = page.files.filter((file) =>
+      file.packageType === 'ack' &&
+      file.senderDeviceId === peerDeviceId &&
+      file.recipientDeviceId === localDeviceId
+    )
+    for (const file of staleAcknowledgements) {
+      const stored = db.prepare(
+        'SELECT delivery_status FROM sync_deliveries WHERE peer_device_id = ? AND change_id = ?'
+      ).get(peerDeviceId, file.changeId) as { delivery_status: string } | undefined
+      if (stored?.delivery_status === 'acknowledged') {
+        try {
+          await deleteGoogleDriveSyncPackage({
+            accessToken, file, expectedRecipientDeviceId: localDeviceId, fetcher
+          })
+        } catch {
+          // Leave the receipt for a later cleanup pass; the durable ack is already recorded.
+        }
+      }
+    }
+
     if (!change) {
       return claimError
         ? { status: 'failed', peerDeviceId, changeId: null, error: claimError, incomingProcessed }
@@ -199,12 +221,16 @@ export async function deliverNextGoogleDriveSyncChange(
           platform
         })
         acknowledgeSyncDelivery(db, peerDeviceId, change.changeId)
-        await deleteGoogleDriveSyncPackage({
-          accessToken,
-          file: receiptFile,
-          expectedRecipientDeviceId: localDeviceId,
-          fetcher
-        })
+        try {
+          await deleteGoogleDriveSyncPackage({
+            accessToken,
+            file: receiptFile,
+            expectedRecipientDeviceId: localDeviceId,
+            fetcher
+          })
+        } catch {
+          // The receipt is durable locally; a later pass retries package cleanup.
+        }
         if (receipt.status === 'conflict') {
           db.prepare("UPDATE sync_state SET sync_status = 'conflict' WHERE device_id = ?")
             .run(peerDeviceId)
