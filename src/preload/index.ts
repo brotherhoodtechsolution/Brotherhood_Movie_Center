@@ -18,6 +18,7 @@ const api = {
   getGoogleDriveSyncStatus: () => ipcRenderer.invoke('sync-google-drive:status'),
   connectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:connect'),
   disconnectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:disconnect'),
+  runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
   getLanListenerStatus: () => ipcRenderer.invoke('sync-lan-listener:status'),
   getLanListenerSettings: () => ipcRenderer.invoke('sync-lan-listener:settings'),
   getLanPeerEndpoints: () => ipcRenderer.invoke('sync-lan-peer-endpoints:list'),
