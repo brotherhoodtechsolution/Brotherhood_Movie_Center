@@ -10,6 +10,7 @@ import { LanKeyExchangeSessionManager } from './database/sync-lan-key-exchange-s
 import { createDatabaseLanHttpsServerOptions } from './database/sync-lan-https-server-adapter'
 import { startLanMutualTlsServer } from './database/sync-lan-https-server'
 import { createLanListenerController } from './database/sync-lan-listener-controller'
+import { persistLanListenerEndpointSettings, readLanListenerEndpointSettings } from './database/sync-lan-listener-settings'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -358,16 +359,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
   registerSecureIpcHandler('sync-lan-listener:settings', () => {
     requireRole('admin')
-    const rows = db.prepare(
-      "SELECT setting_key AS key, setting_value AS value FROM app_settings WHERE setting_key IN ('lan_interface_name', 'lan_address', 'lan_port')"
-    ).all() as { key: string; value: string }[]
-    const settings = new Map(rows.map((row) => [row.key, row.value]))
-    const port = Number(settings.get('lan_port') ?? '8765')
-    return {
-      interfaceName: settings.get('lan_interface_name') ?? '',
-      address: settings.get('lan_address') ?? '',
-      port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765
-    }
+    return readLanListenerEndpointSettings(db)
   })
 
   registerSecureIpcHandler('sync-lan-listener:start', async (_event, raw: unknown) => {
@@ -398,20 +390,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       throw error
     }
     try {
-      db.transaction(() => {
-        const saveSetting = db.prepare(`
-          INSERT INTO app_settings (setting_key, setting_value, updated_at)
-          VALUES (?, ?, CURRENT_TIMESTAMP)
-          ON CONFLICT(setting_key) DO UPDATE SET
-            setting_value = excluded.setting_value,
-            updated_at = CURRENT_TIMESTAMP
-        `)
-        saveSetting.run('lan_interface_name', nextEndpoint.interfaceName)
-        saveSetting.run('lan_address', nextEndpoint.address)
-        saveSetting.run('lan_port', String(nextEndpoint.port))
-        db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-listener-started', 'sync', ?)")
-          .run(actor.id, JSON.stringify(started))
-      })()
+      persistLanListenerEndpointSettings(db, nextEndpoint, actor.id, started)
     } catch (error) {
       try {
         await lanListener.stop()
