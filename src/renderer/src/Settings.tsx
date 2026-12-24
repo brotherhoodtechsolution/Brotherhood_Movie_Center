@@ -1200,7 +1200,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <div className="documents-setting-info"><span>Connection status</span><strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong></div>
       <p>Each computer must be authorized separately using the Google account that has access to the shared synchronization folder. Google will ask you to choose one folder.</p>
       <p>Only the Google Drive file access permission is requested. Refresh credentials are encrypted using this computer&apos;s operating-system secure storage.</p>
-      <p><strong>Important:</strong> Each computer must be paired and approved, and its initial bootstrap must be completed before cloud delivery can begin. Sync now runs one exchange cycle; automatic background scheduling is not enabled yet.</p>
+      <p><strong>Important:</strong> Each computer must be paired and approved, and its initial bootstrap must be completed before cloud delivery can begin. Automatic background polling runs while the application is open. Use Sync now to request an immediate exchange cycle.</p>
       <div className="documents-save-actions">
         <button className="profile-save-button" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>{googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}</button>
         <button className="profile-save-button" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>Disconnect Google Drive</button>
