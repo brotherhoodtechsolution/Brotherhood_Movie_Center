@@ -15,15 +15,16 @@ const recipient = '22222222-2222-4222-8222-222222222222'
 const changeId = '33333333-3333-4333-8333-333333333333'
 const packageBytes = Buffer.from('BMC encrypted test package bytes')
 
-function driveFile(size = packageBytes.length): Record<string, unknown> {
+function driveFile(size = packageBytes.length, packageType: 'change' | 'ack' = 'change'): Record<string, unknown> {
   return {
     id: 'drive_file_123456789',
-    name: 'bmc-sync-v1-' + changeId + '.bmc',
+    name: 'bmc-sync-v1-' + changeId + (packageType === 'ack' ? '-ack' : '') + '.bmc',
     mimeType: 'application/octet-stream',
     size: String(size),
     createdTime: '2026-12-24T10:00:00.000Z',
     appProperties: {
       protocolVersion: '1',
+      packageType,
       senderDeviceId: sender,
       recipientDeviceId: recipient,
       changeId,
@@ -40,12 +41,14 @@ function jsonResponse(value: unknown, status = 200): Response {
 function fileMetadata(): GoogleDriveSyncPackageMetadata {
   return {
     id: 'drive_file_123456789',
+    packageType: 'change',
     name: 'bmc-sync-v1-' + changeId + '.bmc',
     size: packageBytes.length,
     senderDeviceId: sender,
     recipientDeviceId: recipient,
     changeId,
     sequence: 7,
+    packageType: 'change',
     createdTime: '2026-12-24T10:00:00.000Z'
   }
 }
@@ -177,4 +180,28 @@ test('Google Drive API errors do not leak response bodies or tokens', async () =
     accessToken, folderId, recipientDeviceId: recipient,
     fetcher: async () => new Response('sensitive google error payload', { status: 401 })
   }), /authorization expired or was revoked/)
+})
+
+
+test('Google Drive acknowledgement packages have a distinct type and filename', async () => {
+  const ackFile = driveFile(packageBytes.length, 'ack')
+  const page = await listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async () => jsonResponse({ files: [ackFile] })
+  })
+  assert.equal(page.files[0].packageType, 'ack')
+  assert.match(page.files[0].name, /-ack\\.bmc$/)
+  let uploadedBody = ''
+  const uploaded = await uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7, packageType: 'ack' },
+    encryptedPackage: packageBytes,
+    fetcher: async (_input, init) => {
+      uploadedBody = Buffer.from(init?.body as ArrayBuffer).toString('utf8')
+      return jsonResponse(ackFile)
+    }
+  })
+  assert.equal(uploaded.packageType, 'ack')
+  assert.match(uploaded.name, /-ack\\.bmc$/)
+  assert.match(uploadedBody, /"packageType":"ack"/)
 })
