@@ -9,6 +9,11 @@ const AUTHORIZATION_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
 const MAX_TOKEN_RESPONSE_BYTES = 32 * 1024
 
+function getGoogleDriveClientSecret(): string | undefined {
+  const value = process.env.GOOGLE_DRIVE_CLIENT_SECRET
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
 export interface GoogleDriveOAuthRequest {
   state: string
   codeVerifier: string
@@ -196,7 +201,8 @@ export async function exchangeGoogleDriveAuthorizationCode(
     code: input.authorizationCode,
     code_verifier: input.codeVerifier,
     grant_type: 'authorization_code',
-    redirect_uri: input.redirectUri
+    redirect_uri: input.redirectUri,
+    ...(getGoogleDriveClientSecret() ? { client_secret: getGoogleDriveClientSecret()! } : {})
   }), fetcher)
 }
 
@@ -212,7 +218,8 @@ export async function refreshGoogleDriveAccessToken(
   const tokens = await requestToken(new URLSearchParams({
     client_id: clientId,
     refresh_token: refreshToken,
-    grant_type: 'refresh_token'
+    grant_type: 'refresh_token',
+    ...(getGoogleDriveClientSecret() ? { client_secret: getGoogleDriveClientSecret()! } : {})
   }), fetcher)
   return { ...tokens, refreshToken }
 }
