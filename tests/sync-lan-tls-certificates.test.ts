@@ -106,22 +106,12 @@ test('LAN TLS certificate issuer rejects invalid identities, missing names, and 
     () => issueLanTlsCertificate(
       DEVICE_ID,
       'server',
-      ca.certificatePem,
+      'not a certificate',
       ca.privateKeyPem,
       { dnsNames: ['localhost'] }
     ),
     /CA certificate or private key is invalid/
   )
-  await assert.rejects(
-    () => issueLanTlsCertificate(
-      DEVICE_ID,
-      'server',
-      ca.certificatePem,
-      ca.privateKeyPem,
-      { dnsNames: ['localhost'] }
-    ),
-    /CA must be a currently valid/
-  ).catch(() => undefined)
 })
 
 test('LAN TLS certificate issuer rejects a CA private key that does not match its certificate', async () => {
