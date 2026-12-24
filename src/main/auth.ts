@@ -371,7 +371,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     )
   })
 
-  registerSecureIpcHandler('sync-pairing:complete-acknowledgement', (_event, raw: unknown) => {
+  registerSecureIpcHandler('sync-pairing:complete-acknowledgement', async (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
     return pairingSessions.completeAcknowledgement(

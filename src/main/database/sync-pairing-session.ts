@@ -16,6 +16,7 @@ import {
   type AuthenticatedPairingPeerIdentity
 } from './sync-pairing-authenticated.ts'
 import { registerAuthenticatedPairingPeer } from './sync-pairing-approval.ts'
+import { deleteBootstrapPairingSecret, storeBootstrapPairingSecret } from './sync-bootstrap-pairing-secret.ts'
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/
@@ -118,10 +119,9 @@ function clearConfirmationState(state: AuthenticatedPairingConfirmationState): v
 }
 
 /**
- * Holds the short-lived pairing handshake state in main-process memory only.
- * A restart invalidates all sessions. The derived session key is deliberately
- * discarded after the authenticated identity exchange; this class does not
- * enable a transport or activate a peer.
+ * Holds short-lived handshake state in memory. After the authenticated exchange
+ * and fingerprint confirmation, the shared secret is stored only as OS-encrypted,
+ * peer-bound bootstrap material. Retrieval requires explicit administrator approval.
  */
 export class SyncPairingSessionManager {
   private readonly offers = new Map<string, AuthenticatedPairingOfferState>()
@@ -288,18 +288,27 @@ export class SyncPairingSessionManager {
         this.db, this.safeStorage, this.storageDirectory, state, confirmation, now, this.platform
       )
       sessionKey = verified.sessionKey
-      const credential = registerAuthenticatedPairingPeer(
-        this.db, state.peerIdentity, deviceName, adminUserId
+      await storeBootstrapPairingSecret(
+        this.db, this.safeStorage, state.peerIdentity.deviceId,
+        state.peerIdentity.keyFingerprint, sessionKey, this.platform
       )
-      return {
-        acknowledgement: verified.acknowledgement,
-        registration: {
-          deviceId: credential.deviceId,
-          credentialId: credential.credentialId,
-          keyFingerprint: credential.keyFingerprint,
-          status: 'pending',
-          approvalRequired: true
+      try {
+        const credential = registerAuthenticatedPairingPeer(
+          this.db, state.peerIdentity, deviceName, adminUserId
+        )
+        return {
+          acknowledgement: verified.acknowledgement,
+          registration: {
+            deviceId: credential.deviceId,
+            credentialId: credential.credentialId,
+            keyFingerprint: credential.keyFingerprint,
+            status: 'pending',
+            approvalRequired: true
+          }
         }
+      } catch (error) {
+        deleteBootstrapPairingSecret(this.db, state.peerIdentity.deviceId)
+        throw error
       }
     } catch (error) {
       clearResponseState(state)
@@ -309,14 +318,14 @@ export class SyncPairingSessionManager {
     }
   }
 
-  completeAcknowledgement(
+  async completeAcknowledgement(
     offerId: string,
     acknowledgement: AuthenticatedSyncPairingAcknowledgement,
     deviceName: string,
     confirmedFingerprint: string,
     adminUserId: number,
     now = Date.now()
-  ): PairingRegistrationResult {
+  ): Promise<PairingRegistrationResult> {
     this.cleanupExpired(now)
     validateOfferId(offerId)
     validateTransfer(acknowledgement, 'Pairing acknowledgement')
@@ -332,15 +341,24 @@ export class SyncPairingSessionManager {
     try {
       const completed = completeAuthenticatedSyncPairing(state, acknowledgement, now)
       sessionKey = completed.sessionKey
-      const credential = registerAuthenticatedPairingPeer(
-        this.db, completed.peerIdentity, deviceName, adminUserId
+      await storeBootstrapPairingSecret(
+        this.db, this.safeStorage, completed.peerIdentity.deviceId,
+        completed.peerIdentity.keyFingerprint, sessionKey, this.platform
       )
-      return {
-        deviceId: credential.deviceId,
-        credentialId: credential.credentialId,
-        keyFingerprint: credential.keyFingerprint,
-        status: 'pending',
-        approvalRequired: true
+      try {
+        const credential = registerAuthenticatedPairingPeer(
+          this.db, completed.peerIdentity, deviceName, adminUserId
+        )
+        return {
+          deviceId: credential.deviceId,
+          credentialId: credential.credentialId,
+          keyFingerprint: credential.keyFingerprint,
+          status: 'pending',
+          approvalRequired: true
+        }
+      } catch (error) {
+        deleteBootstrapPairingSecret(this.db, completed.peerIdentity.deviceId)
+        throw error
       }
     } catch (error) {
       clearConfirmationState(state)
