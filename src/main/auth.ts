@@ -17,6 +17,7 @@ import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coord
 import { authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
+import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -194,7 +195,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       ORDER BY d.id
       LIMIT 50
     `).all(local.setting_value) as { id: string }[]
-    const results = []
+    const results: GoogleDriveDeliveryResult[] = []
     for (const peer of peers) {
       results.push(await deliverNextGoogleDriveSyncChange(
         db, options.safeStorage, options.syncStorageDirectory, peer.id
