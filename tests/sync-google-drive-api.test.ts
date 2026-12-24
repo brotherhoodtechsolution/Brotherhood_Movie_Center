@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import {
   downloadGoogleDriveSyncPackage,
@@ -29,7 +30,8 @@ function driveFile(size = packageBytes.length, packageType: 'change' | 'ack' = '
       senderDeviceId: sender,
       recipientDeviceId: recipient,
       changeId,
-      sequence: '7'
+      sequence: '7',
+      contentSha256: createHash('sha256').update(packageBytes).digest('hex')
     }
   }
 }
@@ -49,6 +51,7 @@ function fileMetadata(): GoogleDriveSyncPackageMetadata {
     recipientDeviceId: recipient,
     changeId,
     sequence: 7,
+    contentSha256: createHash('sha256').update(packageBytes).digest('hex'),
     createdTime: '2026-12-24T10:00:00.000Z'
   }
 }
@@ -169,6 +172,17 @@ test('Google Drive upload retry refuses an existing package with conflicting rou
   }), /conflicts with this synchronization change/)
 })
 
+test('Google Drive upload retry rejects same-size content that differs from the stored package', async () => {
+  const altered = Buffer.from(packageBytes)
+  altered[0] ^= 0xff
+  await assert.rejects(uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7 },
+    encryptedPackage: altered,
+    fetcher: async () => jsonResponse({ files: [driveFile()] })
+  }), /conflicts with this synchronization change/)
+})
+
 test('Google Drive package download checks recipient and exact byte length', async () => {
   const downloaded = await downloadGoogleDriveSyncPackage({
     accessToken, file: fileMetadata(), expectedRecipientDeviceId: recipient,
@@ -184,6 +198,15 @@ test('Google Drive package download checks recipient and exact byte length', asy
     accessToken, file: fileMetadata(), expectedRecipientDeviceId: sender,
     fetcher: async () => new Response(packageBytes)
   }), /not addressed to this device/)
+})
+
+test('Google Drive package download rejects bytes whose digest differs from Drive metadata', async () => {
+  const altered = Buffer.from(packageBytes)
+  altered[0] ^= 0xff
+  await assert.rejects(downloadGoogleDriveSyncPackage({
+    accessToken, file: fileMetadata(), expectedRecipientDeviceId: recipient,
+    fetcher: async () => new Response(altered, { status: 200 })
+  }), /content digest does not match/)
 })
 
 test('Google Drive package cleanup deletes only a package addressed to this device', async () => {
