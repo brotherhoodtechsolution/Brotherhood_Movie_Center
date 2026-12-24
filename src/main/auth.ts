@@ -7,6 +7,9 @@ import { revokeDevice } from './database/sync-device-credentials'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { SyncPairingSessionManager } from './database/sync-pairing-session'
 import { LanKeyExchangeSessionManager } from './database/sync-lan-key-exchange-session'
+import { createDatabaseLanHttpsServerOptions } from './database/sync-lan-https-server-adapter'
+import { startLanMutualTlsServer } from './database/sync-lan-https-server'
+import { createLanListenerController } from './database/sync-lan-listener-controller'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -93,6 +96,16 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   )
   const lanKeyExchanges = new LanKeyExchangeSessionManager(
     db, options.safeStorage, options.syncStorageDirectory
+  )
+  let requestedLanEndpoint: { interfaceName: string; address: string; port: number } | undefined
+  const lanListener = createLanListenerController(
+    () => {
+      if (!requestedLanEndpoint) throw new Error('Choose a LAN interface, IPv4 address, and port first.')
+      return createDatabaseLanHttpsServerOptions(
+        db, options.safeStorage, options.syncStorageDirectory, requestedLanEndpoint
+      )
+    },
+    startLanMutualTlsServer
   )
 
   registerSecureIpcHandler('auth:get-status', () => {
@@ -328,6 +341,43 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const data = raw as Record<string, unknown>
     lanKeyExchanges.cancel(data?.exchangeId as string)
+    return { success: true }
+  })
+
+  registerSecureIpcHandler('sync-lan-listener:status', () => {
+    requireRole('admin')
+    return lanListener.status()
+  })
+
+  registerSecureIpcHandler('sync-lan-listener:start', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    if (typeof data?.interfaceName !== 'string' || !data.interfaceName.trim() || data.interfaceName.length > 128) {
+      throw new Error('Enter the exact network interface name.')
+    }
+    if (typeof data?.address !== 'string' || data.address.length > 45) {
+      throw new Error('Enter the IPv4 address assigned to that interface.')
+    }
+    const port = Number(data?.port)
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      throw new Error('Choose a port between 1024 and 65535.')
+    }
+    requestedLanEndpoint = {
+      interfaceName: data.interfaceName.trim(),
+      address: data.address.trim(),
+      port
+    }
+    const started = await lanListener.start()
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-listener-started', 'sync', ?)")
+      .run(actor.id, JSON.stringify(started))
+    return { success: true, ...started }
+  })
+
+  registerSecureIpcHandler('sync-lan-listener:stop', async () => {
+    const actor = requireRole('admin')
+    await lanListener.stop()
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-listener-stopped', 'sync', 'Administrator stopped the LAN listener')")
+      .run(actor.id)
     return { success: true }
   })
 
