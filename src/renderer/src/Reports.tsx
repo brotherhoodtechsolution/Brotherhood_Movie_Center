@@ -34,6 +34,8 @@ interface ReportTotals {
   monthlySummary?: Array<{
     month: number
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     totalExpenses: number
     incomeCount: number
     expenseCount: number
