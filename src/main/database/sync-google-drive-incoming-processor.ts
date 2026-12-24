@@ -31,7 +31,7 @@ export function createGoogleDriveIncomingPackageProcessor(
   }
 
   return async (metadata, encryptedPackage) => {
-    if (!metadata || !UUID_PATTERN.test(metadata.senderDeviceId) ||
+    if (!metadata || metadata.packageType !== 'change' || !UUID_PATTERN.test(metadata.senderDeviceId) ||
         !UUID_PATTERN.test(metadata.recipientDeviceId) ||
         !UUID_PATTERN.test(metadata.changeId) ||
         !Number.isSafeInteger(metadata.sequence) || metadata.sequence < 1 ||
