@@ -4,6 +4,7 @@ import {
   downloadGoogleDriveSyncPackage,
   listGoogleDriveSyncPackages,
   uploadGoogleDriveSyncPackage,
+  verifyGoogleDriveSyncFolder,
   type GoogleDriveSyncPackageMetadata
 } from '../src/main/database/sync-google-drive-api.ts'
 
@@ -48,6 +49,25 @@ function fileMetadata(): GoogleDriveSyncPackageMetadata {
     createdTime: '2026-12-24T10:00:00.000Z'
   }
 }
+
+test('Google Drive folder verification accepts only the selected live folder', async () => {
+  const folder = await verifyGoogleDriveSyncFolder({
+    accessToken, folderId,
+    fetcher: async (input) => {
+      assert.match(String(input), /fields=id%2Cname%2CmimeType%2Ctrashed/)
+      return jsonResponse({ id: folderId, name: 'Brotherhood Shared Sync', mimeType: 'application/vnd.google-apps.folder', trashed: false })
+    }
+  })
+  assert.equal(folder.name, 'Brotherhood Shared Sync')
+  await assert.rejects(verifyGoogleDriveSyncFolder({
+    accessToken, folderId,
+    fetcher: async () => jsonResponse({ id: folderId, name: 'not a folder', mimeType: 'application/pdf', trashed: false })
+  }), /Choose an existing/)
+  await assert.rejects(verifyGoogleDriveSyncFolder({
+    accessToken, folderId,
+    fetcher: async () => jsonResponse({ id: folderId, name: 'trashed folder', mimeType: 'application/vnd.google-apps.folder', trashed: true })
+  }), /Choose an existing/)
+})
 
 test('Google Drive package listing scopes results to the selected folder and recipient', async () => {
   let requestedUrl = ''
