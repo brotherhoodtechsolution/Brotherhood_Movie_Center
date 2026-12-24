@@ -220,3 +220,12 @@ This section supersedes earlier status statements in this audit that predate the
 - **Not yet implemented:** Google Drive bootstrap snapshot transfer; authenticated delivery of the snapshot encryption key; resumable large-file transfer; a durable bootstrap-import/review acknowledgement; business-logo asset transfer; full conflict-resolution/recovery workflows; and real two-computer acceptance testing over both transports.
 - **Safety invariant:** a newly paired device remains ineligible for normal change delivery until it has imported the exact authenticated bootstrap, completed administrator review, and the source has recorded a verified bootstrap-ready state. A Drive upload alone must never satisfy this condition.
 - **Validation at this audit point:** CI validation for commit `40323428bf1ab3fbf99d2154e0d71d33d1185895` passed lint, unit tests, type-check, and application build. The Windows packaging job was still running when checked; do not treat packaging as passed until its job reports success.
+
+
+## Bootstrap key-handoff primitive — 2026-12-24
+
+The feature branch now includes `sync-bootstrap-key-handoff.ts` and focused tests. It wraps a 32-byte snapshot encryption key with the approved peer's 32-byte pairing secret using HKDF-SHA256 and AES-256-GCM. The authenticated context binds the snapshot ID, source and recipient device IDs, source baseline sequence, and encrypted-package SHA-256 digest. Envelope parsing is bounded and strict; key-material buffer copies are cleared on exit.
+
+**Integration is not complete:** this is a tested cryptographic primitive only. No production caller currently obtains the approved pairing secret, creates/transmits the envelope, unwraps it on the receiving computer, or coordinates it with a Drive/LAN bootstrap transfer. It must not be described as an operational key handoff or bootstrap transport.
+
+The latest commit's GitHub Actions validation job has passed lint, unit tests, type-check, and application build. The Windows installer packaging job remains in progress; its result is not yet known.
