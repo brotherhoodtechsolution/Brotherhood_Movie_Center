@@ -5,6 +5,10 @@ import {
   type LanFrameSigner
 } from './sync-lan-protocol.ts'
 import type { GoogleDriveSyncPackageMetadata } from './sync-google-drive-api.ts'
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { signLocalDeviceMessage, verifyDeviceMessage } from './sync-device-key-storage.ts'
+import { getLanPeerTransportKeys } from './sync-lan-key-storage.ts'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -143,5 +147,89 @@ export function verifyGoogleDriveSyncAcknowledgementPackage(input: {
     return value as unknown as GoogleDriveSyncAcknowledgement
   } finally {
     opened.payload.fill(0)
+  }
+}
+
+/** Production adapter: uses the encrypted, approved per-peer key vault and local device identity. */
+export async function createDatabaseGoogleDriveSyncAcknowledgementPackage(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  storageDirectory: string
+  peerDeviceId: string
+  changeId: string
+  changeSequence: number
+  status: GoogleDriveAcknowledgementStatus
+  platform?: NodeJS.Platform
+}): Promise<{
+  senderDeviceId: string
+  recipientDeviceId: string
+  changeId: string
+  sequence: number
+  packageType: 'ack'
+  encryptedPackage: Buffer
+}> {
+  const keys = await getLanPeerTransportKeys(
+    input.db, input.safeStorage, input.storageDirectory, input.peerDeviceId,
+    input.platform ?? process.platform
+  )
+  try {
+    const encryptedPackage = await createGoogleDriveSyncAcknowledgementPackage({
+      senderDeviceId: keys.localDeviceId,
+      recipientDeviceId: keys.peerDeviceId,
+      changeId: input.changeId,
+      changeSequence: input.changeSequence,
+      status: input.status,
+      outgoingKey: keys.outgoingKey,
+      sign: (message) => signLocalDeviceMessage(
+        input.db, input.safeStorage, input.storageDirectory, message,
+        input.platform ?? process.platform
+      )
+    })
+    return {
+      senderDeviceId: keys.localDeviceId,
+      recipientDeviceId: keys.peerDeviceId,
+      changeId: input.changeId,
+      sequence: input.changeSequence,
+      packageType: 'ack',
+      encryptedPackage
+    }
+  } finally {
+    keys.outgoingKey.fill(0)
+    keys.incomingKey.fill(0)
+  }
+}
+
+/** Production adapter: verifies against the currently active registered peer credential. */
+export async function verifyDatabaseGoogleDriveSyncAcknowledgementPackage(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  storageDirectory: string
+  metadata: GoogleDriveSyncPackageMetadata
+  encryptedPackage: Uint8Array
+  peerDeviceId: string
+  expectedChangeId: string
+  expectedChangeSequence: number
+  platform?: NodeJS.Platform
+}): Promise<GoogleDriveSyncAcknowledgement> {
+  const keys = await getLanPeerTransportKeys(
+    input.db, input.safeStorage, input.storageDirectory, input.peerDeviceId,
+    input.platform ?? process.platform
+  )
+  try {
+    return verifyGoogleDriveSyncAcknowledgementPackage({
+      metadata: input.metadata,
+      encryptedPackage: input.encryptedPackage,
+      localDeviceId: keys.localDeviceId,
+      expectedPeerDeviceId: keys.peerDeviceId,
+      expectedChangeId: input.expectedChangeId,
+      expectedChangeSequence: input.expectedChangeSequence,
+      incomingKey: keys.incomingKey,
+      verifySignature: (senderDeviceId, message, signature) =>
+        senderDeviceId === keys.peerDeviceId &&
+        verifyDeviceMessage(input.db, senderDeviceId, message, signature)
+    })
+  } finally {
+    keys.outgoingKey.fill(0)
+    keys.incomingKey.fill(0)
   }
 }
