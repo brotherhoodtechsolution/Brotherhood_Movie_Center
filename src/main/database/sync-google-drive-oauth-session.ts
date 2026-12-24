@@ -44,6 +44,9 @@ export async function authorizeGoogleDriveFolder(
     authorizationUrl.searchParams.set('mimetypes', 'application/vnd.google-apps.folder')
 
     const resultPromise = new Promise<GoogleDrivePickerAuthorization>((resolve, reject) => {
+      // A callback can reject before openExternal resolves; attach a rejection
+      // observer immediately while preserving the rejection for the eventual await.
+
       const finish = (error?: Error, value?: GoogleDrivePickerAuthorization): void => {
         if (settled) return
         settled = true
@@ -99,6 +102,7 @@ export async function authorizeGoogleDriveFolder(
         }
       })
     })
+    void resultPromise.catch(() => undefined)
 
     await openExternal(authorizationUrl.toString())
     return await resultPromise
