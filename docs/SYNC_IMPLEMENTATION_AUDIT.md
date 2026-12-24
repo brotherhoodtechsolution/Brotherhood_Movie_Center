@@ -13,7 +13,7 @@ The existing approved design in [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md) s
 - Encrypted synchronization packages in a dedicated Google Drive folder for internet transport.
 - Optional Telegram operational notifications only; Telegram is not a data transport.
 
-This audit retains that documented direction. It does not introduce a separate central API/PostgreSQL architecture. The Google Drive transport is not implemented in the audited branch.
+This audit retains that documented direction. It does not introduce a separate central API/PostgreSQL architecture. Google Drive transport foundations and an in-process delivery scheduler have since been added on the feature branch; real two-computer validation remains outstanding.
 
 ## What exists
 
@@ -43,6 +43,18 @@ This audit retains that documented direction. It does not introduce a separate c
 - `sync-lan-https-server.ts` provides a TLS 1.3 mutual-authenticated HTTPS endpoint with peer authorization and a frame-processing callback.
 - LAN key storage and TLS CA trust are present. Per-device TLS CA/leaf issuance, OS-backed CA private-key storage, fail-closed startup provisioning, Ed25519-signed CA attestation, and a tested client-certificate authorization helper are also present. They are not yet wired into the HTTPS listener or administrator approval UI.
 
+### Google Drive transport added after the initial audit
+
+- Desktop OAuth uses PKCE, a loopback callback, folder selection, and OS-backed encrypted refresh-token storage.
+- Drive API helpers verify the selected folder and support bounded package listing, upload, download, metadata validation, and idempotent retries.
+- Change and acknowledgement packages have distinct metadata and filenames. Legacy packages without a package type are interpreted as change packages.
+- Incoming packages are signature-checked, decrypted with the approved directional peer key, checked against Drive routing metadata, and applied through the existing SQLite inbox.
+- Acknowledgements are signed and encrypted with the same device credentials and directional transport keys. The sender verifies the acknowledgement against the exact peer, change ID, and sequence before acknowledging its durable outbox row.
+- A Drive delivery cycle processes incoming packages, uploads pending changes, and retries until a verified receipt arrives. Upload acceptance alone does not mark a change delivered.
+- Settings exposes an administrator-triggered “Sync now” action. A single-flight background poller also runs while the application is open, with a 60-second interval and shutdown coordination.
+- Bootstrap snapshot transfer is not yet integrated into Drive. Devices must already be paired, approved, and bootstrapped before normal change delivery can proceed.
+- These modules have not yet been validated against two real installed computers and a live shared Drive folder.
+
 ### Automated tests already present
 
 The sync test suite covers local outbox capture/rollback, independent database exchange through the incoming apply function, sequence validation, duplicate delivery, conflict recording, bootstrap integrity/rollback, encryption, pairing, credential approval/revocation, and LAN protocol/security primitives.
@@ -53,8 +65,8 @@ These tests validate important local components. They do not demonstrate that tw
 
 1. **No outgoing delivery worker.** There is no application service that continuously selects pending `sync_queue` events, packages them, retries with bounded backoff, or marks them acknowledged after a durable remote acknowledgement.
 2. **No live LAN orchestration.** The mutual-TLS server is a reusable endpoint, but the audited startup path does not start it. The receiver callback is not wired to authenticated frame decoding, `applyIncomingSyncChange`, durable acknowledgement, and outgoing response handling as one complete service. No complete peer-to-peer sender/client loop or automatic discovery is wired into the application.
-3. **No internet transport implementation.** No Google Drive OAuth, folder selection, upload/download, package listing, cursor/polling, acknowledgement exchange, or remote revocation propagation implementation was found in the audited source tree. No cloud API/PostgreSQL service exists in this repository.
-4. **No sync lifecycle/scheduler.** Startup initializes the local signing identity, but does not run a transport coordinator, connection monitor, periodic sync worker, or reconnect scheduler.
+3. **Cloud transport still has operational gaps.** Google Drive OAuth, folder selection, package listing/upload/download, incoming apply, signed acknowledgements, retry polling, and an in-process scheduler are now implemented. Bootstrap snapshot transfer, package retention/cleanup, remote revocation propagation, and live two-computer validation remain outstanding. No cloud API/PostgreSQL service exists in this repository.
+4. **Transport lifecycle remains partial.** Google Drive has a 60-second background poller while the application is open. LAN delivery is still explicitly invoked; network discovery, reconnect monitoring, and a unified cross-transport scheduler are not complete.
 5. **No complete conflict-resolution workflow.** Incoming conflicts are journaled, but an end-user/admin workflow to compare, resolve, audit, and propagate a resolution is not complete.
 6. **No sync status experience.** There is no complete view of transport state, last successful sync, queued/failed event counts, connected peers, and pending conflicts.
 7. **Business mutation coverage needs a dedicated review.** Normal transaction, payment, expense, business-day, and profile writes are captured by triggers. The architecture document specifically calls out daily-accounting bulk replacement and Excel import for review/refactoring so all operations preserve financial history and emit valid changes. Deletion/tombstone behavior and all import paths need explicit regression coverage.
