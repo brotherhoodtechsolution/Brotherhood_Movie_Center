@@ -36,15 +36,12 @@ export function createGoogleDriveSyncScheduler(input: {
     if (activeRun) return activeRun
     const task = (async () => {
       const connected = input.db.prepare(`
-        SELECT 1 FROM app_settings
-        WHERE setting_key = 'google_drive_refresh_token_encrypted'
+        SELECT COUNT(*) AS configured
+        FROM app_settings
+        WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
           AND length(setting_value) > 0
-        INTERSECT
-        SELECT 1 FROM app_settings
-        WHERE setting_key = 'google_drive_sync_folder_id'
-          AND length(setting_value) > 0
-      `).get()
-      if (!connected) return
+      `).get() as { configured: number } | undefined
+      if (!connected || connected.configured !== 2) return
 
       const local = input.db.prepare(
         "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
