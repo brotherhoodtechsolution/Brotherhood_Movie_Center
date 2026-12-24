@@ -50,7 +50,7 @@ async function runAutomaticBackup(): Promise<void> {
 
   const backupDirectory = join(
     app.getPath('documents'),
-    'BrotherHood Movie Center',
+    app.isPackaged ? 'BrotherHood Movie Center' : 'BrotherHood Movie Center Development',
     'Backups'
   )
   await mkdir(backupDirectory, { recursive: true })
