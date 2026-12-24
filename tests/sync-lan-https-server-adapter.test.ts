@@ -81,7 +81,9 @@ test('database LAN HTTPS adapter builds pinned mutual-TLS configuration without 
       { interfaceName: 'Wi-Fi', address: '192.168.1.20', port: 4444 },
       'win32'
     )
-    const serverLeaf = new X509Certificate(options.tls.cert as string)
+    const certificateChain = options.tls.cert as string
+    const firstCertificate = certificateChain.split('-----END CERTIFICATE-----', 1)[0] + '-----END CERTIFICATE-----'
+    const serverLeaf = new X509Certificate(firstCertificate)
     assert.equal(serverLeaf.subject, `CN=Brotherhood Movie Center server ${LOCAL_ID}`)
     assert.match(serverLeaf.subjectAltName ?? '', /IP Address:192\\.168\\.1\\.20/)
     assert.equal(options.tls.ca instanceof Array, true)
@@ -93,7 +95,7 @@ test('database LAN HTTPS adapter builds pinned mutual-TLS configuration without 
       PEER_ID, 'client', peerCa.certificatePem, peerCa.privateKeyPem,
       { dnsNames: ['peer.local'] }
     )
-    assert.equal(options.authorizePeer(new X509Certificate(peerClient.certificatePem)), true)
+    assert.equal(options.authorizePeer(new X509Certificate(peerClient.certificatePem) as import('node:tls').PeerCertificate), true)
   } finally {
     db.close()
     ;(await import('node:fs')).rmSync(directory, { recursive: true, force: true })
