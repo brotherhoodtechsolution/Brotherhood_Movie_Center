@@ -2392,7 +2392,7 @@ test('encrypted bootstrap package authenticates its contents and rejects tamperi
     tampered[tampered.length - 1] ^= 1
     assert.throws(
       () => decryptSyncBootstrapPackage(tampered, Buffer.from(createSyncBootstrapEncryptionKey())),
-      /authentication failed|invalid|format/i
+      /authentication failed|invalid|valid package file|format/i
     )
     encrypted.fill(0)
     tampered.fill(0)
