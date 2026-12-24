@@ -25,6 +25,12 @@ let inactivityTimer: ReturnType<typeof setTimeout> | null = null
 const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
 const loginAttemptLimiter = new LoginAttemptLimiter()
 
+let activeLanListener: ReturnType<typeof createLanListenerController> | null = null
+
+export async function stopAuthLanListener(): Promise<void> {
+  await activeLanListener?.stop()
+}
+
 
 function getAutoLockSettings(): { enabled: boolean; minutes: number } {
   const rows = getDatabase().prepare(`
@@ -107,6 +113,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     },
     startLanMutualTlsServer
   )
+  activeLanListener = lanListener
 
   registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
