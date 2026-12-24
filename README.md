@@ -12,6 +12,9 @@ Brotherhood Movie Center is an offline-first desktop application for managing a 
 - Excel workbook import with a preview and duplicate-day protection
 - Monthly Excel export with daily worksheets and a grand-total sheet
 - Business profile and logo settings
+- Local user accounts with administrator, manager, and cashier roles
+- Password-protected sign-in, account administration, and inactivity locking
+- Administrator-controlled account activation, role changes, and password resets
 - Theme and regional settings for the Ethiopian calendar and Ethiopian Birr
 - Local SQLite database backup and restore
 
@@ -70,4 +73,4 @@ The application uses the Ethiopian calendar and ETB (Br) for business records. M
 
 ## Notes
 
-The project includes schema foundations for future synchronization and user/security features. Those database tables do not, by themselves, mean multi-device synchronization or user authentication is currently available. Review the application screens and release checks before deploying to a production business environment.
+The application includes local user authentication and role-based access controls. Device pairing, approval, revocation, and encrypted LAN transport foundations are also present, but they do not yet provide complete live multi-device business-data synchronization. Do not treat synchronization as an available production feature. Review the application workflows, security controls, backup and restore procedures, and release checks before deploying to a production business environment.
