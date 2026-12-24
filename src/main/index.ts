@@ -12,6 +12,7 @@ import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers, stopAuthLanListener } from './auth'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage } from './database/sync-device-key-storage'
 import { ensureLocalLanTlsCa } from './database/sync-lan-tls-provisioning'
+import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
@@ -57,6 +58,8 @@ async function runAutomaticBackup(): Promise<void> {
 
   console.log('Automatic database backup completed:', backupPath)
 }
+
+let activeGoogleDriveSyncScheduler: ReturnType<typeof createGoogleDriveSyncScheduler> | null = null
 
 let splashWindow: BrowserWindow | null = null
 let splashStartedAt = 0
@@ -235,6 +238,14 @@ app.whenReady().then(async () => {
     syncStorageDirectory: join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
   })
 
+  activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
+    db: database,
+    safeStorage,
+    storageDirectory: syncStorageDirectory,
+    onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
+  })
+  activeGoogleDriveSyncScheduler.start()
+
   // Register database communication handlers
   registerDatabaseHandlers()
 
@@ -282,7 +293,10 @@ app.on('before-quit', (event) => {
   if (shutdownInProgress) return
   shutdownInProgress = true
 
-  void stopAuthLanListener().then(() => {
+  void Promise.all([
+    activeGoogleDriveSyncScheduler?.stop(),
+    stopAuthLanListener()
+  ]).then(() => {
     shutdownComplete = true
     closeDatabase()
     app.quit()
