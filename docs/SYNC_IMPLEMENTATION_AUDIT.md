@@ -1,0 +1,128 @@
+# Synchronization implementation audit
+
+Audit date: 2026-12-24  
+Audited branch: `fix/ethiopian-calendar-and-validation`  
+Audited commit: `bd66ff86991bb1ce0a36f4b53b2d3feb65227a17`
+
+## Executive summary
+
+The application has substantial local synchronization groundwork, but it does not yet provide automatic online or LAN business-data synchronization. Existing local SQLite operation is independent of network availability. Pairing and key exchange establish trust material; they do not transfer business records or run a synchronization schedule.
+
+The existing approved design in [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md) specifies one protocol with:
+- LAN transport between approved devices.
+- Encrypted synchronization packages in a dedicated Google Drive folder for internet transport.
+- Optional Telegram operational notifications only; Telegram is not a data transport.
+
+This audit retains that documented direction. It does not introduce a separate central API/PostgreSQL architecture. The Google Drive transport is not implemented in the audited branch.
+
+## What exists
+
+### Local database and change capture
+
+- SQLite remains the per-installation working database.
+- Migration 001 assigns stable synchronization UUIDs and creates device, queue, state, and initial conflict tables.
+- Migration 004 adds per-device sequence counters, inbox and acknowledgement tables, and triggers that capture business-day, transaction, expense, business-profile, and payment changes.
+- Outbox capture occurs in SQLite triggers, so changes made inside a SQLite transaction roll back with that transaction.
+- Migration 005 protects bill-payment events from edits and deletion.
+- Migration 006 records durable deletion tombstones.
+- Migration 007 adds a transaction-scoped guard to prevent remote apply from generating new local outbox events.
+- Migrations 008-012 add generic conflict records, inbox payload fingerprints, legacy opening paid balances, bootstrap manifests, and device credential registration.
+- Migration 014 stores approved LAN TLS CA trust.
+
+### Incoming apply and bootstrap
+
+- `sync-incoming.ts` validates supported business change envelopes, enforces device sequence order, checks the active peer, fingerprints payloads, deduplicates retries, applies supported records by UUID, and records conflicts rather than silently overwriting concurrent edits.
+- `sync-bootstrap.ts` exports/imports a versioned business snapshot and only imports into an empty receiver. It preserves the receiving installation's identity and sequence and records a one-time manifest.
+- `sync-bootstrap-package.ts` provides AES-256-GCM package encryption/decryption. The caller must supply and protect the key; key distribution and transport integration are not connected.
+- Restore safeguards preserve the local device identity and prevent sequence rollback; restore is blocked when unacknowledged sync work or unresolved conflicts exist.
+
+### Pairing and LAN security foundations
+
+- The application has administrator-mediated pairing, identity proofs, Ed25519 device credentials, device approval/revocation, and X25519 key exchange.
+- LAN framing supports authenticated encryption and signatures.
+- `sync-lan-https-server.ts` provides a TLS 1.3 mutual-authenticated HTTPS endpoint with peer authorization and a frame-processing callback.
+- LAN key storage and TLS CA trust are present.
+
+### Automated tests already present
+
+The sync test suite covers local outbox capture/rollback, independent database exchange through the incoming apply function, sequence validation, duplicate delivery, conflict recording, bootstrap integrity/rollback, encryption, pairing, credential approval/revocation, and LAN protocol/security primitives.
+
+These tests validate important local components. They do not demonstrate that two installed application instances automatically discover one another, exchange pending changes, or remain synchronized over time.
+
+## Gaps preventing production online/offline synchronization
+
+1. **No outgoing delivery worker.** There is no application service that continuously selects pending `sync_queue` events, packages them, retries with bounded backoff, or marks them acknowledged after a durable remote acknowledgement.
+2. **No live LAN orchestration.** The mutual-TLS server is a reusable endpoint, but the audited startup path does not start it. The receiver callback is not wired to authenticated frame decoding, `applyIncomingSyncChange`, durable acknowledgement, and outgoing response handling as one complete service. No complete peer-to-peer sender/client loop or automatic discovery is wired into the application.
+3. **No internet transport implementation.** No Google Drive OAuth, folder selection, upload/download, package listing, cursor/polling, acknowledgement exchange, or remote revocation propagation implementation was found in the audited source tree. No cloud API/PostgreSQL service exists in this repository.
+4. **No sync lifecycle/scheduler.** Startup initializes the local signing identity, but does not run a transport coordinator, connection monitor, periodic sync worker, or reconnect scheduler.
+5. **No complete conflict-resolution workflow.** Incoming conflicts are journaled, but an end-user/admin workflow to compare, resolve, audit, and propagate a resolution is not complete.
+6. **No sync status experience.** There is no complete view of transport state, last successful sync, queued/failed event counts, connected peers, and pending conflicts.
+7. **Business mutation coverage needs a dedicated review.** Normal transaction, payment, expense, business-day, and profile writes are captured by triggers. The architecture document specifically calls out daily-accounting bulk replacement and Excel import for review/refactoring so all operations preserve financial history and emit valid changes. Deletion/tombstone behavior and all import paths need explicit regression coverage.
+8. **Bootstrap is not yet an operational workflow.** The local snapshot/import functions and encryption codec exist, but there is no integrated, authenticated, encrypted, administrator-controlled first-device bootstrap UI/transport workflow.
+9. **Business logo asset sync is not implemented.** The design requires content-hash-based encrypted asset transfer rather than sharing local file paths.
+10. **Operational recovery is incomplete.** Retry exhaustion, offline device handling, revocation propagation, package retention/garbage collection, key rotation/recovery, and server/Drive outage behavior need end-to-end implementation and tests.
+
+## Initial synchronization scope
+
+Keep the first production release limited to the documented scope:
+- Ethiopian business days.
+- Income transactions.
+- Expenses.
+- Immutable bill-payment events and legacy opening paid balances.
+- Business profile text fields.
+
+Keep user accounts, password hashes, active sessions, device secrets, machine-local settings, backup paths, and credentials out of synchronization. Treat the business logo as a separate encrypted asset. Orders, audit-log replication, and other future entities require an explicit scope decision before inclusion.
+
+## Development sequence
+
+### Phase 1 — Local synchronization contract and coverage
+- Document the exact event envelope, schema/protocol compatibility rules, entity dependencies, sequence/acknowledgement semantics, and retention rules.
+- Audit every write path, including daily accounting replacement and Excel import.
+- Add tests proving every supported business mutation creates exactly the expected events and that failed operations leave neither business data nor outbox events.
+- Define conflict-resolution state transitions and recovery behavior before exposing transports.
+
+### Phase 2 — Local sync coordinator
+- Implement a main-process coordinator around the existing outbox, inbox, apply engine, and acknowledgement tables.
+- Add bounded retries/backoff, per-peer delivery cursors, durable acknowledgements, queue health, and cancellation/shutdown behavior.
+- Keep transport adapters separate from the shared protocol and apply engine.
+- Add two-database integration tests for reconnect, duplicates, gaps, partial failure, and concurrent financial changes.
+
+### Phase 3 — LAN transport
+- Wire the existing mutual-TLS endpoint and frame codec to the incoming apply engine and durable acknowledgements.
+- Implement the authenticated sender/client, approved peer selection/discovery, bounded batch exchange, and reconnect handling.
+- Start/stop the LAN service through an explicit administrator-controlled setting and safe application lifecycle hooks.
+- Test two real application instances on a private network, including internet-disabled operation and peer revocation.
+
+### Phase 4 — Internet transport (Google Drive, per existing approved design)
+- Implement installed-app OAuth with PKCE and secure token storage.
+- Add administrator-selected shared-folder setup and per-device authorization.
+- Upload/download only authenticated encrypted immutable packages; never put keys or plaintext business records in Drive.
+- Add durable package identifiers, device acknowledgements, deduplication, bounded polling/change discovery, retention, and revocation handling.
+- Test multiple devices and accounts, expired credentials, offline/reconnect, simultaneous uploads, and Drive outages.
+
+### Phase 5 — Conflict, bootstrap, and administration workflows
+- Add reviewed conflict resolution and propagate each resolution as an auditable change.
+- Integrate encrypted initial bootstrap with explicit source/receiver confirmation and post-import financial verification.
+- Add sync status, device health, pending/failed event inspection, retry controls, and recovery review.
+- Add logo asset transfer only after the business-record protocol is stable.
+
+### Phase 6 — Release validation
+- Run multi-device end-to-end tests for sales, partial payments, expenses, corrections, deletion, year boundaries, and stock/business rules.
+- Test simultaneous offline writes, duplicate/out-of-order delivery, network loss, server restart, device revocation, backup restore, key rotation, and schema upgrades.
+- Roll out to a small pilot group before enabling synchronization for all installations.
+
+## Safety rules
+
+- Do not copy or share the live SQLite database file between computers.
+- Do not acknowledge an event until the receiver has durably recorded the apply result or durable conflict.
+- Never use last-write-wins for financial records.
+- Never silently discard or overwrite sales, payments, expenses, or stock movements.
+- Never auto-bootstrap or merge two populated databases.
+- Never send plaintext business records, customer data, credentials, or encryption keys through Telegram or an untrusted channel.
+- Keep synchronization disabled when device identity, secure key storage, peer trust, or recovery state cannot be verified.
+- Preserve migration history; add new migration versions only.
+- Keep changes on the feature branch and do not merge PR #1 without explicit approval.
+
+## Audit conclusion
+
+The repository has reusable synchronization primitives and meaningful automated unit/integration tests. The remaining work is to connect them into complete, durable transport workflows, then add operator-facing recovery and end-to-end verification. The application must not be represented as supporting live multi-device internet/LAN synchronization until those acceptance tests pass.
