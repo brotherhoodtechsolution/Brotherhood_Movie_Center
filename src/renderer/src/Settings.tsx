@@ -10,6 +10,7 @@ import {
   Database,
   Bell,
   Monitor,
+  Network,
   ChevronRight
 } from 'lucide-react'
 
@@ -19,6 +20,7 @@ const settingSections = [
   { name: 'Business Profile', description: 'Manage your movie center information', icon: Building2 },
   { name: 'Calendar & Regional', description: 'Ethiopian calendar, date and currency settings', icon: CalendarDays },
   { name: 'Security & Privacy', description: 'Password and security preferences', icon: ShieldCheck },
+  { name: 'LAN Network', description: 'Administrator-controlled local network listener', icon: Network },
   { name: 'Excel & Documents', description: 'Configure import, export and documents', icon: FileSpreadsheet },
   { name: 'Backup & Storage', description: 'Manage database backups and storage', icon: Database },
   { name: 'Notifications', description: 'Manage system notifications', icon: Bell },
@@ -116,6 +118,19 @@ const [outstandingAlerts, setOutstandingAlerts] = useState<OutstandingBillAlert[
 const [alertsLoading, setAlertsLoading] = useState(false)
 const [alertsError, setAlertsError] = useState('')
 const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
+const [lanInterfaceName, setLanInterfaceName] = useState('')
+const [lanAddress, setLanAddress] = useState('')
+const [lanPort, setLanPort] = useState('8765')
+const [lanStatus, setLanStatus] = useState<
+  | { state: 'stopped' }
+  | { state: 'starting' }
+  | { state: 'running'; address: string; port: number }
+  | { state: 'stopping'; address: string; port: number }
+>({ state: 'stopped' })
+const [lanLoading, setLanLoading] = useState(false)
+const [lanBusy, setLanBusy] = useState(false)
+const [lanMessage, setLanMessage] = useState('')
+const [lanError, setLanError] = useState('')
 
 
   useEffect(() => {
@@ -134,6 +149,17 @@ const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
       .finally(() => { if (active) setAutoLockLoading(false) })
     return () => { active = false }
   }, [activeSection])
+  useEffect(() => {
+    if (activeSection !== 'LAN Network') return
+    let active = true
+    setLanLoading(true)
+    window.api.getLanListenerStatus()
+      .then((status) => { if (active) { setLanStatus(status); setLanError('') } })
+      .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener status.') })
+      .finally(() => { if (active) setLanLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+
   useEffect(() => {
     if (activeSection !== 'Notifications') return
     let active = true
@@ -397,6 +423,29 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try { await window.api.changePassword({ currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setConfirmNewPassword(''); setPasswordMessage('Your password was changed successfully.') }
     catch (error) { setPasswordError(error instanceof Error ? error.message : 'Unable to change password.') }
     finally { setPasswordSaving(false) }
+  }
+
+  const handleStartLanListener = async (): Promise<void> => {
+    setLanBusy(true); setLanError(''); setLanMessage('')
+    try {
+      const result = await window.api.startLanListener({ interfaceName: lanInterfaceName, address: lanAddress, port: Number(lanPort) })
+      setLanStatus({ state: 'running', address: result.address, port: result.port })
+      setLanMessage('The LAN listener is running on the selected interface.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not start the LAN listener.')
+      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
+    } finally { setLanBusy(false) }
+  }
+
+  const handleStopLanListener = async (): Promise<void> => {
+    setLanBusy(true); setLanError(''); setLanMessage('')
+    try {
+      await window.api.stopLanListener()
+      setLanStatus({ state: 'stopped' }); setLanMessage('The LAN listener has stopped.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not stop the LAN listener.')
+      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
+    } finally { setLanBusy(false) }
   }
 
   return (
@@ -992,6 +1041,30 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <p className="settings-message">{documentMessage}</p>
       )}
     </div>
+  </div>
+ ) : activeSection === 'LAN Network' ? (
+  <div className="documents-settings">
+    <div className="security-intro"><div className="security-icon"><Network size={28} /></div><div><h3>Local Network Listener</h3><p>Start or stop this computer's mutual-TLS LAN sync endpoint. Administrator access is required.</p></div></div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info"><span>Listener status</span><strong>{lanLoading ? 'Checking...' : lanStatus.state === 'running' ? 'Running' : lanStatus.state === 'stopped' ? 'Stopped' : lanStatus.state}</strong></div>
+      {lanStatus.state === 'running' && <div className="documents-setting-info"><span>Bound endpoint</span><strong>{lanStatus.address}:{lanStatus.port}</strong></div>}
+    </div>
+    <div className="documents-setting-card">
+      <h4>Endpoint selection</h4>
+      <p>Enter the exact Windows network interface name and private IPv4 address assigned to it. The app rejects unassigned or non-private addresses.</p>
+      <div className="profile-form-grid">
+        <label>Network interface name<input value={lanInterfaceName} onChange={(event) => setLanInterfaceName(event.target.value)} maxLength={128} placeholder="e.g. Ethernet or Wi-Fi" disabled={lanBusy || lanStatus.state === 'running'} /></label>
+        <label>Private IPv4 address<input value={lanAddress} onChange={(event) => setLanAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.20" disabled={lanBusy || lanStatus.state === 'running'} /></label>
+        <label>Port<input type="number" min={1024} max={65535} step={1} value={lanPort} onChange={(event) => setLanPort(event.target.value)} disabled={lanBusy || lanStatus.state === 'running'} /></label>
+      </div>
+      <p>Endpoint values are entered each time and are not saved between launches. Automatic listener startup and network discovery remain disabled.</p>
+    </div>
+    <div className="documents-save-actions">
+      <button className="profile-save-button" type="button" onClick={() => void handleStartLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'stopped' || !lanInterfaceName.trim() || !lanAddress.trim() || !lanPort.trim()}>{lanBusy ? 'Working...' : 'Start LAN Listener'}</button>
+      <button className="profile-save-button" type="button" onClick={() => void handleStopLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'running'}>Stop LAN Listener</button>
+    </div>
+    {lanError && <p className="database-error" role="alert">{lanError}</p>}
+    {lanMessage && <p className="user-success-message" role="status">{lanMessage}</p>}
   </div>
 ) : activeSection === 'Notifications' ? (
   <div className="notifications-settings">
