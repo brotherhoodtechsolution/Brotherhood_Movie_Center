@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3'
@@ -103,7 +103,11 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   assertUuid(p.senderDeviceId as string, 'sender identity')
   assertUuid(p.recipientDeviceId as string, 'recipient identity')
   assertUuid(p.changeId as string, 'change identity')
-  assertSequence(p.sequence as number)
+  if (p.protocolVersion !== '1' || typeof p.sequence !== 'string' || !/^[1-9][0-9]*$/.test(p.sequence)) {
+    throw new Error('Google Drive package protocol metadata is invalid.')
+  }
+  const sequence = Number(p.sequence)
+  assertSequence(sequence)
   if (typeof item.name !== 'string' || !/^bmc-sync-v1-[0-9a-f-]{36}\.bmc$/.test(item.name) ||
       item.mimeType !== PACKAGE_MIME_TYPE || !Number.isSafeInteger(Number(item.size)) ||
       Number(item.size) < 1 || Number(item.size) > MAX_PACKAGE_BYTES ||
@@ -117,7 +121,7 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
     senderDeviceId: p.senderDeviceId as string,
     recipientDeviceId: p.recipientDeviceId as string,
     changeId: p.changeId as string,
-    sequence: p.sequence as number,
+    sequence,
     ...(typeof item.createdTime === 'string' ? { createdTime: item.createdTime } : {})
   }
 }
