@@ -192,6 +192,22 @@ test('Google Drive API errors do not leak response bodies or tokens', async () =
 })
 
 
+test('Google Drive acknowledgement upload ignores a same-change change package during retry lookup', async () => {
+  let posted = false
+  const uploaded = await uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7, packageType: 'ack' },
+    encryptedPackage: packageBytes,
+    fetcher: async (_input, init) => {
+      if (!init?.method) return jsonResponse({ files: [driveFile()] })
+      posted = true
+      return jsonResponse(driveFile(packageBytes.length, 'ack'))
+    }
+  })
+  assert.equal(posted, true)
+  assert.equal(uploaded.packageType, 'ack')
+})
+
 test('Google Drive acknowledgement packages have a distinct type and filename', async () => {
   const ackFile = driveFile(packageBytes.length, 'ack')
   const page = await listGoogleDriveSyncPackages({
