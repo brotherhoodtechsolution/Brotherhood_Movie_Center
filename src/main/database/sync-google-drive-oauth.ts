@@ -158,7 +158,21 @@ async function requestToken(
   } catch {
     throw new Error('Google OAuth returned an unreadable token response.')
   }
-  if (!response.ok) throw new Error('Google OAuth token request failed (HTTP ' + response.status + ').')
+  if (!response.ok) {
+    const details = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+    const errorCode = typeof details.error === 'string' && /^[a-z0-9_]{1,64}$/i.test(details.error)
+      ? details.error
+      : 'unknown_error'
+    const description = typeof details.error_description === 'string'
+      ? details.error_description.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)
+      : ''
+    throw new Error(
+      'Google OAuth token request failed (HTTP ' + response.status + ', ' + errorCode + ').' +
+      (description ? ' ' + description : '')
+    )
+  }
   return parseTokenResponse(parsed)
 }
 
