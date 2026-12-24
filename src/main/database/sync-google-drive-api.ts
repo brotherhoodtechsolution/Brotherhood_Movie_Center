@@ -126,6 +126,37 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   }
 }
 
+export interface GoogleDriveSyncFolder {
+  id: string
+  name: string
+}
+
+/** Confirms that the user-selected Drive item is an accessible, non-trashed folder. */
+export async function verifyGoogleDriveSyncFolder(input: {
+  accessToken: string
+  folderId: string
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveSyncFolder> {
+  assertDriveId(input.folderId, 'folder ID')
+  const url = new URL(DRIVE_API + '/files/' + encodeURIComponent(input.folderId))
+  url.searchParams.set('fields', 'id,name,mimeType,trashed')
+  const response = await (input.fetcher ?? fetch)(url, {
+    headers: authHeaders(input.accessToken),
+    signal: AbortSignal.timeout(15_000)
+  })
+  await assertResponse(response, 'folder verification')
+  const value = await readJson<unknown>(response)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Google Drive folder metadata is invalid.')
+  }
+  const folder = value as Record<string, unknown>
+  if (folder.id !== input.folderId || folder.mimeType !== 'application/vnd.google-apps.folder' ||
+      folder.trashed !== false || typeof folder.name !== 'string' || !folder.name.trim() || folder.name.length > 255) {
+    throw new Error('Choose an existing, accessible Google Drive folder that is not in the trash.')
+  }
+  return { id: input.folderId, name: folder.name }
+}
+
 /** Lists only encrypted package files addressed to this exact local device in the selected folder. */
 export async function listGoogleDriveSyncPackages(input: {
   accessToken: string
