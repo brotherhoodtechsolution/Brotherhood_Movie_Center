@@ -167,7 +167,9 @@ const [googleDriveError, setGoogleDriveError] = useState('')
   useEffect(() => {
     if (activeSection !== 'Internet Sync') return
     let active = true
-    setGoogleDriveLoading(true)
+    Promise.resolve().then(() => {
+      if (active) setGoogleDriveLoading(true)
+    })
     window.api.getGoogleDriveSyncStatus()
       .then((status) => {
         if (!active) return
