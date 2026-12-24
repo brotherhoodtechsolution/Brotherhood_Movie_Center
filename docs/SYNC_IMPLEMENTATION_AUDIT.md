@@ -138,3 +138,14 @@ The following Phase 3 building blocks are now implemented on the feature branch:
 - Automated coverage now includes the database-backed server adapter and private endpoint validation. The latest code validation completed with 117 tests passing, zero failures, lint, type-check, and application build successful.
 
 **Still outstanding:** no lifecycle/scheduler wires the sender or listener into the running application; no LAN listener is enabled; peer endpoint settings and approval/revocation workflows are not complete in the administrator UI; internet transport is not yet integrated with this sender; and two-computer acceptance tests have not been performed. The app must not yet be described as providing operational live LAN or internet synchronization.
+
+
+## Latest LAN sender/coordinator status correction
+
+The Phase 3 building blocks have advanced beyond the earlier audit sections above:
+
+- `sync-lan-https-server-adapter.ts` prepares the TLS 1.3 mutual-authenticated server configuration, approved peer CA trust bundle, live client certificate authorization callback, and durable incoming processor. It does not open a socket.
+- `sync-lan-https-client.ts` implements one-change outbound delivery over TLS 1.3 mutual authentication, explicit private IPv4 endpoints, peer CA pinning, server device/IP identity checks, bounded exact-change acknowledgements, and durable retry/acknowledgement integration.
+- `sync-lan-delivery-coordinator.ts` adds an explicitly invoked, single-flight, bounded sequential cycle for a caller-supplied approved peer list. It rejects duplicate identities and invalid endpoints and stops a peer's batch on idle or failure. It has no startup hook, timer, discovery, or implicit endpoint configuration.
+
+These components remain deliberately unconnected to application startup and administrator settings. No LAN listener or background sender is enabled. Peer configuration/approval UI, listener lifecycle controls, shared internet/LAN coordination, and real two-computer tests are still outstanding. The earlier gap list should be read with this progress update in mind; it is not evidence that the sender/client primitives are absent.
