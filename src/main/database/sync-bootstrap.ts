@@ -339,6 +339,9 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
+  // Check business history first so a repeated import reports the existing
+  // receiver-data guard, even when the imported source is now pending review.
+  isEmptyReceiver(db)
 
   // Pairing registers the source device before bootstrap. Preserve that approved
   // identity and credential instead of trying to insert the same device again.
@@ -364,8 +367,6 @@ export function importSyncBootstrapSnapshot(
   if (existingDelivery?.bootstrap_status === 'ready') {
     throw new Error('This peer is already bootstrap-ready; use a reviewed re-bootstrap procedure.')
   }
-  isEmptyReceiver(db)
-
   withSyncApplyContext(db, () => {
     isEmptyReceiver(db)
     const insertDay = db.prepare(`
