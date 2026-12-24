@@ -1991,7 +1991,7 @@ test('pairing session managers complete a two-computer exchange and register bot
     assert.equal(acknowledged.registration.status, 'pending')
     assert.equal(acknowledged.registration.approvalRequired, true)
 
-    const receiverRegistration = receiver.completeAcknowledgement(
+    const receiverRegistration = await receiver.completeAcknowledgement(
       offerId, acknowledged.acknowledgement, 'Source computer',
       sourceIdentity.keyFingerprint, receiverAdmin, now
     )
@@ -2032,7 +2032,7 @@ test('pairing session manager requires an exact out-of-band fingerprint confirma
     const offered = await receiver.createOffer(now)
     const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
     await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
-    assert.throws(
+    await assert.rejects(
       () => receiver.completeAcknowledgement(offered.offer.offer.offerId, {} as never, 'Source computer', sourceIdentity.keyFingerprint, 0, now),
       /Verify the peer fingerprint/
     )
