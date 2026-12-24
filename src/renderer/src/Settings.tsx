@@ -152,7 +152,6 @@ const [lanError, setLanError] = useState('')
   useEffect(() => {
     if (activeSection !== 'LAN Network') return
     let active = true
-    setLanLoading(true)
     window.api.getLanListenerStatus()
       .then((status) => { if (active) { setLanStatus(status); setLanError('') } })
       .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener status.') })
@@ -1052,7 +1051,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   </div>
  ) : activeSection === 'LAN Network' ? (
   <div className="documents-settings">
-    <div className="security-intro"><div className="security-icon"><Network size={28} /></div><div><h3>Local Network Listener</h3><p>Start or stop this computer's mutual-TLS LAN sync endpoint. Administrator access is required.</p></div></div>
+    <div className="security-intro"><div className="security-icon"><Network size={28} /></div><div><h3>Local Network Listener</h3><p>Start or stop this computer&apos;s mutual-TLS LAN sync endpoint. Administrator access is required.</p></div></div>
     <div className="documents-setting-card">
       <div className="documents-setting-info"><span>Listener status</span><strong>{lanLoading ? 'Checking...' : lanStatus.state === 'running' ? 'Running' : lanStatus.state === 'stopped' ? 'Stopped' : lanStatus.state}</strong></div>
       {lanStatus.state === 'running' && <div className="documents-setting-info"><span>Bound endpoint</span><strong>{lanStatus.address}:{lanStatus.port}</strong></div>}
