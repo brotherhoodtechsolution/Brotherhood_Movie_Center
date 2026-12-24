@@ -42,7 +42,7 @@ export function closeDatabase(): void {
 export function getDatabasePath(): string {
   return join(
     app.getPath('appData'),
-    'BrotherHoodMovieCenter',
+    app.isPackaged ? 'BrotherHoodMovieCenter' : 'BrotherHoodMovieCenter-Development',
     'database',
     'brotherhood.db'
   )
