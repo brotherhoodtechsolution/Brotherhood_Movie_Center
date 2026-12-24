@@ -111,7 +111,7 @@ test('non-administrator accounts can be disabled without affecting administrator
 })
 
 test('login attempt limits are isolated per normalized account key', () => {
-  let now = 1_000
+  const now = 1_000
   const limiter = new LoginAttemptLimiter(2, 60_000, 10, () => now)
   limiter.recordFailure('alice')
   limiter.recordFailure('alice')
