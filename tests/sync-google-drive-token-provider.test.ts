@@ -47,7 +47,7 @@ test('token provider decrypts refresh token, refreshes access token, and never r
   })
   assert.equal(token, 'new_google_access_token_value_long_enough')
   assert.match(body, /grant_type=refresh_token/)
-  assert.doesNotMatch(body, /refresh_token_value_long_enough_for_google_oauth/)
+  assert.match(body, /refresh_token=refresh_token_value_long_enough_for_google_oauth/)
 })
 
 test('token provider re-encrypts credentials when OS storage requests migration', async () => {
