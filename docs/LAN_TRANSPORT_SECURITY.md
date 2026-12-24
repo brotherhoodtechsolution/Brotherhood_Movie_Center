@@ -162,3 +162,10 @@ Certificate issuance and encrypted storage are implemented with `@peculiar/x509`
 - Unit tests cover server adapter composition, approved-CA-only trust, certificate IP binding, missing-trust rejection, and private endpoint validation.
 
 **Not yet production-operational:** no application lifecycle starts the LAN listener; no background coordinator schedules the outbound sender; pairing/approval and peer endpoint management are not exposed in the administrator UI; internet/Google Drive sync is not yet unified with LAN transport; and no two-computer interoperability, interruption, duplicate-delivery, or recovery test has been completed. Keep LAN disabled until those gates pass.
+
+
+## Latest delivery coordinator status
+
+`sync-lan-delivery-coordinator.ts` now provides an explicitly invoked, single-flight bounded cycle over a caller-supplied list of peer UUIDs and private IPv4 endpoints. It processes each peer serially, stops on idle or the first failed delivery, rejects duplicate peers and invalid endpoints, and caps a run at 20 changes per peer. It contains no timer, startup hook, discovery, endpoint defaults, or automatic network activity. The caller must supply the approved peer list and invoke a cycle deliberately.
+
+This coordinator is orchestration groundwork only. It is not registered in application startup, is not scheduled, and does not enable the HTTPS listener. Administrator-controlled peer endpoint persistence/UI, listener start/stop controls, and two-computer acceptance tests remain required.
