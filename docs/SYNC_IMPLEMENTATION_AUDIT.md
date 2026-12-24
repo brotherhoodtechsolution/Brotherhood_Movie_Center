@@ -179,3 +179,20 @@ The feature branch now contains the first isolated Google Drive desktop OAuth pr
 - Focused unit tests cover PKCE request construction, loopback-only redirects, callback state/selection validation, token exchange, and refresh behavior.
 
 **This is not yet a working cloud sync integration.** The loopback HTTP listener and system-browser launch, secure refresh-token persistence using Electron safeStorage, Drive folder metadata verification, encrypted package upload/download, per-device cloud acknowledgements, polling/retry coordination, administrator UI, and multi-account end-to-end tests remain outstanding. No Google token or API key is stored in the repository. The Picker API key remains an operator-supplied configuration value and must not be committed.
+
+
+## Google Drive desktop authorization and folder selection — implemented, delivery pending
+
+The feature branch now includes a first end-user connection flow:
+
+- Uses Google's documented desktop/mobile one-pick flow: system browser, `trigger_onepick=true`, `prompt=consent`, the single `drive.file` scope, and folder-only MIME filtering.
+- Starts an ephemeral IPv4 loopback HTTP callback listener on a random port; validates exact host/path, OAuth state, returned authorization code, and exactly one selected folder ID.
+- Uses PKCE S256 and exchanges the code without a client secret.
+- Requires a refresh token before reporting a successful connection.
+- Encrypts the refresh token with Electron OS-backed secure storage before writing it to the local SQLite settings table. Linux rejects unsupported/weak secure-storage backends.
+- Adds administrator-only connect/status/disconnect IPC and an Internet Sync settings panel. Each computer is authorized separately.
+- Adds tests for successful Picker callback/token exchange and state-tampering rejection.
+
+The selected folder ID is stored as a non-secret setting. Disconnect removes the local encrypted refresh token and folder selection. OAuth tokens are not returned to the renderer and are not written to logs.
+
+**Important limitation:** this milestone only connects the Google account and records the selected folder. It does not yet upload/download sync packages, refresh tokens for background jobs, coordinate cloud acknowledgements, or run cloud synchronization. LAN remains a separate manual transport. A real Google account authorization test and two-computer test are still required.
