@@ -38,6 +38,7 @@ import {
   completeAuthenticatedSyncPairing,
 } from '../src/main/database/sync-pairing-authenticated.ts'
 import { SyncPairingSessionManager } from '../src/main/database/sync-pairing-session.ts'
+import { getApprovedBootstrapPairingSecret } from '../src/main/database/sync-bootstrap-pairing-secret.ts'
 import { provisionLanPeerTransportKeys, getLanPeerTransportKeys } from '../src/main/database/sync-lan-key-storage.ts'
 import { LanKeyExchangeSessionManager } from '../src/main/database/sync-lan-key-exchange-session.ts'
 
@@ -2005,6 +2006,27 @@ test('pairing session managers complete a two-computer exchange and register bot
       assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
       assert.equal((db.prepare('SELECT status FROM device_credentials WHERE device_id = ?').get(peerId) as { status: string }).status, 'pending')
       assert.equal((db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(peerId) as { sync_status: string }).sync_status, 'pending_approval')
+    }
+
+    await assert.rejects(
+      () => getApprovedBootstrapPairingSecret(receiverDb, storage, sourceIdentity.deviceId),
+      /until this peer is approved/
+    )
+    await assert.rejects(
+      () => getApprovedBootstrapPairingSecret(sourceDb, storage, receiverIdentity.deviceId),
+      /until this peer is approved/
+    )
+
+    approvePairedDevice(receiverDb, acknowledged.registration.credentialId, receiverAdmin)
+    approvePairedDevice(sourceDb, receiverRegistration.credentialId, sourceAdmin)
+    const receiverSecret = await getApprovedBootstrapPairingSecret(receiverDb, storage, sourceIdentity.deviceId)
+    const sourceSecret = await getApprovedBootstrapPairingSecret(sourceDb, storage, receiverIdentity.deviceId)
+    try {
+      assert.equal(receiverSecret.length, 32)
+      assert.deepEqual(receiverSecret, sourceSecret)
+    } finally {
+      receiverSecret.fill(0)
+      sourceSecret.fill(0)
     }
   } finally {
     receiverDb.close()
