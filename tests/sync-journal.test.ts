@@ -2345,3 +2345,58 @@ test('outgoing sync delivery respects bootstrap baselines and waits for every re
     db.close()
   }
 })
+
+
+test('bootstrap snapshot imports atomically into an empty receiver and preserves its local identity', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    const sourceIdentity = captureLocalSyncIdentity(source)
+    const receiverIdentity = captureLocalSyncIdentity(receiver)
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+
+    assert.equal(result.snapshotId, snapshot.snapshotId)
+    assert.equal(result.businessDays, 0)
+    assert.equal(result.transactions, 0)
+    assert.equal(result.expenses, 0)
+    assert.equal(result.payments, 0)
+    assert.equal(result.tombstones, 0)
+    assert.deepEqual(captureLocalSyncIdentity(receiver), receiverIdentity)
+    assert.notDeepEqual(sourceIdentity, receiverIdentity)
+    assert.equal((receiver.prepare(
+      "SELECT COUNT(*) AS count FROM sync_queue"
+    ).get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare(
+      "SELECT sync_status FROM sync_state WHERE device_id = ?"
+    ).get(receiverIdentity.deviceId) as { sync_status: string }).sync_status, 'bootstrap_review_required')
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, snapshot), /no business history/)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('encrypted bootstrap package authenticates its contents and rejects tampering', () => {
+  const db = createDatabase()
+  try {
+    const snapshot = createSyncBootstrapSnapshot(db)
+    const encryptionKey = createSyncBootstrapEncryptionKey()
+    const decryptionKey = Buffer.from(encryptionKey)
+    const encrypted = encryptSyncBootstrapPackage(snapshot, encryptionKey)
+    assert.doesNotMatch(encrypted.toString('utf8'), /Brother Hood Movie Center/)
+    const restored = decryptSyncBootstrapPackage(encrypted, decryptionKey)
+    assert.equal(restored.snapshotId, snapshot.snapshotId)
+
+    const tampered = Buffer.from(encrypted)
+    tampered[tampered.length - 1] ^= 1
+    assert.throws(
+      () => decryptSyncBootstrapPackage(tampered, Buffer.from(createSyncBootstrapEncryptionKey())),
+      /authentication failed|invalid|format/i
+    )
+    encrypted.fill(0)
+    tampered.fill(0)
+  } finally {
+    db.close()
+  }
+})
