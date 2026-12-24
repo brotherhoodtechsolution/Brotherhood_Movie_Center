@@ -356,6 +356,20 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     return lanListener.status()
   })
 
+  registerSecureIpcHandler('sync-lan-listener:settings', () => {
+    requireRole('admin')
+    const rows = db.prepare(
+      "SELECT setting_key AS key, setting_value AS value FROM app_settings WHERE setting_key IN ('lan_interface_name', 'lan_address', 'lan_port')"
+    ).all() as { key: string; value: string }[]
+    const settings = new Map(rows.map((row) => [row.key, row.value]))
+    const port = Number(settings.get('lan_port') ?? '8765')
+    return {
+      interfaceName: settings.get('lan_interface_name') ?? '',
+      address: settings.get('lan_address') ?? '',
+      port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8765
+    }
+  })
+
   registerSecureIpcHandler('sync-lan-listener:start', async (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw as Record<string, unknown>
@@ -369,14 +383,47 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
       throw new Error('Choose a port between 1024 and 65535.')
     }
-    requestedLanEndpoint = {
+    const previousEndpoint = requestedLanEndpoint
+    const nextEndpoint = {
       interfaceName: data.interfaceName.trim(),
       address: data.address.trim(),
       port
     }
-    const started = await lanListener.start()
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-listener-started', 'sync', ?)")
-      .run(actor.id, JSON.stringify(started))
+    requestedLanEndpoint = nextEndpoint
+    let started: Awaited<ReturnType<typeof lanListener.start>>
+    try {
+      started = await lanListener.start()
+    } catch (error) {
+      requestedLanEndpoint = previousEndpoint
+      throw error
+    }
+    try {
+      db.transaction(() => {
+        const saveSetting = db.prepare(`
+          INSERT INTO app_settings (setting_key, setting_value, updated_at)
+          VALUES (?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(setting_key) DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_at = CURRENT_TIMESTAMP
+        `)
+        saveSetting.run('lan_interface_name', nextEndpoint.interfaceName)
+        saveSetting.run('lan_address', nextEndpoint.address)
+        saveSetting.run('lan_port', String(nextEndpoint.port))
+        db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'lan-listener-started', 'sync', ?)")
+          .run(actor.id, JSON.stringify(started))
+      })()
+    } catch (error) {
+      try {
+        await lanListener.stop()
+        requestedLanEndpoint = previousEndpoint
+      } catch (stopError) {
+        throw new Error(
+          'The listener started, but its settings could not be saved and the listener could not be stopped. ' +
+          (stopError instanceof Error ? stopError.message : 'Unknown shutdown error')
+        )
+      }
+      throw error
+    }
     return { success: true, ...started }
   })
 
