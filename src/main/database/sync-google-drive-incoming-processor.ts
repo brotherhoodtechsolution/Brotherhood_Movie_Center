@@ -35,11 +35,13 @@ export function createGoogleDriveIncomingPackageProcessor(
         !UUID_PATTERN.test(metadata.recipientDeviceId) ||
         !UUID_PATTERN.test(metadata.changeId) ||
         !Number.isSafeInteger(metadata.sequence) || metadata.sequence < 1 ||
+        !Number.isSafeInteger(metadata.size) || metadata.size < 1 ||
         metadata.recipientDeviceId !== options.localDeviceId) {
       throw new Error('Google Drive package routing metadata is invalid.')
     }
     if (!(encryptedPackage instanceof Uint8Array) ||
-        encryptedPackage.byteLength < 1 || encryptedPackage.byteLength > 4 * 1024 * 1024) {
+        encryptedPackage.byteLength < 1 || encryptedPackage.byteLength > 4 * 1024 * 1024 ||
+        encryptedPackage.byteLength !== metadata.size) {
       throw new Error('Google Drive encrypted package size is invalid.')
     }
 
