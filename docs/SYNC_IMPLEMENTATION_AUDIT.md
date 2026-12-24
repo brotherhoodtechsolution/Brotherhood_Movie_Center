@@ -50,7 +50,7 @@ This audit retains that documented direction. It does not introduce a separate c
 - Change and acknowledgement packages have distinct metadata and filenames. Legacy packages without a package type are interpreted as change packages.
 - Incoming packages are signature-checked, decrypted with the approved directional peer key, checked against Drive routing metadata, and applied through the existing SQLite inbox.
 - Acknowledgements are signed and encrypted with the same device credentials and directional transport keys. The sender verifies the acknowledgement against the exact peer, change ID, and sequence before acknowledging its durable outbox row.
-- A Drive delivery cycle processes incoming packages, uploads pending changes, and retries until a verified receipt arrives. Upload acceptance alone does not mark a change delivered.
+- A Drive delivery cycle processes incoming packages, uploads pending changes, and retries until a verified receipt arrives. Upload acceptance alone does not mark a change delivered. After a receiver uploads a durable acknowledgement, it removes the addressed change package; the sender removes the acknowledgement only after committing the verified receipt locally. Failed cleanup is retried without undoing the durable delivery record.
 - Settings exposes an administrator-triggered “Sync now” action. A single-flight background poller also runs while the application is open, with a 60-second interval and shutdown coordination.
 - Bootstrap snapshot transfer is not yet integrated into Drive. Devices must already be paired, approved, and bootstrapped before normal change delivery can proceed.
 - These modules have not yet been validated against two real installed computers and a live shared Drive folder.
