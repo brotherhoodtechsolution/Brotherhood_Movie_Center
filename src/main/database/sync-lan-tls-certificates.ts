@@ -153,14 +153,14 @@ export async function generateLanTlsCa(
     notBefore,
     notAfter,
     signingAlgorithm: ALGORITHM,
-    keys,
+    keys: keys as unknown as CryptoKeyPair,
     extensions: [
       new x509.BasicConstraintsExtension(true, 0, true),
       new x509.KeyUsagesExtension(
         x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
         true
       ),
-      await x509.SubjectKeyIdentifierExtension.create(keys.publicKey)
+      await x509.SubjectKeyIdentifierExtension.create(keys.publicKey as unknown as CryptoKey)
     ]
   })
 
@@ -210,7 +210,7 @@ export async function issueLanTlsCertificate(
       ALGORITHM,
       false,
       ['sign']
-    )
+    ) as unknown as CryptoKey
     const leafKeys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify'])
     const notBefore = new Date(now.getTime() - CLOCK_SKEW_MS)
     const notAfter = new Date(now.getTime() + LEAF_VALIDITY_MS)
@@ -223,7 +223,7 @@ export async function issueLanTlsCertificate(
       issuer: ca.certificate.subject,
       notBefore,
       notAfter,
-      publicKey: leafKeys.publicKey,
+      publicKey: leafKeys.publicKey as unknown as CryptoKey,
       signingKey: caPrivateKey,
       signingAlgorithm: ALGORITHM,
       extensions: [
@@ -231,7 +231,7 @@ export async function issueLanTlsCertificate(
         new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
         new x509.ExtendedKeyUsageExtension([extendedUsage]),
         new x509.SubjectAlternativeNameExtension(sans),
-        await x509.SubjectKeyIdentifierExtension.create(leafKeys.publicKey),
+        await x509.SubjectKeyIdentifierExtension.create(leafKeys.publicKey as unknown as CryptoKey),
         await x509.AuthorityKeyIdentifierExtension.create(ca.certificate)
       ]
     })
