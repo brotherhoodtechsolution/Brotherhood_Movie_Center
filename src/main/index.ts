@@ -10,7 +10,8 @@ import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
-import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
+import { ensureLocalDeviceSigningKey, signLocalDeviceMessage } from './database/sync-device-key-storage'
+import { ensureLocalLanTlsCa } from './database/sync-lan-tls-provisioning'
 
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
@@ -189,15 +190,34 @@ app.whenReady().then(async () => {
 
   // Keep the per-installation signing private key outside SQLite and backups.
   // If OS-backed encryption is unavailable, leave synchronization disabled.
+  const syncStorageDirectory = join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
   try {
     const signingIdentity = await ensureLocalDeviceSigningKey(
       database,
       safeStorage,
-      join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
+      syncStorageDirectory
     )
     console.log('Local device signing identity is ready:', signingIdentity.keyFingerprint)
+
+    const lanTls = await ensureLocalLanTlsCa(
+      safeStorage,
+      syncStorageDirectory,
+      signingIdentity.deviceId,
+      (message) => signLocalDeviceMessage(
+        database,
+        safeStorage,
+        syncStorageDirectory,
+        message
+      )
+    )
+    console.log(
+      'Local LAN TLS trust anchor is ready:',
+      lanTls.attestation.certificateSha256,
+      'created:',
+      lanTls.created
+    )
   } catch (error) {
-    console.error('Device signing identity unavailable; synchronization remains disabled:', error)
+    console.error('Device sync identity or LAN TLS trust anchor unavailable; synchronization remains disabled:', error)
   }
 
   void runAutomaticBackup().catch((error) => {
