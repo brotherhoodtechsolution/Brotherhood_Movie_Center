@@ -135,7 +135,13 @@ export async function deliverNextGoogleDriveSyncChange(
   const localDeviceId = readLocalDeviceId(db)
   if (localDeviceId === peerDeviceId) throw new Error('Google Drive cannot synchronize a device with itself.')
 
-  const change = claimNextSyncDelivery(db, peerDeviceId)
+  let change: ReturnType<typeof claimNextSyncDelivery> = null
+  let claimError: string | null = null
+  try {
+    change = claimNextSyncDelivery(db, peerDeviceId)
+  } catch (error) {
+    claimError = error instanceof Error ? error.message : 'Peer delivery is currently paused.'
+  }
   let incomingProcessed = 0
   if (!change) {
     // No outbound event is currently due; still accept inbound changes.
@@ -156,7 +162,11 @@ export async function deliverNextGoogleDriveSyncChange(
       localDeviceId, peerDeviceId, files: page.files, fetcher
     })
 
-    if (!change) return { status: 'idle', peerDeviceId, incomingProcessed }
+    if (!change) {
+      return claimError
+        ? { status: 'failed', peerDeviceId, changeId: null, error: claimError, incomingProcessed }
+        : { status: 'idle', peerDeviceId, incomingProcessed }
+    }
 
     const receiptFile = page.files.find((file) =>
       file.packageType === 'ack' &&
