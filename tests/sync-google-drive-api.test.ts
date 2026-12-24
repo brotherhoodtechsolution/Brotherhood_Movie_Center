@@ -48,7 +48,6 @@ function fileMetadata(): GoogleDriveSyncPackageMetadata {
     recipientDeviceId: recipient,
     changeId,
     sequence: 7,
-    packageType: 'change',
     createdTime: '2026-12-24T10:00:00.000Z'
   }
 }
@@ -192,15 +191,19 @@ test('Google Drive acknowledgement packages have a distinct type and filename', 
   assert.equal(page.files[0].packageType, 'ack')
   assert.match(page.files[0].name, /-ack\\.bmc$/)
   let uploadedBody = ''
+  let uploadCalls = 0
   const uploaded = await uploadGoogleDriveSyncPackage({
     accessToken, folderId,
     descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7, packageType: 'ack' },
     encryptedPackage: packageBytes,
     fetcher: async (_input, init) => {
-      uploadedBody = Buffer.from(init?.body as ArrayBuffer).toString('utf8')
+      uploadCalls += 1
+      if (!init?.method) return jsonResponse({ files: [] })
+      uploadedBody = Buffer.from(init.body as ArrayBuffer).toString('utf8')
       return jsonResponse(ackFile)
     }
   })
+  assert.equal(uploadCalls, 2)
   assert.equal(uploaded.packageType, 'ack')
   assert.match(uploaded.name, /-ack\\.bmc$/)
   assert.match(uploadedBody, /"packageType":"ack"/)
