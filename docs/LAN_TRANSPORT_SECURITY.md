@@ -183,3 +183,17 @@ This coordinator is orchestration groundwork only. It is not registered in appli
 - Unit tests cover explicit start/stop, duplicate starts, failed preparation/bind, close retry, and overlapping lifecycle operations.
 
 **Current boundary:** this controller is not yet connected to IPC, an administrator settings screen, or application startup. No socket is started by merely importing or constructing it. Endpoint persistence, administrator authorization, visible listener status, and real two-computer acceptance tests are still required before enabling LAN transport.
+
+
+## Administrator-controlled LAN listener controls
+
+The main process now exposes an explicit administrator-only lifecycle through secure IPC and the Settings > LAN Network section:
+
+- The administrator must enter the exact network interface name, assigned private IPv4 address, and port for each start request.
+- The existing database-backed adapter rebuilds TLS configuration from the current local CA and active approved peer trust records before binding.
+- The HTTPS server binds only to the selected private interface/address; the mutual-TLS client certificate authorization and durable incoming frame processor remain mandatory.
+- Start, stop, and status IPC handlers require an active administrator session and are registered through the trusted-renderer IPC wrapper.
+- Start and stop actions are written to the audit log.
+- No listener is started during application startup, settings navigation, or module import. No automatic discovery, retry loop, or background start is enabled.
+- Endpoint values are currently transient and must be entered again after restart; persistent endpoint preferences and multi-computer acceptance testing remain outstanding.
+- The UI displays local listener state only. It does not claim that peers are connected or that internet/cloud synchronization is active.
