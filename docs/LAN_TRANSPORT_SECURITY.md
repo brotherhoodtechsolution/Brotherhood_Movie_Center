@@ -168,7 +168,7 @@ Certificate issuance and encrypted storage are implemented with `@peculiar/x509`
 
 `sync-lan-delivery-coordinator.ts` now provides an explicitly invoked, single-flight bounded cycle over a caller-supplied list of peer UUIDs and private IPv4 endpoints. It processes each peer serially, stops on idle or the first failed delivery, rejects duplicate peers and invalid endpoints, and caps a run at 20 changes per peer. It contains no timer, startup hook, discovery, endpoint defaults, or automatic network activity. The caller must supply the approved peer list and invoke a cycle deliberately.
 
-This coordinator is orchestration groundwork only. It is not registered in application startup, is not scheduled, and does not enable the HTTPS listener. Administrator-controlled peer endpoint persistence/UI, listener start/stop controls, and two-computer acceptance tests remain required.
+This coordinator is orchestration groundwork only. It is not registered in application startup, is not scheduled, and does not enable the HTTPS listener. Peer endpoint orchestration and two-computer acceptance tests remain required.
 
 
 ## Explicit listener lifecycle controller
