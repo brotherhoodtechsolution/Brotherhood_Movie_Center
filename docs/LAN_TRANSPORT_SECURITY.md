@@ -195,5 +195,5 @@ The main process now exposes an explicit administrator-only lifecycle through se
 - Start, stop, and status IPC handlers require an active administrator session and are registered through the trusted-renderer IPC wrapper.
 - Start and stop actions are written to the audit log.
 - No listener is started during application startup, settings navigation, or module import. No automatic discovery, retry loop, or background start is enabled.
-- Endpoint values are currently transient and must be entered again after restart; persistent endpoint preferences and multi-computer acceptance testing remain outstanding.
+- The interface name, private IPv4 address, and port are saved in `app_settings` only after a successful listener start, and are restored into the settings form after restart. The listener itself never starts automatically; an administrator must start it manually each session.
 - The UI displays local listener state only. It does not claim that peers are connected or that internet/cloud synchronization is active.
