@@ -92,11 +92,13 @@ export function createSyncBootstrapKeyEnvelope(
   const salt = randomBytes(SALT_BYTES)
   const nonce = randomBytes(NONCE_BYTES)
   const aad = associatedData(context)
-  const wrappingKey = deriveWrappingKey(secret, salt, context)
+  let wrappingKey: Buffer | undefined
+  let wrapped: Buffer | undefined
   try {
+    wrappingKey = deriveWrappingKey(secret, salt, context)
     const cipher = createCipheriv(ALGORITHM, wrappingKey, nonce, { authTagLength: TAG_BYTES })
     cipher.setAAD(aad)
-    const wrapped = Buffer.concat([cipher.update(key), cipher.final()])
+    wrapped = Buffer.concat([cipher.update(key), cipher.final()])
     const envelope: SyncBootstrapKeyEnvelope = {
       format: FORMAT,
       version: VERSION,
@@ -107,7 +109,6 @@ export function createSyncBootstrapKeyEnvelope(
       authTag: cipher.getAuthTag().toString('base64'),
       wrappedKey: wrapped.toString('base64')
     }
-    wrapped.fill(0)
     return Buffer.from(JSON.stringify(envelope), 'utf8')
   } finally {
     secret.fill(0)
@@ -115,7 +116,8 @@ export function createSyncBootstrapKeyEnvelope(
     salt.fill(0)
     nonce.fill(0)
     aad.fill(0)
-    wrappingKey.fill(0)
+    wrappingKey?.fill(0)
+    wrapped?.fill(0)
   }
 }
 
@@ -158,14 +160,19 @@ export function openSyncBootstrapKeyEnvelope(
       value.contentSha256 !== expectedContext.contentSha256) {
     throw new Error('Bootstrap key envelope does not match the expected snapshot and peer.')
   }
-  const salt = decodeBase64(value.salt, SALT_BYTES, 'salt')
-  const nonce = decodeBase64(value.nonce, NONCE_BYTES, 'nonce')
-  const authTag = decodeBase64(value.authTag, TAG_BYTES, 'authentication tag')
-  const wrappedKey = decodeBase64(value.wrappedKey, KEY_BYTES, 'wrapped key')
+  let salt: Buffer | undefined
+  let nonce: Buffer | undefined
+  let authTag: Buffer | undefined
+  let wrappedKey: Buffer | undefined
   const secret = Buffer.from(pairingSecret)
   const aad = associatedData(expectedContext)
-  const wrappingKey = deriveWrappingKey(secret, salt, expectedContext)
+  let wrappingKey: Buffer | undefined
   try {
+    salt = decodeBase64(value.salt, SALT_BYTES, 'salt')
+    nonce = decodeBase64(value.nonce, NONCE_BYTES, 'nonce')
+    authTag = decodeBase64(value.authTag, TAG_BYTES, 'authentication tag')
+    wrappedKey = decodeBase64(value.wrappedKey, KEY_BYTES, 'wrapped key')
+    wrappingKey = deriveWrappingKey(secret, salt, expectedContext)
     const decipher = createDecipheriv(ALGORITHM, wrappingKey, nonce, { authTagLength: TAG_BYTES })
     decipher.setAAD(aad)
     decipher.setAuthTag(authTag)
@@ -178,12 +185,12 @@ export function openSyncBootstrapKeyEnvelope(
   } catch {
     throw new Error('Bootstrap key envelope authentication failed. The pairing secret is incorrect or the envelope was altered.')
   } finally {
-    salt.fill(0)
-    nonce.fill(0)
-    authTag.fill(0)
-    wrappedKey.fill(0)
+    salt?.fill(0)
+    nonce?.fill(0)
+    authTag?.fill(0)
+    wrappedKey?.fill(0)
     secret.fill(0)
     aad.fill(0)
-    wrappingKey.fill(0)
+    wrappingKey?.fill(0)
   }
 }
