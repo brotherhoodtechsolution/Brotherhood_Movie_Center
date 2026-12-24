@@ -115,6 +115,37 @@ test('Google Drive package upload sends bounded multipart encrypted bytes and va
   assert.equal(uploaded.recipientDeviceId, recipient)
 })
 
+test('Google Drive upload retry reuses the exact existing package instead of creating a duplicate', async () => {
+  let calls = 0
+  const uploaded = await uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7 },
+    encryptedPackage: packageBytes,
+    fetcher: async (input, init) => {
+      calls += 1
+      assert.equal(init?.method, undefined)
+      assert.match(new URL(String(input)).searchParams.get('q') ?? '', /changeId/)
+      return jsonResponse({ files: [driveFile()] })
+    }
+  })
+  assert.equal(calls, 1)
+  assert.equal(uploaded.id, 'drive_file_123456789')
+})
+
+test('Google Drive upload retry refuses an existing package with conflicting routing metadata', async () => {
+  await assert.rejects(uploadGoogleDriveSyncPackage({
+    accessToken, folderId,
+    descriptor: {
+      senderDeviceId: sender,
+      recipientDeviceId: '44444444-4444-4444-8444-444444444444',
+      changeId,
+      sequence: 7
+    },
+    encryptedPackage: packageBytes,
+    fetcher: async () => jsonResponse({ files: [driveFile()] })
+  }), /conflicts with this synchronization change/)
+})
+
 test('Google Drive package download checks recipient and exact byte length', async () => {
   const downloaded = await downloadGoogleDriveSyncPackage({
     accessToken, file: fileMetadata(), expectedRecipientDeviceId: recipient,
