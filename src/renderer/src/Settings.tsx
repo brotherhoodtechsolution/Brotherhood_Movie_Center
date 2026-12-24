@@ -131,6 +131,12 @@ const [lanLoading, setLanLoading] = useState(false)
 const [lanBusy, setLanBusy] = useState(false)
 const [lanMessage, setLanMessage] = useState('')
 const [lanError, setLanError] = useState('')
+const [lanPeers, setLanPeers] = useState<Array<{ deviceId: string; deviceName: string; deviceStatus: string; isLocalDevice: number; syncStatus: string | null; credentialStatus: string | null }>>([])
+const [lanPeerEndpoints, setLanPeerEndpoints] = useState<Array<{ peerDeviceId: string; deviceName: string; address: string; port: number }>>([])
+const [lanPeerDeviceId, setLanPeerDeviceId] = useState('')
+const [lanPeerAddress, setLanPeerAddress] = useState('')
+const [lanPeerPort, setLanPeerPort] = useState('8765')
+const [lanPeerSaving, setLanPeerSaving] = useState(false)
 
 
   useEffect(() => {
@@ -152,13 +158,21 @@ const [lanError, setLanError] = useState('')
   useEffect(() => {
     if (activeSection !== 'LAN Network') return
     let active = true
-    Promise.all([window.api.getLanListenerStatus(), window.api.getLanListenerSettings()])
-      .then(([status, settings]) => {
+    Promise.all([
+      window.api.getLanListenerStatus(),
+      window.api.getLanListenerSettings(),
+      window.api.getSyncDevices(),
+      window.api.getLanPeerEndpoints()
+    ])
+      .then(([status, settings, peers, endpoints]) => {
         if (!active) return
         setLanStatus(status)
         setLanInterfaceName(settings.interfaceName)
         setLanAddress(settings.address)
         setLanPort(String(settings.port))
+        setLanPeers(peers)
+        setLanPeerEndpoints(endpoints)
+        setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
         setLanError('')
       })
       .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener settings.') })
@@ -435,16 +449,40 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setLanLoading(true)
     setLanError('')
     try {
-      const [status, settings] = await Promise.all([
+      const [status, settings, peers, endpoints] = await Promise.all([
         window.api.getLanListenerStatus(),
-        window.api.getLanListenerSettings()
+        window.api.getLanListenerSettings(),
+        window.api.getSyncDevices(),
+        window.api.getLanPeerEndpoints()
       ])
       setLanStatus(status)
       setLanInterfaceName(settings.interfaceName)
       setLanAddress(settings.address)
       setLanPort(String(settings.port))
+      setLanPeers(peers)
+      setLanPeerEndpoints(endpoints)
+      setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
     } catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener settings.') }
     finally { setLanLoading(false) }
+  }
+
+  const handleSaveLanPeerEndpoint = async (): Promise<void> => {
+    setLanPeerSaving(true)
+    setLanError('')
+    setLanMessage('')
+    try {
+      await window.api.saveLanPeerEndpoint({
+        peerDeviceId: lanPeerDeviceId,
+        address: lanPeerAddress.trim(),
+        port: Number(lanPeerPort)
+      })
+      setLanPeerEndpoints(await window.api.getLanPeerEndpoints())
+      setLanMessage('The trusted peer LAN endpoint was saved. No connection or listener was started.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not save the peer LAN endpoint.')
+    } finally {
+      setLanPeerSaving(false)
+    }
   }
 
   const handleStartLanListener = async (): Promise<void> => {
@@ -1080,6 +1118,32 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <label>Port<input type="number" min={1024} max={65535} step={1} value={lanPort} onChange={(event) => setLanPort(event.target.value)} disabled={lanBusy || lanStatus.state === 'running'} /></label>
       </div>
       <p>Endpoint settings are saved only after the listener starts successfully. They are restored when this page opens, but the listener never starts automatically; an administrator must start it manually after each application launch. Network discovery remains disabled.</p>
+    </div>
+    <div className="documents-setting-card">
+      <h4>Trusted peer endpoints</h4>
+      <p>Save the private IPv4 address and port of another active, bootstrapped, TLS-approved computer. This only stores an explicit destination; it does not connect, scan the network, or start a listener.</p>
+      <div className="profile-form-grid">
+        <label>Paired peer computer
+          <select value={lanPeerDeviceId} onChange={(event) => setLanPeerDeviceId(event.target.value)} disabled={lanPeerSaving || lanLoading}>
+            <option value="">Select an active paired peer</option>
+            {lanPeers.filter((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active').map((peer) => (
+              <option key={peer.deviceId} value={peer.deviceId}>{peer.deviceName}</option>
+            ))}
+          </select>
+        </label>
+        <label>Peer private IPv4 address<input value={lanPeerAddress} onChange={(event) => setLanPeerAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.21" disabled={lanPeerSaving} /></label>
+        <label>Peer port<input type="number" min={1024} max={65535} step={1} value={lanPeerPort} onChange={(event) => setLanPeerPort(event.target.value)} disabled={lanPeerSaving} /></label>
+      </div>
+      <button className="profile-save-button" type="button" onClick={() => void handleSaveLanPeerEndpoint()} disabled={lanPeerSaving || lanLoading || !lanPeerDeviceId || !lanPeerAddress.trim() || !lanPeerPort.trim()}>{lanPeerSaving ? 'Saving...' : 'Save Peer Endpoint'}</button>
+      <div className="documents-setting-card">
+        <h4>Saved trusted peers</h4>
+        {lanPeerEndpoints.length === 0 ? <p>No eligible peer endpoints are saved.</p> : lanPeerEndpoints.map((endpoint) => (
+          <div className="documents-setting-info" key={endpoint.peerDeviceId}>
+            <span>{endpoint.deviceName}</span>
+            <strong>{endpoint.address}:{endpoint.port}</strong>
+          </div>
+        ))}
+      </div>
     </div>
     <div className="documents-save-actions">
       <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>
