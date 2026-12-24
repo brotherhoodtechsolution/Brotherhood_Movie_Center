@@ -1,6 +1,6 @@
 import { registerSecureIpcHandler } from './ipc-security'
 import { BrowserWindow } from 'electron'
-import { assertCanUpdateUser, hashPassword, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
+import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
 import { getDatabase } from './database/connection'
 import { approvePairedDevice } from './database/sync-pairing-approval'
 import { revokeDevice } from './database/sync-device-credentials'
@@ -20,28 +20,7 @@ let currentSession: AuthSession | null = null
 let sessionLocked = false
 let inactivityTimer: ReturnType<typeof setTimeout> | null = null
 const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
-const failedLoginTimes: number[] = []
-const MAX_LOGIN_ATTEMPTS = 10
-const LOGIN_WINDOW_MS = 15 * 60 * 1000
-
-
-function recordFailedLogin(): void {
-  const now = Date.now()
-  while (failedLoginTimes.length && failedLoginTimes[0] < now - LOGIN_WINDOW_MS) {
-    failedLoginTimes.shift()
-  }
-  failedLoginTimes.push(now)
-}
-
-function enforceLoginLimit(): void {
-  const now = Date.now()
-  while (failedLoginTimes.length && failedLoginTimes[0] < now - LOGIN_WINDOW_MS) {
-    failedLoginTimes.shift()
-  }
-  if (failedLoginTimes.length >= MAX_LOGIN_ATTEMPTS) {
-    throw new Error('Too many sign-in attempts. Please wait 15 minutes and try again.')
-  }
-}
+const loginAttemptLimiter = new LoginAttemptLimiter()
 
 
 function getAutoLockSettings(): { enabled: boolean; minutes: number } {
@@ -148,16 +127,15 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('auth:unlock', (_event, raw: unknown) => {
     const session = refreshCurrentSession()
     if (!session) throw new Error('Your session has expired. Please sign in again.')
-    enforceLoginLimit()
+    loginAttemptLimiter.assertAllowed(session.username)
     const data = raw as Record<string, unknown>
     const password = validatePassword(data?.password)
     const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?').get(session.id) as { passwordHash: string } | undefined
     if (!account || !verifyPassword(password, account.passwordHash)) {
-      recordFailedLogin()
-      enforceLoginLimit()
+      loginAttemptLimiter.recordFailure(session.username)
       throw new Error('Incorrect password. Please try again.')
     }
-    failedLoginTimes.length = 0
+    loginAttemptLimiter.reset(session.username)
     sessionLocked = false
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'unlock', 'users', ?, 'User unlocked the application')").run(session.id, session.id)
     resetInactivityTimer()
@@ -188,9 +166,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   })
 
   registerSecureIpcHandler('auth:login', (_event, raw: unknown) => {
-    enforceLoginLimit()
     const data = raw as Record<string, unknown>
     const username = normalizeUsername(data?.username)
+    loginAttemptLimiter.assertAllowed(username)
     const password = validatePassword(data?.password)
     const user = db.prepare(`
       SELECT id, username, password_hash AS passwordHash, app_role AS role, is_active AS isActive
@@ -200,11 +178,11 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     } | undefined
 
     if (!user || user.isActive !== 1 || !verifyPassword(password, user.passwordHash)) {
-      recordFailedLogin()
+      loginAttemptLimiter.recordFailure(username)
       throw new Error('Incorrect username or password, or this account is disabled')
     }
 
-    failedLoginTimes.length = 0
+    loginAttemptLimiter.reset(username)
     currentSession = { id: user.id, username: user.username, role: user.role }
     sessionLocked = false
     resetInactivityTimer()
