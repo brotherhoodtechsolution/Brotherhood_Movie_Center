@@ -182,7 +182,7 @@ This coordinator is orchestration groundwork only. It is not registered in appli
 - A failed close retains the server handle and reports the listener as running, allowing a deliberate stop retry instead of falsely reporting that the socket is closed.
 - Unit tests cover explicit start/stop, duplicate starts, failed preparation/bind, close retry, and overlapping lifecycle operations.
 
-**Current boundary:** this controller is not yet connected to IPC, an administrator settings screen, or application startup. No socket is started by merely importing or constructing it. Endpoint persistence, administrator authorization, visible listener status, and real two-computer acceptance tests are still required before enabling LAN transport.
+**Current boundary:** this low-level controller is connected to administrator-only IPC and the Settings > LAN Network screen. No socket is started by merely importing, constructing, navigating to settings, or launching the app. Real two-computer acceptance tests are still required before relying on LAN transport in production.
 
 
 ## Administrator-controlled LAN listener controls
