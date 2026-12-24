@@ -1155,6 +1155,22 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
           AND b.ethiopian_month = ?
       ), 0) AS totalIncome,
 
+      COALESCE((
+        SELECT SUM(t.amount_paid)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS totalCollected,
+
+      COALESCE((
+        SELECT SUM(MAX(t.price - t.amount_paid, 0))
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS outstandingBalance,
+
       (
         SELECT COUNT(*)
         FROM daily_transactions t
@@ -1179,8 +1195,10 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
           AND b.ethiopian_month = ?
       ) AS expenseCount
   `)
-  .get(year, month, year, month, year, month, year, month) as {
+  .get(year, month, year, month, year, month, year, month, year, month, year, month) as {
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     incomeCount: number
     totalExpenses: number
     expenseCount: number
@@ -1215,12 +1233,17 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
       SELECT
         b.ethiopian_day AS day,
         COALESCE(t.totalIncome, 0) AS totalIncome,
+        COALESCE(t.totalCollected, 0) AS totalCollected,
+        COALESCE(t.outstandingBalance, 0) AS outstandingBalance,
         COALESCE(e.totalExpenses, 0) AS totalExpenses,
         COALESCE(t.incomeCount, 0) AS incomeCount,
         COALESCE(e.expenseCount, 0) AS expenseCount
       FROM business_days b
       LEFT JOIN (
-        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
+        SELECT business_day_id, SUM(price) AS totalIncome,
+          SUM(amount_paid) AS totalCollected,
+          SUM(MAX(price - amount_paid, 0)) AS outstandingBalance,
+          COUNT(*) AS incomeCount
         FROM daily_transactions
         GROUP BY business_day_id
       ) t ON t.business_day_id = b.id
@@ -1265,6 +1288,20 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         WHERE b.ethiopian_year = ?
       ), 0) AS totalIncome,
 
+      COALESCE((
+        SELECT SUM(t.amount_paid)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS totalCollected,
+
+      COALESCE((
+        SELECT SUM(MAX(t.price - t.amount_paid, 0))
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS outstandingBalance,
+
       (
         SELECT COUNT(*)
         FROM daily_transactions t
@@ -1286,7 +1323,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
         WHERE b.ethiopian_year = ?
       ) AS expenseCount
   `)
-  .get(year, year, year, year) as {
+  .get(year, year, year, year, year, year) as {
     totalIncome: number
     incomeCount: number
     totalExpenses: number
