@@ -93,6 +93,9 @@ export function parseGoogleDrivePickerCallback(
       actual.username || actual.password || actual.hash) {
     throw new Error('Google Drive authorization callback did not match the local redirect URI.')
   }
+  if (actual.searchParams.getAll('state').length !== 1 || actual.searchParams.getAll('code').length !== 1 || actual.searchParams.getAll('picked_file_ids').length > 1) {
+    throw new Error('Google Drive authorization callback contains ambiguous parameters.')
+  }
   const returnedState = actual.searchParams.get('state')
   if (!returnedState || returnedState !== expectedState) {
     throw new Error('Google Drive authorization state validation failed.')
@@ -121,7 +124,7 @@ function parseTokenResponse(value: unknown): GoogleDriveOAuthTokens {
   if (typeof data.access_token !== 'string' || data.access_token.length < 20 ||
       data.access_token.length > 8192 || data.token_type !== 'Bearer' ||
       !Number.isSafeInteger(data.expires_in) || Number(data.expires_in) < 60 ||
-      typeof data.scope !== 'string' || !data.scope.split(' ').includes(GOOGLE_DRIVE_FILE_SCOPE) ||
+      typeof data.scope !== 'string' || data.scope.trim() !== GOOGLE_DRIVE_FILE_SCOPE ||
       (data.refresh_token !== undefined &&
         (typeof data.refresh_token !== 'string' || data.refresh_token.length > 8192))) {
     throw new Error('Google OAuth token response is missing required Drive authorization fields.')
