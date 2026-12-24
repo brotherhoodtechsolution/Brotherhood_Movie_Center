@@ -9,7 +9,7 @@ import {
 } from 'node:crypto'
 import { lanTlsCaTrustMigration } from '../src/main/database/migrations/014_lan_tls_ca_trust.ts'
 import { generateLanTlsCa, issueLanTlsCertificate } from '../src/main/database/sync-lan-tls-certificates.ts'
-import { authorizeLanTlsPeerCertificate, approveAttestedLanTlsCa } from '../src/main/database/sync-lan-tls-trust.ts'
+import { authorizeLanTlsPeerCertificate, approveAttestedLanTlsCa, createLanTlsPeerAuthorizer } from '../src/main/database/sync-lan-tls-trust.ts'
 import { createLanTlsCaAttestation } from '../src/main/database/sync-lan-tls-identity.ts'
 
 const DEVICE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -60,6 +60,10 @@ test('LAN TLS peer authorization requires an approved CA and client-auth leaf fo
     )
     const clientLeaf = new X509Certificate(client.certificatePem)
     assert.equal(authorizeLanTlsPeerCertificate(db, clientLeaf), true)
+    const liveAuthorizer = createLanTlsPeerAuthorizer(db)
+    assert.equal(liveAuthorizer(clientLeaf), true)
+    db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").run(DEVICE_ID)
+    assert.equal(liveAuthorizer(clientLeaf), false)
 
     const server = await issueLanTlsCertificate(
       DEVICE_ID,
