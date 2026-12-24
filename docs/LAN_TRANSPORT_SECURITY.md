@@ -1,6 +1,6 @@
 # LAN transport security groundwork
 
-Status: local cryptographic protocol and strict decrypted-envelope binding only. No listener, socket, HTTP endpoint, or LAN data transfer is enabled.
+Current status: the administrator-controlled TLS 1.3 mutual-authenticated LAN HTTPS listener is integrated with secure IPC and the Settings screen. Its private IPv4 endpoint is persisted only after a successful start; it is never started automatically. Incoming frames are authenticated and durably processed. Automated real-network, two-computer acceptance testing and full outbound/internet synchronization remain incomplete. The historical implementation notes below describe earlier stages and are superseded by the current integration status in the final section.
 
 ## Encrypted frame format
 
