@@ -13,6 +13,7 @@ const key = Buffer.alloc(32, 17)
 function packageMetadata(overrides: Partial<GoogleDriveSyncPackageMetadata> = {}): GoogleDriveSyncPackageMetadata {
   return {
     id: 'drive_file_123456789',
+    packageType: 'change',
     name: 'bmc-sync-v1-' + CHANGE_ID + '.bmc',
     size: 1,
     senderDeviceId: PEER_ID,
