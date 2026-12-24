@@ -339,6 +339,31 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
+
+  // Pairing registers the source device before bootstrap. Preserve that approved
+  // identity and credential instead of trying to insert the same device again.
+  const existingSource = db.prepare(`
+    SELECT d.status AS deviceStatus, s.sync_status AS syncStatus,
+      c.credential_id AS activeCredentialId
+    FROM devices d
+    LEFT JOIN sync_state s ON s.device_id = d.id
+    LEFT JOIN device_credentials c ON c.device_id = d.id AND c.status = 'active'
+    WHERE d.id = ?
+    ORDER BY c.activated_at DESC, c.credential_id DESC
+    LIMIT 1
+  `).get(snapshot.sourceDeviceId) as {
+    deviceStatus: string; syncStatus: string | null; activeCredentialId: string | null
+  } | undefined
+  if (existingSource && (existingSource.deviceStatus !== 'active' ||
+      existingSource.syncStatus !== 'idle' || !existingSource.activeCredentialId)) {
+    throw new Error('Bootstrap source must be an active, approved peer with no pending recovery review.')
+  }
+  const existingDelivery = db.prepare(
+    'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+  ).get(snapshot.sourceDeviceId) as { bootstrap_status: string } | undefined
+  if (existingDelivery?.bootstrap_status === 'ready') {
+    throw new Error('This peer is already bootstrap-ready; use a reviewed re-bootstrap procedure.')
+  }
   isEmptyReceiver(db)
 
   withSyncApplyContext(db, () => {
@@ -424,11 +449,15 @@ export function importSyncBootstrapSnapshot(
       body.payments.length, body.tombstones.length)
 
     db.prepare(`
-      INSERT INTO devices(id, device_name, status) VALUES (?, 'Bootstrap source', 'bootstrap_pending')
+      INSERT OR IGNORE INTO devices(id, device_name, status)
+      VALUES (?, 'Bootstrap source', 'bootstrap_pending')
     `).run(snapshot.sourceDeviceId)
     db.prepare(`
       INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
       VALUES (?, ?, 'bootstrap_review_required')
+      ON CONFLICT(device_id) DO UPDATE SET
+        last_server_sequence = excluded.last_server_sequence,
+        sync_status = 'bootstrap_review_required'
     `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
 
     db.prepare(`
