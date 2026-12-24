@@ -17,6 +17,16 @@ import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-sch
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
 
+// Keep unpackaged development runs isolated from the installed application's
+// userData, including device signing keys and LAN TLS trust material.
+// Packaged production builds retain the existing userData location.
+if (!app.isPackaged) {
+  app.setPath(
+    'userData',
+    join(app.getPath('appData'), 'Brotherhood Tech Solution Development')
+  )
+}
+
 async function runAutomaticBackup(): Promise<void> {
   const database = getDatabase()
   const enabled = database
