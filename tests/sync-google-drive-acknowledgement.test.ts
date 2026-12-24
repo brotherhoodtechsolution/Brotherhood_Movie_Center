@@ -10,8 +10,8 @@ const LOCAL_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const PEER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const CHANGE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const key = Buffer.alloc(32, 29)
-const sign = async () => 'A'.repeat(86)
-const verifySignature = (sender: string) => sender === PEER_ID
+const sign = async (): Promise<string> => 'A'.repeat(86)
+const verifySignature = (sender: string): boolean => sender === PEER_ID
 
 function metadata(size: number, overrides: Partial<GoogleDriveSyncPackageMetadata> = {}): GoogleDriveSyncPackageMetadata {
   return {
