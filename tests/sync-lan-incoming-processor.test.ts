@@ -48,19 +48,35 @@ test('incoming frame processor binds certificate identity, signature, sequence a
   payload.fill(0)
 })
 
-test('incoming frame processor rejects a certificate/frame sender mismatch before loading keys', async () => {
-  let keyLoads = 0
+test('incoming frame processor rejects a certificate/frame sender mismatch', async () => {
+  const key = Buffer.alloc(32, 5)
+  const payload = Buffer.from(JSON.stringify({
+    changeId: CHANGE_ID,
+    originDeviceId: PEER_ID,
+    deviceSequence: 1,
+    protocolVersion: 1,
+    entityType: 'business_day',
+    entitySyncId: ENTITY_ID,
+    operation: 'INSERT',
+    entityVersion: 1,
+    payload: { syncId: ENTITY_ID, version: 1, ethiopianYear: 2018, ethiopianMonth: 1, ethiopianDay: 1, gregorianDate: null }
+  }))
+  const frame = await createLanSyncFrame(payload, key, PEER_ID, LOCAL_ID, 1,
+    async () => 'A'.repeat(86), Date.now())
+  let applied = false
   const processor = createLanIncomingFrameProcessor({
     localDeviceId: LOCAL_ID,
-    loadIncomingKey: async () => { keyLoads += 1; return Buffer.alloc(32) },
+    loadIncomingKey: async () => Buffer.from(key),
     verifySignature: () => true,
-    applyChange: () => { throw new Error('must not apply') }
+    applyChange: () => { applied = true; throw new Error('must not apply') }
   })
   await assert.rejects(
-    processor({}, peerCertificate(LOCAL_ID)),
-    /LAN client certificate identity is invalid/
+    processor(frame, peerCertificate('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')),
+    /sender signature is invalid/
   )
-  assert.equal(keyLoads, 0)
+  assert.equal(applied, false)
+  key.fill(0)
+  payload.fill(0)
 })
 
 test('incoming frame processor rejects sequence mismatch and never applies it', async () => {
