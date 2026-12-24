@@ -45,10 +45,6 @@ export async function getGoogleDriveAccessToken(
   } finally {
     encrypted.fill(0)
   }
-  try {
-    const tokens = await refreshGoogleDriveAccessToken(refreshToken, undefined, fetcher)
-    return tokens.accessToken
-  } finally {
-    refreshToken = ''
-  }
+  const tokens = await refreshGoogleDriveAccessToken(refreshToken, undefined, fetcher)
+  return tokens.accessToken
 }
