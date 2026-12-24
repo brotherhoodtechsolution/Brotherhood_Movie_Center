@@ -25,6 +25,9 @@ interface BrotherHoodAPI {
   login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   logout: () => Promise<{ success: boolean }>
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
+  getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean }>
+  connectGoogleDriveSync: () => Promise<{ success: true; connected: true }>
+  disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>
   getLanListenerStatus: () => Promise<
     | { state: 'stopped' }
     | { state: 'starting' }
