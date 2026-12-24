@@ -226,8 +226,9 @@ async function findExistingGoogleDriveSyncPackage(input: {
     throw new Error('Google Drive duplicate lookup returned an ambiguous result set.')
   }
   const matches = data.files.map(parsePackageMetadata)
+    .filter((file) => file.packageType === packageType)
   if (matches.length > 1) {
-    throw new Error('Multiple Google Drive files exist for the same synchronization change; manual review is required.')
+    throw new Error('Multiple Google Drive files exist for the same synchronization package; manual review is required.')
   }
   if (matches.length === 0) return null
   const existing = matches[0]
