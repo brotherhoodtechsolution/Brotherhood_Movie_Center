@@ -3,6 +3,12 @@ productName: Brotherhood Movie Center
 directories:
   buildResources: build
 files:
+  # Never ship local business databases or SQLite sidecar files in installers.
+  - '!**/*.db'
+  - '!**/*.db-*'
+  - '!**/*.sqlite'
+  - '!**/*.sqlite3'
+  - '!**/*.sqlite-*'
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
