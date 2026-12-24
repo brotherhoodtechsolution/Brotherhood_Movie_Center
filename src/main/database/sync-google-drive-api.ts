@@ -108,7 +108,7 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   }
   const sequence = Number(p.sequence)
   assertSequence(sequence)
-  if (typeof item.name !== 'string' || !/^bmc-sync-v1-[0-9a-f-]{36}\.bmc$/.test(item.name) ||
+  if (typeof item.name !== 'string' || item.name !== 'bmc-sync-v1-' + p.changeId + '.bmc' ||
       item.mimeType !== PACKAGE_MIME_TYPE || !Number.isSafeInteger(Number(item.size)) ||
       Number(item.size) < 1 || Number(item.size) > MAX_PACKAGE_BYTES ||
       (item.createdTime !== undefined && (typeof item.createdTime !== 'string' || !Number.isFinite(Date.parse(item.createdTime))))) {

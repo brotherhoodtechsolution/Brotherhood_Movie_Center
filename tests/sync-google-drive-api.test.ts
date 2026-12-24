@@ -87,6 +87,15 @@ test('Google Drive package listing scopes results to the selected folder and rec
   assert.equal(page.files[0].sequence, 7)
 })
 
+test('Google Drive package metadata requires the filename to match its change identity', async () => {
+  await assert.rejects(listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async () => jsonResponse({
+      files: [{ ...driveFile(), name: 'bmc-sync-v1-44444444-4444-4444-8444-444444444444.bmc' }]
+    })
+  }), /metadata failed validation/)
+})
+
 test('Google Drive package listing rejects malformed package metadata', async () => {
   await assert.rejects(listGoogleDriveSyncPackages({
     accessToken, folderId, recipientDeviceId: recipient,
