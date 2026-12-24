@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import type { PeerCertificate } from 'node:tls'
 import { createHash, X509Certificate } from 'node:crypto'
 import { verifyLanTlsCaAttestation, type LanTlsCaAttestation } from './sync-lan-tls-identity.ts'
 import { verifyDeviceMessageForCredential } from './sync-device-key-storage.ts'
@@ -200,4 +201,15 @@ export function authorizeLanTlsPeerCertificate(
   } catch {
     return false
   }
+}
+
+/**
+ * Adapts the live database authorization check to the HTTPS server callback.
+ * The registry is queried for every TLS request so revocation/device-state
+ * changes take effect without rebuilding a cached trust decision.
+ */
+export function createLanTlsPeerAuthorizer(
+  db: Database.Database
+): (certificate: PeerCertificate) => boolean {
+  return (certificate) => authorizeLanTlsPeerCertificate(db, certificate)
 }
