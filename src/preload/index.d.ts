@@ -34,6 +34,8 @@ interface BrotherHoodAPI {
   getLanListenerSettings: () => Promise<{ interfaceName: string; address: string; port: number }>
   startLanListener: (data: { interfaceName: string; address: string; port: number }) => Promise<{ success: true; address: string; port: number }>
   stopLanListener: () => Promise<{ success: true }>
+  getLanPeerEndpoints: () => Promise<Array<{ peerDeviceId: string; deviceName: string; address: string; port: number }>>
+  saveLanPeerEndpoint: (data: { peerDeviceId: string; address: string; port: number }) => Promise<{ peerDeviceId: string; deviceName: string; address: string; port: number }>
   getSyncDevices: () => Promise<{
     deviceId: string
     deviceName: string
