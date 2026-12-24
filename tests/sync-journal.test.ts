@@ -2399,6 +2399,46 @@ test('bootstrap snapshot imports atomically into an empty receiver and preserves
   }
 })
 
+test('bootstrap import preserves an already paired and approved source device', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    const snapshot = createSyncBootstrapSnapshot(source)
+    receiver.prepare(
+      "INSERT INTO devices(id, device_name, status) VALUES (?, 'Paired source computer', 'active')"
+    ).run(snapshot.sourceDeviceId)
+    receiver.prepare(
+      "INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')"
+    ).run(snapshot.sourceDeviceId)
+    const publicKey = generateKeyPairSync('ed25519').publicKey
+      .export({ type: 'spki', format: 'der' }).toString('base64')
+    const credential = registerDeviceCredential(receiver, snapshot.sourceDeviceId, publicKey)
+    activateDeviceCredential(receiver, credential.credentialId)
+
+    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+
+    assert.equal(result.snapshotId, snapshot.snapshotId)
+    const peer = receiver.prepare(
+      'SELECT device_name, status FROM devices WHERE id = ?'
+    ).get(snapshot.sourceDeviceId) as { device_name: string; status: string }
+    assert.deepEqual(peer, { device_name: 'Paired source computer', status: 'active' })
+    assert.equal((receiver.prepare(
+      'SELECT status FROM device_credentials WHERE credential_id = ?'
+    ).get(credential.credentialId) as { status: string }).status, 'active')
+    const syncState = receiver.prepare(
+      'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+    ).get(snapshot.sourceDeviceId) as { last_server_sequence: number; sync_status: string }
+    assert.equal(syncState.last_server_sequence, snapshot.sourceLastSequence)
+    assert.equal(syncState.sync_status, 'bootstrap_review_required')
+    assert.equal((receiver.prepare(
+      'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+    ).get(snapshot.sourceDeviceId) as { bootstrap_status: string }).bootstrap_status, 'pending')
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
 test('encrypted bootstrap package authenticates its contents and rejects tampering', () => {
   const db = createDatabase()
   try {
