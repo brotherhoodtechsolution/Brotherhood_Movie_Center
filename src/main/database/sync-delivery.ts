@@ -261,6 +261,41 @@ export function acknowledgeSyncDelivery(db: Database.Database, peerDeviceId: str
   acknowledge()
 }
 
+/**
+ * Keeps a successfully uploaded event leased while waiting for the peer's
+ * authenticated receipt. Unlike failSyncDelivery, this does not increment the
+ * retry counter or mark the business change as failed.
+ */
+export function deferSyncDeliveryUntilAcknowledgement(
+  db: Database.Database,
+  peerDeviceId: string,
+  changeId: string,
+  retryDelayMs = 60_000,
+  now = new Date()
+): void {
+  if (!Number.isSafeInteger(retryDelayMs) || retryDelayMs < 1_000 ||
+      retryDelayMs > 24 * 60 * 60_000) {
+    throw new Error('Synchronization acknowledgement wait interval is invalid.')
+  }
+  const leaseExpiresAt = toSqliteTimestamp(new Date(now.getTime() + retryDelayMs))
+  const defer = db.transaction(() => {
+    const row = db.prepare(`
+      SELECT delivery_status FROM sync_deliveries
+      WHERE peer_device_id = ? AND change_id = ?
+    `).get(peerDeviceId, changeId) as { delivery_status: string } | undefined
+    if (!row || row.delivery_status !== 'processing') {
+      throw new Error('Only a currently leased synchronization event can wait for acknowledgement.')
+    }
+    db.prepare(`
+      UPDATE sync_deliveries
+      SET lease_expires_at = ?, last_error = NULL
+      WHERE peer_device_id = ? AND change_id = ?
+    `).run(leaseExpiresAt, peerDeviceId, changeId)
+    db.prepare("UPDATE sync_queue SET sync_status = 'pending' WHERE id = ?").run(changeId)
+  })
+  defer()
+}
+
 export function failSyncDelivery(
   db: Database.Database,
   peerDeviceId: string,
