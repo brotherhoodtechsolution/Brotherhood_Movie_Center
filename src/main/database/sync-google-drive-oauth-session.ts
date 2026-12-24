@@ -84,7 +84,7 @@ export async function authorizeGoogleDriveFolder(
             'cache-control': 'no-store',
             'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'"
           })
-          response.end('<!doctype html><html><head><meta charset="utf-8"><title>Brotherhood Movie Center</title></head><body><p>Google Drive connected. You can return to Brotherhood Movie Center.</p></body></html>')
+          response.end('<!doctype html><html><head><meta charset="utf-8"><title>Brotherhood Movie Center</title></head><body><p>Google authorization received. Finish connecting in Brotherhood Movie Center.</p></body></html>')
           void exchangeGoogleDriveAuthorizationCode({
             authorizationCode: callback.authorizationCode,
             redirectUri,
