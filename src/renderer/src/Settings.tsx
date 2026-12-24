@@ -480,7 +480,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try {
       await window.api.connectGoogleDriveSync()
       setGoogleDriveConnected(true)
-      setGoogleDriveMessage('Google Drive account and folder connected. Cloud synchronization delivery is not enabled yet.')
+      setGoogleDriveMessage('Google Drive account and folder connected. Use Sync now to exchange encrypted packages with approved, bootstrapped devices.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Google Drive connection failed.')
       setGoogleDriveMessage('')
@@ -498,6 +498,25 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleRunGoogleDriveSync = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    setGoogleDriveMessage('')
+    try {
+      const result = await window.api.runGoogleDriveSync()
+      const failed = result.results.filter((item) => item.status === 'failed')
+      const details = failed.map((item) => item.error).filter(Boolean).slice(0, 2)
+      setGoogleDriveMessage(
+        `Cloud sync checked ${result.peerCount} peer(s): ${result.uploadedCount} package(s) uploaded, ${result.acknowledgedCount} acknowledged, ${result.incomingProcessedCount} incoming change(s) processed, ${result.failedCount} issue(s).`
+      )
+      if (details.length) setGoogleDriveError(details.join(' '))
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
     } finally {
       setGoogleDriveBusy(false)
     }
@@ -1176,15 +1195,16 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   </div>
  ) : activeSection === 'Internet Sync' ? (
   <div className="documents-settings">
-    <div className="security-intro"><div className="security-icon"><Cloud size={28} /></div><div><h3>Google Drive connection</h3><p>Authorize this computer to access one Google Drive folder for the future encrypted cloud-sync transport.</p></div></div>
+    <div className="security-intro"><div className="security-icon"><Cloud size={28} /></div><div><h3>Google Drive connection</h3><p>Authorize this computer to exchange encrypted synchronization packages through a shared Google Drive folder.</p></div></div>
     <div className="documents-setting-card">
       <div className="documents-setting-info"><span>Connection status</span><strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong></div>
       <p>Each computer must be authorized separately using the Google account that has access to the shared synchronization folder. Google will ask you to choose one folder.</p>
       <p>Only the Google Drive file access permission is requested. Refresh credentials are encrypted using this computer&apos;s operating-system secure storage.</p>
-      <p><strong>Important:</strong> Connecting an account only saves authorization and the selected folder. Automatic cloud synchronization and encrypted package delivery are not implemented yet.</p>
+      <p><strong>Important:</strong> Each computer must be paired and approved, and its initial bootstrap must be completed before cloud delivery can begin. Sync now runs one exchange cycle; automatic background scheduling is not enabled yet.</p>
       <div className="documents-save-actions">
         <button className="profile-save-button" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>{googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}</button>
         <button className="profile-save-button" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>Disconnect Google Drive</button>
+        <button className="profile-save-button" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>{googleDriveBusy ? 'Syncing...' : 'Sync now'}</button>
       </div>
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
