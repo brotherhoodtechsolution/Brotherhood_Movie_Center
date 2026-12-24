@@ -11,6 +11,7 @@ import { createDatabaseLanHttpsServerOptions } from './database/sync-lan-https-s
 import { startLanMutualTlsServer } from './database/sync-lan-https-server'
 import { createLanListenerController } from './database/sync-lan-listener-controller'
 import { persistLanListenerEndpointSettings, readLanListenerEndpointSettings } from './database/sync-lan-listener-settings'
+import { listLanPeerEndpoints, saveLanPeerEndpoint } from './database/sync-lan-peer-endpoints'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -360,6 +361,30 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-lan-listener:settings', () => {
     requireRole('admin')
     return readLanListenerEndpointSettings(db)
+  })
+
+  registerSecureIpcHandler('sync-lan-peer-endpoints:list', () => {
+    requireRole('admin')
+    return listLanPeerEndpoints(db)
+  })
+
+  registerSecureIpcHandler('sync-lan-peer-endpoints:save', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('Provide a peer device and LAN endpoint.')
+    }
+    const data = raw as Record<string, unknown>
+    if (typeof data.peerDeviceId !== 'string' || data.peerDeviceId.length > 64) {
+      throw new Error('Select a valid paired peer device.')
+    }
+    if (typeof data.address !== 'string' || data.address.length > 45) {
+      throw new Error('Enter the peer computer private IPv4 address.')
+    }
+    const port = Number(data.port)
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      throw new Error('Choose a peer port between 1024 and 65535.')
+    }
+    return saveLanPeerEndpoint(db, data.peerDeviceId, { address: data.address.trim(), port }, actor.id)
   })
 
   registerSecureIpcHandler('sync-lan-listener:start', async (_event, raw: unknown) => {
