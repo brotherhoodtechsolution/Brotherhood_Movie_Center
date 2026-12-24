@@ -165,3 +165,17 @@ This is a storage and validation foundation only. It is not yet connected to adm
 ## Explicit LAN delivery control
 
 The administrator LAN Network settings expose a manual **Send Pending Changes Now** action. The secure main-process IPC handler re-checks the administrator session, loads only currently eligible saved peer endpoints, and invokes the single-flight coordinator for up to five queued changes per peer (bounded to 1–20). Each change uses the existing TLS 1.3 mutual-authenticated client, encrypted/signed frame, and durable per-peer acknowledgement/retry path. The action has no timer, startup trigger, peer discovery, or background execution. The receiving computer must have its listener started explicitly by an administrator. The IPC call records a delivery-cycle audit event; per-change acknowledgement/retry state remains in the sync database. This is LAN transport integration, not proof of successful cross-computer operation until tested on two paired computers on the same network.
+
+
+## Google Drive OAuth foundation — in progress
+
+The feature branch now contains the first isolated Google Drive desktop OAuth primitives in `sync-google-drive-oauth.ts`:
+
+- Uses the configured Desktop OAuth Client ID and Google Cloud project number supplied for Brotherhood Movie Center. These identifiers are not secrets.
+- Builds a Google Picker desktop authorization request with PKCE S256, a cryptographically random state value, offline access, and only the non-sensitive `drive.file` scope.
+- Requests the desktop Picker folder-selection flow and validates the loopback callback origin/path, state, authorization code, and exactly one selected Drive item.
+- Exchanges authorization codes and refreshes access tokens through Google's token endpoint without embedding or transmitting a client secret.
+- Validates token response size, bearer type, expiry, and required Drive scope.
+- Focused unit tests cover PKCE request construction, loopback-only redirects, callback state/selection validation, token exchange, and refresh behavior.
+
+**This is not yet a working cloud sync integration.** The loopback HTTP listener and system-browser launch, secure refresh-token persistence using Electron safeStorage, Drive folder metadata verification, encrypted package upload/download, per-device cloud acknowledgements, polling/retry coordination, administrator UI, and multi-account end-to-end tests remain outstanding. No Google token or API key is stored in the repository. The Picker API key remains an operator-supplied configuration value and must not be committed.
