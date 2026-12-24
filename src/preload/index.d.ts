@@ -31,6 +31,7 @@ interface BrotherHoodAPI {
     | { state: 'running'; address: string; port: number }
     | { state: 'stopping'; address: string; port: number }
   >
+  getLanListenerSettings: () => Promise<{ interfaceName: string; address: string; port: number }>
   startLanListener: (data: { interfaceName: string; address: string; port: number }) => Promise<{ success: true; address: string; port: number }>
   stopLanListener: () => Promise<{ success: true }>
   getSyncDevices: () => Promise<{
