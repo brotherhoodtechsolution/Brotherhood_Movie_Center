@@ -98,6 +98,16 @@ test('Google Drive package metadata requires the filename to match its change id
   }), /metadata failed validation/)
 })
 
+test('Google Drive package metadata treats pre-type packages as change packages', async () => {
+  const legacyFile = driveFile()
+  delete (legacyFile.appProperties as Record<string, unknown>).packageType
+  const page = await listGoogleDriveSyncPackages({
+    accessToken, folderId, recipientDeviceId: recipient,
+    fetcher: async () => jsonResponse({ files: [legacyFile] })
+  })
+  assert.equal(page.files[0].packageType, 'change')
+})
+
 test('Google Drive package listing rejects malformed package metadata', async () => {
   await assert.rejects(listGoogleDriveSyncPackages({
     accessToken, folderId, recipientDeviceId: recipient,
