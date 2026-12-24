@@ -117,5 +117,9 @@ test('Google Drive incoming processor rejects invalid sender signatures and wron
     processor(packageMetadata({ recipientDeviceId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }), bytes),
     /routing metadata is invalid/
   )
+  await assert.rejects(
+    processor(packageMetadata({ size: bytes.length + 1 }), bytes),
+    /package size is invalid/
+  )
   bytes.fill(0)
 })
