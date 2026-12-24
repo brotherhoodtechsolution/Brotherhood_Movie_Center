@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3'
@@ -21,6 +21,7 @@ export interface GoogleDriveSyncPackageMetadata {
   recipientDeviceId: string
   changeId: string
   sequence: number
+  contentSha256?: string
   createdTime?: string
 }
 
@@ -113,6 +114,10 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
   }
   const sequence = Number(p.sequence)
   assertSequence(sequence)
+  if (p.contentSha256 !== undefined &&
+      (typeof p.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.contentSha256))) {
+    throw new Error('Google Drive package content digest is invalid.')
+  }
   const expectedName = 'bmc-sync-v1-' + p.changeId + (packageType === 'ack' ? '-ack' : '') + '.bmc'
   if (typeof item.name !== 'string' || item.name !== expectedName ||
       item.mimeType !== PACKAGE_MIME_TYPE || !Number.isSafeInteger(Number(item.size)) ||
@@ -129,6 +134,7 @@ function parsePackageMetadata(value: unknown): GoogleDriveSyncPackageMetadata {
     recipientDeviceId: p.recipientDeviceId as string,
     changeId: p.changeId as string,
     sequence,
+    ...(typeof p.contentSha256 === 'string' ? { contentSha256: p.contentSha256 } : {}),
     ...(typeof item.createdTime === 'string' ? { createdTime: item.createdTime } : {})
   }
 }
@@ -146,6 +152,10 @@ function validateNormalizedPackageMetadata(value: GoogleDriveSyncPackageMetadata
     throw new Error('Google Drive package protocol metadata is invalid.')
   }
   assertSequence(value.sequence)
+  if (value.contentSha256 !== undefined &&
+      (typeof value.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.contentSha256))) {
+    throw new Error('Google Drive package content digest is invalid.')
+  }
   const expectedName = 'bmc-sync-v1-' + value.changeId +
     (packageType === 'ack' ? '-ack' : '') + '.bmc'
   if (value.name !== expectedName || !Number.isSafeInteger(value.size) ||
@@ -261,7 +271,8 @@ async function findExistingGoogleDriveSyncPackage(input: {
       existing.senderDeviceId !== input.descriptor.senderDeviceId ||
       existing.recipientDeviceId !== input.descriptor.recipientDeviceId ||
       existing.changeId !== input.descriptor.changeId ||
-      existing.sequence !== input.descriptor.sequence) {
+      existing.sequence !== input.descriptor.sequence ||
+      existing.contentSha256 !== createHash('sha256').update(input.encryptedPackage).digest('hex')) {
     throw new Error('An existing Google Drive package conflicts with this synchronization change.')
   }
   return existing
@@ -299,6 +310,7 @@ export async function uploadGoogleDriveSyncPackage(input: {
   const boundary = 'bmc_' + randomBytes(18).toString('hex')
   const packageType = input.descriptor.packageType ?? 'change'
   const name = 'bmc-sync-v1-' + input.descriptor.changeId + (packageType === 'ack' ? '-ack' : '') + '.bmc'
+  const contentSha256 = createHash('sha256').update(input.encryptedPackage).digest('hex')
   const metadata = {
     name,
     mimeType: PACKAGE_MIME_TYPE,
@@ -309,7 +321,8 @@ export async function uploadGoogleDriveSyncPackage(input: {
       senderDeviceId: input.descriptor.senderDeviceId,
       recipientDeviceId: input.descriptor.recipientDeviceId,
       changeId: input.descriptor.changeId,
-      sequence: String(input.descriptor.sequence)
+      sequence: String(input.descriptor.sequence),
+      contentSha256
     }
   }
   const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
@@ -331,7 +344,7 @@ export async function uploadGoogleDriveSyncPackage(input: {
     if (result.packageType !== packageType || result.name !== name || result.senderDeviceId !== input.descriptor.senderDeviceId ||
         result.recipientDeviceId !== input.descriptor.recipientDeviceId ||
         result.changeId !== input.descriptor.changeId || result.sequence !== input.descriptor.sequence ||
-        result.size !== input.encryptedPackage.byteLength) {
+        result.size !== input.encryptedPackage.byteLength || result.contentSha256 !== contentSha256) {
       throw new Error('Google Drive upload response does not match the submitted encrypted package.')
     }
     return result
@@ -386,6 +399,10 @@ export async function downloadGoogleDriveSyncPackage(input: {
   if (bytes.byteLength !== file.size) {
     bytes.fill(0)
     throw new Error('Downloaded Google Drive package size does not match its metadata.')
+  }
+  if (file.contentSha256 && createHash('sha256').update(bytes).digest('hex') !== file.contentSha256) {
+    bytes.fill(0)
+    throw new Error('Downloaded Google Drive package content digest does not match its metadata.')
   }
   return bytes
 }
