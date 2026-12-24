@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, nativeImage, safeStorage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, nativeImage, safeStorage, dialog } from 'electron'
 import { join } from 'path'
 import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
@@ -9,7 +9,7 @@ import { initializeDatabase } from './database/schema'
 import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
-import { registerAuthHandlers } from './auth'
+import { registerAuthHandlers, stopAuthLanListener } from './auth'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage } from './database/sync-device-key-storage'
 import { ensureLocalLanTlsCa } from './database/sync-lan-tls-provisioning'
 
@@ -273,8 +273,29 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', () => {
-  closeDatabase()
+let shutdownComplete = false
+let shutdownInProgress = false
+
+app.on('before-quit', (event) => {
+  if (shutdownComplete) return
+  event.preventDefault()
+  if (shutdownInProgress) return
+  shutdownInProgress = true
+
+  void stopAuthLanListener().then(() => {
+    shutdownComplete = true
+    closeDatabase()
+    app.quit()
+  }).catch((error) => {
+    console.error('Unable to stop the LAN listener cleanly; application shutdown was cancelled:', error)
+    dialog.showErrorBox(
+      'LAN listener could not be stopped',
+      'The application has kept its database open because the LAN listener did not confirm shutdown. Please retry closing the application.\n\n' +
+        (error instanceof Error ? error.message : 'Unknown shutdown error')
+    )
+  }).finally(() => {
+    shutdownInProgress = false
+  })
 })
 // In this file you can include the rest of your app's specific main process
 // code. You can also put them in separate files and require them here.
