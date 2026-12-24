@@ -124,9 +124,10 @@ test('Google Drive package upload sends bounded multipart encrypted bytes and va
     descriptor: { senderDeviceId: sender, recipientDeviceId: recipient, changeId, sequence: 7 },
     encryptedPackage: packageBytes,
     fetcher: async (input, init) => {
+      if (!init?.method) return jsonResponse({ files: [] })
       requestUrl = String(input)
-      requestBody = Buffer.from(init?.body as ArrayBuffer).toString('utf8')
-      assert.equal(init?.method, 'POST')
+      requestBody = Buffer.from(init.body as ArrayBuffer).toString('utf8')
+      assert.equal(init.method, 'POST')
       assert.match(new Headers(init?.headers).get('content-type') ?? '', /^multipart\/related; boundary=bmc_/)
       return jsonResponse(driveFile())
     }
@@ -238,7 +239,7 @@ test('Google Drive acknowledgement packages have a distinct type and filename', 
     fetcher: async () => jsonResponse({ files: [ackFile] })
   })
   assert.equal(page.files[0].packageType, 'ack')
-  assert.match(page.files[0].name, /-ack\\.bmc$/)
+  assert.match(page.files[0].name, /-ack\.bmc$/)
   let uploadedBody = ''
   let uploadCalls = 0
   const uploaded = await uploadGoogleDriveSyncPackage({
@@ -254,6 +255,6 @@ test('Google Drive acknowledgement packages have a distinct type and filename', 
   })
   assert.equal(uploadCalls, 2)
   assert.equal(uploaded.packageType, 'ack')
-  assert.match(uploaded.name, /-ack\\.bmc$/)
+  assert.match(uploaded.name, /-ack\.bmc$/)
   assert.match(uploadedBody, /"packageType":"ack"/)
 })
