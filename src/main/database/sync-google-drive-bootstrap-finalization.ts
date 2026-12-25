@@ -182,7 +182,7 @@ async function acceptInbound(input: {
 function readReceiverReviewContext(
   db: Database.Database,
   sourceDeviceId: string
-): { context: SyncBootstrapReviewContext; receiptDigest: string; sourceCredentialId: string; recipientCredentialId: string; reviewStatus: string } | null {
+): { context: SyncBootstrapReviewContext; receiptDigest: string | null; sourceCredentialId: string; recipientCredentialId: string; reviewStatus: string } | null {
   const recipientDeviceId = localDeviceId(db)
   const rows = db.prepare(`
     SELECT snapshot_id, source_device_id, recipient_device_id, source_last_sequence,
@@ -190,7 +190,7 @@ function readReceiverReviewContext(
       recipient_credential_id, review_status, receipt_digest
     FROM sync_bootstrap_imports
     WHERE source_device_id = ? AND recipient_device_id = ?
-      AND review_status IN ('receipt_created', 'accepted')
+      AND review_status IN ('pending', 'receipt_created', 'accepted')
     ORDER BY rowid DESC LIMIT 2
   `).all(sourceDeviceId, recipientDeviceId) as Array<{
     snapshot_id: string
@@ -209,7 +209,7 @@ function readReceiverReviewContext(
   if (!row) return null
   if (!row.recipient_device_id || !row.encrypted_package_sha256 ||
       !row.source_credential_id || !row.recipient_credential_id ||
-      !row.receipt_digest || !UUID.test(row.source_credential_id) ||
+      (row.review_status !== 'pending' && !row.receipt_digest) || !UUID.test(row.source_credential_id) ||
       !UUID.test(row.recipient_credential_id)) {
     throw new Error('The imported bootstrap review manifest is incomplete.')
   }
@@ -368,6 +368,9 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
   if (manifest.reviewStatus === 'accepted') {
     return { status: 'already_ready', snapshotId: manifest.context.snapshotId, completedSteps: [] }
   }
+  if (manifest.reviewStatus === 'pending' || !manifest.receiptDigest) {
+    return { status: 'awaiting_review', snapshotId: manifest.context.snapshotId, completedSteps: [] }
+  }
   const accessToken = await getGoogleDriveAccessToken(
     input.db, input.safeStorage, input.platform, input.fetcher
   )
@@ -471,13 +474,15 @@ export async function confirmGoogleDriveBootstrapImportReview(input: {
   if (manifest.reviewStatus === 'accepted') {
     return { status: 'already_ready', snapshotId: manifest.context.snapshotId, completedSteps: [] }
   }
-  await createSyncBootstrapReviewReceipt({
-    db: input.db,
-    safeStorage: input.safeStorage,
-    storageDirectory: input.storageDirectory,
-    platform: input.platform,
-    context: manifest.context,
-    adminConfirmed: true
-  })
+  if (manifest.reviewStatus === 'pending') {
+    await createSyncBootstrapReviewReceipt({
+      db: input.db,
+      safeStorage: input.safeStorage,
+      storageDirectory: input.storageDirectory,
+      platform: input.platform,
+      context: manifest.context,
+      adminConfirmed: true
+    })
+  }
   return advanceGoogleDriveBootstrapReceiverFinalization(input)
 }
