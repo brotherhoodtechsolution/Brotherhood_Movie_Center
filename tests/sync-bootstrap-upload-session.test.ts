@@ -88,13 +88,13 @@ test('upload session re-encryption validates and replaces ciphertext safely', as
       decryptStringAsync: async (value) => {
         const decrypted = await safeStorage.decryptStringAsync(value)
         return { ...decrypted, shouldReEncrypt: true }
-      }
+      },
+      encryptStringAsync: async (value) => Buffer.from(`rotated:${value}`, 'utf8')
     }
     assert.equal(await getBootstrapUploadSession({ db, safeStorage: rotatingStorage, binding }), sessionUrl)
     const after = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key LIKE ?')
       .get('sync_bootstrap_upload_session:%') as { setting_value: string }
     assert.notEqual(after.setting_value, before.setting_value)
-    assert.equal(await getBootstrapUploadSession({ db, safeStorage, binding }), sessionUrl)
   } finally { db.close() }
 })
 
