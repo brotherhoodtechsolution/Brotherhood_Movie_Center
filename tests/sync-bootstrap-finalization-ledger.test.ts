@@ -203,3 +203,29 @@ test('inbound finalization rejects wrong credentials and out-of-order messages',
     db.close()
   }
 })
+
+
+test('inbound finalization rejects malformed messages before consulting attacker-selected chain fields', () => {
+  const db = setup(context.recipientDeviceId)
+  try {
+    assert.throws(() => acceptSyncBootstrapFinalizationMessage({
+      db,
+      message: null,
+      expectedContext: context,
+      expectedMessageType: 'source_confirmation',
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    }), /Bootstrap finalization message is invalid/)
+    assert.throws(() => acceptSyncBootstrapFinalizationMessage({
+      db,
+      message: { snapshotId: 'not-a-snapshot', messageType: 'source_finalization' },
+      expectedContext: context,
+      expectedMessageType: 'source_confirmation',
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    }), /Bootstrap finalization message has an invalid shape/)
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages').get().count, 0)
+  } finally {
+    db.close()
+  }
+})
