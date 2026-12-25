@@ -14,8 +14,10 @@ export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
     SELECT
       SUM(CASE WHEN setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
         AND length(setting_value) > 0 THEN 1 ELSE 0 END) AS legacy,
-      SUM(CASE WHEN setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
-        AND length(setting_value) > 0 THEN 1 ELSE 0 END) AS automatic
+      SUM(CASE WHEN (setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+        AND length(setting_value) > 0) OR
+        (setting_key = 'google_drive_auto_sync_ready' AND setting_value = 'true')
+        THEN 1 ELSE 0 END) AS automatic
     FROM app_settings
   `).get() as { legacy: number; automatic: number } | undefined
   return configured?.automatic === 2 || configured?.legacy === 2
@@ -66,12 +68,14 @@ export function createGoogleDriveSyncScheduler(input: {
 
       const automatic = input.db.prepare(`
         SELECT setting_key AS key, setting_value AS value FROM app_settings
-        WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+        WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
       `).all() as { key: string; value: string }[]
       const automaticSettings = new Map(automatic.map((item) => [item.key, item.value]))
       const automaticToken = automaticSettings.get('google_drive_auto_refresh_token_encrypted')
       const automaticWorkspaceId = automaticSettings.get('google_drive_auto_workspace_id')
-      if (automaticToken && automaticWorkspaceId) {
+      const automaticReady = automaticSettings.get('google_drive_auto_sync_ready') === 'true'
+      if (automaticToken && automaticWorkspaceId && !automaticReady) return
+      if (automaticToken && automaticWorkspaceId && automaticReady) {
         try {
           const accessToken = await (input.getAutomaticAccessToken ?? getGoogleDriveAutomaticAccessToken)(
             input.db, input.safeStorage, platform

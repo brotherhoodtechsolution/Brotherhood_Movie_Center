@@ -141,6 +141,7 @@ const [lanPeerSaving, setLanPeerSaving] = useState(false)
 const [lanDeliveryBusy, setLanDeliveryBusy] = useState(false)
 const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
 const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
+const [googleDriveWorkspaceReady, setGoogleDriveWorkspaceReady] = useState(false)
 const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
 const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
 const [googleDriveMessage, setGoogleDriveMessage] = useState('')
@@ -172,7 +173,8 @@ const [googleDriveError, setGoogleDriveError] = useState('')
     window.api.getGoogleDriveSyncStatus()
       .then((status) => {
         if (!active) return
-        setGoogleDriveConnected(status.accountConnected || status.connected)
+        setGoogleDriveConnected(status.connected)
+        setGoogleDriveWorkspaceReady(status.automaticSyncReady)
         setGoogleDriveError('')
       })
       .catch((error: unknown) => {
@@ -493,6 +495,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try {
       const result = await window.api.connectGoogleDriveAutomaticSync()
       setGoogleDriveConnected(true)
+      setGoogleDriveWorkspaceReady(true)
       setGoogleDriveMessage(result.initialSync.status === 'published'
         ? 'Google account connected. This computer published the initial cloud snapshot. Other empty computers using this account can restore it automatically.'
         : 'Google account connected. Initial business data was restored from the cloud snapshot on this computer.')
@@ -510,6 +513,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
+      setGoogleDriveWorkspaceReady(false)
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
@@ -1239,7 +1243,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <div className="sync-info-icon"><Cloud size={19} /></div>
         <div>
           <span>GOOGLE ACCOUNT</span>
-          <strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong>
+          <strong>{googleDriveLoading ? 'Checking...' : googleDriveWorkspaceReady ? 'Connected · Sync active' : googleDriveConnected ? 'Connected · Setup incomplete' : 'Not connected'}</strong>
           <p>Connected computers use the same private cloud workspace. Initial restore is automatic on an empty computer.</p>
         </div>
       </div>

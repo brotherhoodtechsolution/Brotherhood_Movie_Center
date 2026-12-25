@@ -142,14 +142,15 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const rows = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id')
+      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
       connected: Boolean((settings.get('google_drive_refresh_token_encrypted') && settings.get('google_drive_sync_folder_id')) || settings.get('google_drive_auto_refresh_token_encrypted')),
       folderConfigured: Boolean(settings.get('google_drive_sync_folder_id')),
       accountConnected: Boolean(settings.get('google_drive_auto_refresh_token_encrypted')),
-      automaticWorkspaceConfigured: Boolean(settings.get('google_drive_auto_workspace_file_id') && settings.get('google_drive_auto_workspace_id')),
+      automaticWorkspaceConfigured: Boolean(settings.get('google_drive_auto_workspace_file_id') && settings.get('google_drive_auto_workspace_id') && settings.get('google_drive_auto_sync_ready') === 'true'),
+      automaticSyncReady: settings.get('google_drive_auto_sync_ready') === 'true',
       workspaceId: settings.get('google_drive_auto_workspace_id') ?? null
     }
   })
@@ -172,13 +173,21 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
       accessToken: authorization.tokens.accessToken
     })
+    const previousAutomaticSettings = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
+    `).all() as { key: string; value: string }[]
+    const previousAutomatic = new Map(previousAutomaticSettings.map((item) => [item.key, item.value]))
+    const preserveReady = previousAutomatic.get('google_drive_auto_workspace_id') === workspace.workspaceId &&
+      previousAutomatic.get('google_drive_auto_sync_ready') === 'true'
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken!)
     try {
       const save = db.transaction(() => {
         for (const [key, value] of [
           ['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')],
           ['google_drive_auto_workspace_file_id', workspace.fileId],
-          ['google_drive_auto_workspace_id', workspace.workspaceId]
+          ['google_drive_auto_workspace_id', workspace.workspaceId],
+          ['google_drive_auto_sync_ready', preserveReady ? 'true' : 'false']
         ]) {
           db.prepare(`
             INSERT INTO app_settings (setting_key, setting_value, updated_at)
@@ -199,6 +208,12 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       safeStorage: options.safeStorage,
       workspaceId: workspace.workspaceId
     })
+    db.prepare(`
+      INSERT INTO app_settings(setting_key, setting_value, updated_at)
+      VALUES ('google_drive_auto_sync_ready', 'true', CURRENT_TIMESTAMP)
+      ON CONFLICT(setting_key) DO UPDATE SET
+        setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+    `).run()
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'initialize-account-sync', 'google-drive-sync', ?)")
       .run(actor.id, initialSync.status === 'published'
         ? 'Published the initial account workspace snapshot'
@@ -379,11 +394,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
     const automatic = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+      WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
     `).all() as { key: string; value: string }[]
     const settings = new Map(automatic.map((item) => [item.key, item.value]))
     const automaticWorkspaceId = settings.get('google_drive_auto_workspace_id')
     if (settings.get('google_drive_auto_refresh_token_encrypted') && automaticWorkspaceId) {
+      if (settings.get('google_drive_auto_sync_ready') !== 'true') {
+        throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')
+      }
       const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
       let publishedCount = 0
       for (let index = 0; index < 20; index += 1) {
@@ -440,7 +458,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
     const actor = requireRole('admin')
     const remove = db.transaction(() => {
-      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id')").run()
+      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')").run()
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'disconnect', 'google-drive-sync', 'Administrator disconnected Google Drive sync')").run(actor.id)
     })
     remove()
