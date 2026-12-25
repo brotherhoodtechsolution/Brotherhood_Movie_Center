@@ -10,6 +10,11 @@ import { createSyncBootstrapKeyEnvelope } from './sync-bootstrap-key-handoff.ts'
 import { createSyncBootstrapSnapshot } from './sync-bootstrap.ts'
 import { createSyncBootstrapTransfer } from './sync-bootstrap-transfer.ts'
 import {
+  deleteEncryptedBootstrapTransfer,
+  persistEncryptedBootstrapTransfer,
+  readEncryptedBootstrapTransfer
+} from './sync-bootstrap-transfer-storage.ts'
+import {
   getActiveSyncBootstrapExportForRecipient,
   getSyncBootstrapTransferDigest,
   markSyncBootstrapExportUploaded,
@@ -44,6 +49,7 @@ function localDeviceId(db: Database.Database): string {
 export async function createAndUploadGoogleDriveBootstrapPackage(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
+  storageDirectory: string
   folderId: string
   recipientDeviceId: string
   platform?: NodeJS.Platform
@@ -118,17 +124,36 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       if (existingExport.uploadState === 'prepared') {
         markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)
       }
+      deleteEncryptedBootstrapTransfer(input.storageDirectory, existingExport.snapshotId)
       return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
     }
     if (existingExport.uploadState === 'prepared') {
-      // The exact encrypted transfer bytes are not yet durably recoverable after
-      // a process restart. Keep the prepared manifest intact and fail closed:
-      // generating a new snapshot would produce a different encryption key,
-      // nonce, ciphertext and transfer digest for the same export identity.
-      throw new Error(
-        'An interrupted bootstrap export is still prepared, but its exact transfer is not available for safe recovery. ' +
-        'The existing export was preserved; do not cancel it or create a replacement snapshot.'
-      )
+      // Recover the exact encrypted transfer from app-private storage. Never
+      // recreate the snapshot: fresh encryption would change its digest.
+      const recoveredTransfer = readEncryptedBootstrapTransfer({
+        storageDirectory: input.storageDirectory,
+        snapshotId: existingExport.snapshotId,
+        expectedSha256: existingExport.transferSha256
+      })
+      try {
+        const file = await uploadGoogleDriveBootstrapPackage({
+          accessToken,
+          folderId: input.folderId,
+          descriptor: {
+            snapshotId: existingExport.snapshotId,
+            sourceDeviceId,
+            recipientDeviceId: input.recipientDeviceId,
+            sourceLastSequence: existingExport.sourceLastSequence
+          },
+          encryptedPackage: recoveredTransfer,
+          fetcher: input.fetcher
+        })
+        markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)
+        deleteEncryptedBootstrapTransfer(input.storageDirectory, existingExport.snapshotId)
+        return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
+      } finally {
+        recoveredTransfer.fill(0)
+      }
     }
     throw new Error('The previously confirmed Google Drive bootstrap file is missing; refusing to create a replacement snapshot automatically.')
   }
@@ -168,6 +193,15 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       keyEnvelope
     })
     const transferSha256 = getSyncBootstrapTransferDigest(transfer)
+    // Persist the exact encrypted container before committing its durable DB
+    // manifest. A crash between these writes leaves only an orphan ciphertext,
+    // never a manifest that points to missing transfer bytes.
+    persistEncryptedBootstrapTransfer({
+      storageDirectory: input.storageDirectory,
+      snapshotId: snapshot.snapshotId,
+      bytes: transfer,
+      expectedSha256: transferSha256
+    })
     recordSyncBootstrapExportManifest(input.db, {
       snapshotId: snapshot.snapshotId,
       sourceDeviceId,
@@ -200,6 +234,7 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
     })
 
     markSyncBootstrapExportUploaded(input.db, snapshot.snapshotId, transferSha256)
+    deleteEncryptedBootstrapTransfer(input.storageDirectory, snapshot.snapshotId)
     return {
       file,
       snapshotId: snapshot.snapshotId,
