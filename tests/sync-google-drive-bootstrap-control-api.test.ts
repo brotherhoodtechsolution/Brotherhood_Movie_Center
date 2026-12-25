@@ -168,3 +168,28 @@ test('bootstrap control download verifies digest, context, and exact JSON size',
   bytes.fill(0)
   altered.fill(0)
 })
+
+
+test('bootstrap control transport accepts the terminal source-ready acknowledgement type', async () => {
+  const terminal: SyncBootstrapFinalizationMessage = {
+    ...message,
+    messageType: 'source_ready_acknowledgement',
+    previousMessageDigest: '4'.repeat(64)
+  }
+  const bytes = Buffer.from(JSON.stringify(terminal))
+  const digest = getSyncBootstrapFinalizationMessageDigest(terminal)
+  const descriptor = metadata(bytes) as Record<string, unknown>
+  const properties = descriptor.appProperties as Record<string, string>
+  descriptor.name = 'bmc-bootstrap-control-v1-' + context.snapshotId + '-source_ready_acknowledgement-' + digest + '.json'
+  properties.messageType = 'source_ready_acknowledgement'
+  properties.messageDigest = digest
+  properties.contentSha256 = createHash('sha256').update(bytes).digest('hex')
+  const uploaded = await uploadGoogleDriveBootstrapControlMessage({
+    accessToken, folderId, message: terminal,
+    fetcher: async (input, init) => init?.method === 'POST'
+      ? jsonResponse(descriptor)
+      : jsonResponse({ files: [] })
+  })
+  assert.equal(uploaded.messageType, 'source_ready_acknowledgement')
+  bytes.fill(0)
+})

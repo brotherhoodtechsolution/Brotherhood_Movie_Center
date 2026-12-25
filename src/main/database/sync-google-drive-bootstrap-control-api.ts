@@ -54,7 +54,7 @@ function parseFile(value: unknown): GoogleDriveBootstrapControlFile {
   assertUuid(p.snapshotId as string, 'snapshot identity')
   assertUuid(p.sourceDeviceId as string, 'source identity')
   assertUuid(p.recipientDeviceId as string, 'recipient identity')
-  const types = ['source_confirmation', 'recipient_acknowledgement', 'source_finalization', 'recipient_final_acknowledgement']
+  const types = ['source_confirmation', 'recipient_acknowledgement', 'source_finalization', 'recipient_final_acknowledgement', 'source_ready_acknowledgement']
   if (p.protocolVersion !== '1' || p.packageType !== 'bootstrap-control' ||
       typeof p.messageType !== 'string' || !types.includes(p.messageType) ||
       typeof p.messageDigest !== 'string' || !SHA256.test(p.messageDigest) ||
