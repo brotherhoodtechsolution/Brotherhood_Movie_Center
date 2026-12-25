@@ -54,6 +54,14 @@ function Settings({ theme, onThemeChange, initialSection }: SettingsProps): Reac
         ? initialSection!
         : 'General Settings'
     )
+
+  useEffect(() => {
+    setActiveSection(
+      settingSections.some((section) => section.name === initialSection)
+        ? initialSection!
+        : 'General Settings'
+    )
+  }, [initialSection])
   const [businessProfile, setBusinessProfile] = useState({
     businessName: 'Brother Hood Movie Center',
     phone: '',
