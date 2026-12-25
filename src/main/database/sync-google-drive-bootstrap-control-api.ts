@@ -33,7 +33,7 @@ function assertDriveId(value: string): void {
   if (typeof value !== 'string' || !DRIVE_ID.test(value)) throw new Error('Google Drive bootstrap control file ID is invalid.')
 }
 function assertToken(value: string): void {
-  if (typeof value !== 'string' || value.length < 20 || value.length > 8192 || /[\\r\\n]/.test(value)) {
+  if (typeof value !== 'string' || value.length < 20 || value.length > 8192 || /[\r\n]/.test(value)) {
     throw new Error('Google Drive access token is invalid.')
   }
 }
@@ -208,9 +208,9 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
     }
     const boundary = 'bmc-control-' + messageDigest
     const body = Buffer.concat([
-      Buffer.from('--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n' + JSON.stringify(metadata) + '\\r\\n--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n', 'utf8'),
+      Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', 'utf8'),
       bytes,
-      Buffer.from('\\r\\n--' + boundary + '--', 'utf8')
+      Buffer.from('\r\n--' + boundary + '--', 'utf8')
     ])
     try {
       const url = new URL(DRIVE_UPLOAD_API + '/files')
