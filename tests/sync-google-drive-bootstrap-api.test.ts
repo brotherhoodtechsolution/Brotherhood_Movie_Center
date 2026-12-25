@@ -94,6 +94,40 @@ test('bootstrap upload uses a separate resumable Drive session and chunked byte 
   }
 })
 
+test('bootstrap upload retries from byte zero when Drive probe has no Range header', async () => {
+  const bytes = Buffer.from('encrypted bootstrap envelope')
+  let chunkAttempts = 0
+  let probes = 0
+  try {
+    const uploaded = await uploadGoogleDriveBootstrapPackage({
+      accessToken, folderId, descriptor, encryptedPackage: bytes,
+      fetcher: async (_input, init) => {
+        if (!init?.method) return jsonResponse({ files: [] })
+        if (init.method === 'POST') {
+          return new Response(null, {
+            status: 200,
+            headers: { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=private-session-token' }
+          })
+        }
+        const range = new Headers(init.headers).get('content-range')
+        if (range === 'bytes */' + bytes.length) {
+          probes += 1
+          return new Response(null, { status: 308 })
+        }
+        chunkAttempts += 1
+        if (chunkAttempts === 1) throw new TypeError('simulated network interruption before Drive receives bytes')
+        assert.equal(range, 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length)
+        return jsonResponse(fileMetadata(bytes))
+      }
+    })
+    assert.equal(uploaded.size, bytes.length)
+    assert.equal(probes, 1)
+    assert.equal(chunkAttempts, 2)
+  } finally {
+    bytes.fill(0)
+  }
+})
+
 test('bootstrap upload retry reuses the exact existing file and rejects a digest conflict', async () => {
   const bytes = Buffer.from('encrypted bootstrap envelope')
   const existing = fileMetadata(bytes)
