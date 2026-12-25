@@ -2,7 +2,7 @@
 
 ## Product decision
 
-The user experience must be account-only and automatic. Google Drive is the sole synchronization transport. There is no QR pairing, manual fingerprint comparison, peer selection, source/receiver choice, or per-computer owner approval.
+The user experience must be account-only and automatic. Google Drive is the sole synchronization transport. Use Google's per-account hidden `appDataFolder` as the app workspace so a new computer can discover it without selecting a folder. There is no QR pairing, manual fingerprint comparison, folder picker, peer selection, source/receiver choice, or per-computer owner approval.
 
 ### Expected user experience
 
@@ -12,7 +12,7 @@ The user experience must be account-only and automatic. Google Drive is the sole
 4. Offline changes remain safely queued locally and synchronize after reconnection.
 5. The app shows a simple status: Connecting, Downloading latest data, Synced, Waiting for internet, or Attention needed.
 
-The only setup action should be connecting the correct Google account. No manual pairing workflow.
+The only setup action should be connecting the correct Google account. The app should create/discover its workspace automatically inside `appDataFolder`; do not ask the user to create or select a Drive folder. No manual pairing workflow.
 
 ## Trust boundary and security trade-off
 
@@ -67,7 +67,7 @@ Regardless of the selected at-rest protection model:
 
 ## Implementation phases
 
-1. **Account/workspace identity:** verify stable Google account identity; define deterministic workspace discovery and ownership marker.
+1. **Account/workspace identity:** use the account-scoped `appDataFolder` and define deterministic workspace discovery and ownership marker; verify a stable Google account identity where supported.
 2. **Automatic enrollment:** make any computer authenticated to that same account eligible without owner approval or manual pairing.
 3. **Safe automatic restore:** latest snapshot on genuinely empty computers only, with integrity checks and crash recovery.
 4. **Automatic journal sync:** bidirectional background exchange, retry/backoff, acknowledgements, and conflict handling.
