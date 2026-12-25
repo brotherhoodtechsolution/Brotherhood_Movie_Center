@@ -10,6 +10,7 @@ import {
 const valid: SyncBootstrapExportManifestInput = {
   snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   sourceDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  sourceCredentialId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   recipientDeviceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   recipientCredentialId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   sourceLastSequence: 17,
@@ -24,6 +25,16 @@ const valid: SyncBootstrapExportManifestInput = {
     tombstones: 1
   }
 }
+
+test('bootstrap export manifest rejects invalid source credential before database access', () => {
+  const db = {
+    prepare: () => { throw new Error('database must not be queried for invalid manifest input') }
+  } as never
+  assert.throws(() => recordSyncBootstrapExportManifest(db, {
+    ...valid,
+    sourceCredentialId: 'not-a-credential-id'
+  }), /source credential identifier is invalid/)
+})
 
 test('bootstrap export manifest rejects invalid recipient credential before database access', () => {
   const db = {
