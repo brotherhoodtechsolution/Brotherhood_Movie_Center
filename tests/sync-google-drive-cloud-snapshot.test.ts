@@ -101,8 +101,10 @@ test('discovers the existing snapshot for a newly connected computer without cre
 })
 
 test('refuses ambiguous duplicate initial snapshots', async () => {
-  const current = file
-  file = current ? [current, { ...current, id: 'drive_snapshot_987654321' }] as unknown as Record<string, unknown> : null
-  await assert.rejects(discoverGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, fetcher: async () => response({ files: file as unknown[] }) }), /Multiple initial snapshots/)
-  file = current
+  const current = fileMetadata()
+  await assert.rejects(discoverGoogleDriveCloudSnapshot({
+    accessToken: token,
+    workspaceId,
+    fetcher: async () => response({ files: [current, { ...current, id: 'drive_snapshot_987654321' }] })
+  }), /Multiple initial snapshots/)
 })
