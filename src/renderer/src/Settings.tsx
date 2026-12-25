@@ -233,7 +233,9 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
           snapshotId: preview.snapshotId,
           stage: preview.reviewStatus === 'pending'
             ? 'Imported on this computer — administrator review required'
-            : 'Imported on this computer — review receipt sent',
+            : preview.reviewStatus === 'receipt_created'
+              ? 'Imported on this computer — review receipt sent'
+              : 'Initial data approved — synchronization ready',
           businessDays: preview.businessDays,
           transactions: preview.transactions,
           expenses: preview.expenses,
