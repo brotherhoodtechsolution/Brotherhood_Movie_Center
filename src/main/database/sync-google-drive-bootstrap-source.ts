@@ -117,6 +117,7 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       context: {
         snapshotId: snapshot.snapshotId,
         sourceDeviceId,
+        sourceCredentialId,
         recipientDeviceId: input.recipientDeviceId,
         sourceLastSequence: snapshot.sourceLastSequence
       },
