@@ -110,7 +110,7 @@ export async function createSyncBootstrapReviewReceipt(input: {
     SELECT source_device_id, source_last_sequence, content_sha256,
       imported_business_days, imported_transactions, imported_expenses,
       imported_payments, imported_tombstones, recipient_device_id,
-      encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status, receipt_digest
+      encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status, receipt_digest, reviewed_at
     FROM sync_bootstrap_imports WHERE snapshot_id = ?
   `).get(context.snapshotId) as {
     source_device_id: string
@@ -127,6 +127,7 @@ export async function createSyncBootstrapReviewReceipt(input: {
     recipient_credential_id: string | null
     review_status: string
     receipt_digest: string | null
+    reviewed_at: string | null
   } | undefined
   if (!manifest || manifest.source_device_id !== context.sourceDeviceId ||
       manifest.source_last_sequence !== context.sourceLastSequence ||
@@ -134,7 +135,9 @@ export async function createSyncBootstrapReviewReceipt(input: {
       manifest.recipient_device_id !== context.recipientDeviceId ||
       manifest.encrypted_package_sha256 !== context.encryptedPackageSha256 ||
       !manifest.transfer_sha256 || !/^[0-9a-f]{64}$/.test(manifest.transfer_sha256) ||
-      !manifest.recipient_credential_id || manifest.review_status !== 'pending') {
+      !manifest.recipient_credential_id ||
+      !['pending', 'receipt_created'].includes(manifest.review_status) ||
+      (manifest.review_status === 'receipt_created' && (!manifest.receipt_digest || !manifest.reviewed_at))) {
     throw new Error('The imported bootstrap manifest does not match the review receipt context.')
   }
   const reviewState = db.prepare(
@@ -152,7 +155,12 @@ export async function createSyncBootstrapReviewReceipt(input: {
   if (!credential || credential.credential_id !== manifest.recipient_credential_id) {
     throw new Error('The recipient signing credential changed after bootstrap import; recovery review is required.')
   }
-  const reviewedAt = input.reviewedAt ?? new Date().toISOString()
+  const reviewedAt = manifest.review_status === 'receipt_created'
+    ? manifest.reviewed_at as string
+    : input.reviewedAt ?? new Date().toISOString()
+  if (manifest.review_status === 'receipt_created' && input.reviewedAt && input.reviewedAt !== reviewedAt) {
+    throw new Error('The existing bootstrap review timestamp cannot be changed during receipt retry.')
+  }
   if (typeof reviewedAt !== 'string' || reviewedAt.length > 64 || !Number.isFinite(Date.parse(reviewedAt))) {
     throw new Error('Bootstrap review timestamp is invalid.')
   }
@@ -171,17 +179,26 @@ export async function createSyncBootstrapReviewReceipt(input: {
     }
   }
   const message = canonicalPayload(payload)
+  if (message.byteLength > MAX_RECEIPT_BYTES) {
+    message.fill(0)
+    throw new Error('Bootstrap review receipt exceeds its size limit.')
+  }
   try {
     const signature = await signLocalDeviceMessage(
       db, input.safeStorage, input.storageDirectory, message, input.platform
     )
     const receipt = { ...payload, signature }
     const receiptDigest = getSyncBootstrapReviewReceiptDigest(receipt)
+    if (manifest.review_status === 'receipt_created' && manifest.receipt_digest !== receiptDigest) {
+      throw new Error('The recreated bootstrap receipt does not match the previously recorded acknowledgement.')
+    }
     const update = db.prepare(`
       UPDATE sync_bootstrap_imports
       SET review_status = 'receipt_created', receipt_digest = ?, reviewed_at = ?
-      WHERE snapshot_id = ? AND review_status = 'pending' AND recipient_credential_id = ?
-    `).run(receiptDigest, reviewedAt, context.snapshotId, credential.credential_id)
+      WHERE snapshot_id = ? AND recipient_credential_id = ?
+        AND (review_status = 'pending' OR
+          (review_status = 'receipt_created' AND receipt_digest = ? AND reviewed_at = ?))
+    `).run(receiptDigest, reviewedAt, context.snapshotId, credential.credential_id, receiptDigest, reviewedAt)
     if (update.changes !== 1) {
       throw new Error('Bootstrap review state changed while the acknowledgement was being created.')
     }
