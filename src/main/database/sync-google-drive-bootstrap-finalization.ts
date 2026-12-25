@@ -89,8 +89,19 @@ async function deliverOutbound(input: {
     input.db, input.context.snapshotId, input.messageType
   )
   if (message) {
-    if (getStoredDirection(input.db, input.context.snapshotId, input.messageType) !== 'sent') {
-      throw new Error('The expected outbound bootstrap message is already recorded as an inbound message.')
+    if (getStoredDirection(input.db, input.context.snapshotId, input.messageType) !== 'sent' ||
+        message.messageType !== input.messageType ||
+        message.snapshotId !== input.context.snapshotId ||
+        message.sourceDeviceId !== input.context.sourceDeviceId ||
+        message.recipientDeviceId !== input.context.recipientDeviceId ||
+        message.sourceLastSequence !== input.context.sourceLastSequence ||
+        message.snapshotContentSha256 !== input.context.snapshotContentSha256 ||
+        message.encryptedPackageSha256 !== input.context.encryptedPackageSha256 ||
+        message.receiptDigest !== input.receiptDigest ||
+        message.previousMessageDigest !== input.previousMessageDigest ||
+        message.signerDeviceId !== localDeviceId(input.db) ||
+        message.signerCredentialId !== input.signerCredentialId) {
+      throw new Error('The persisted outbound bootstrap message does not match the current peer, snapshot, signer, or chain step.')
     }
   } else {
     message = await createSyncBootstrapFinalizationMessage({
