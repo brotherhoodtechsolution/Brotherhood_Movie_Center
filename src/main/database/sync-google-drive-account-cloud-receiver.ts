@@ -155,10 +155,15 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
 
   for (const [originDeviceId, changes] of byOrigin) {
     changes.sort((a, b) => a.deviceSequence - b.deviceSequence)
+    const cursorExists = input.db.prepare(`
+      SELECT 1 AS present FROM sync_cloud_receive_cursors
+      WHERE workspace_id = ? AND origin_device_id = ?
+    `).get(input.workspaceId, originDeviceId)
+    if (!cursorExists) {
+      ensureCloudOrigin(input.db, input.workspaceId, originDeviceId, changes[0].deviceSequence)
+    }
     let cursor = readCursor(input.db, input.workspaceId, originDeviceId)
     if (changes.every((item) => item.deviceSequence <= cursor)) continue
-    ensureCloudOrigin(input.db, input.workspaceId, originDeviceId, changes[0].deviceSequence)
-    cursor = readCursor(input.db, input.workspaceId, originDeviceId)
 
     for (const ref of changes) {
       if (ref.deviceSequence <= cursor) continue
