@@ -311,10 +311,10 @@ app.on('before-quit', (event) => {
     closeDatabase()
     app.quit()
   }).catch((error) => {
-    console.error('Unable to stop the LAN listener cleanly; application shutdown was cancelled:', error)
+    console.error('Unable to stop background services cleanly; application shutdown was cancelled:', error)
     dialog.showErrorBox(
-      'LAN listener could not be stopped',
-      'The application has kept its database open because the LAN listener did not confirm shutdown. Please retry closing the application.\n\n' +
+      'Background services could not be stopped',
+      'The application has kept its database open because background services did not confirm shutdown. Please retry closing the application.\n\n' +
         (error instanceof Error ? error.message : 'Unknown shutdown error')
     )
   }).finally(() => {
