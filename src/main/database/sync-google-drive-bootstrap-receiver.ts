@@ -92,6 +92,7 @@ export async function importNextGoogleDriveBootstrapPackage(input: {
     parts = openSyncBootstrapTransfer(downloaded, {
       snapshotId: file.snapshotId,
       sourceDeviceId: input.sourceDeviceId,
+      sourceCredentialId: credential.credential_id,
       recipientDeviceId,
       sourceLastSequence: file.sourceLastSequence
     })
