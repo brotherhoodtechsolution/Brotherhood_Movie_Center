@@ -2,18 +2,23 @@ import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { deliverNextGoogleDriveSyncChange } from './sync-google-drive-delivery.ts'
 import { advanceGoogleDriveBootstrapReceiverFinalization, advanceGoogleDriveBootstrapSourceFinalization } from './sync-google-drive-bootstrap-finalization.ts'
+import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
+import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
+import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 
 const DEFAULT_INTERVAL_MS = 60_000
 const MAX_PEERS_PER_CYCLE = 50
 
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
-    SELECT COUNT(*) AS configured
+    SELECT
+      SUM(CASE WHEN setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
+        AND length(setting_value) > 0 THEN 1 ELSE 0 END) AS legacy,
+      SUM(CASE WHEN setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+        AND length(setting_value) > 0 THEN 1 ELSE 0 END) AS automatic
     FROM app_settings
-    WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
-      AND length(setting_value) > 0
-  `).get() as { configured: number } | undefined
-  return configured?.configured === 2
+  `).get() as { legacy: number; automatic: number } | undefined
+  return configured?.automatic === 2 || configured?.legacy === 2
 }
 
 export interface GoogleDriveSyncScheduler {
@@ -55,6 +60,34 @@ export function createGoogleDriveSyncScheduler(input: {
         "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
       ).get() as { setting_value: string } | undefined
       if (!local?.setting_value) return
+
+      const automatic = input.db.prepare(`
+        SELECT setting_key AS key, setting_value AS value FROM app_settings
+        WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+      `).all() as { key: string; value: string }[]
+      const automaticSettings = new Map(automatic.map((item) => [item.key, item.value]))
+      const automaticToken = automaticSettings.get('google_drive_auto_refresh_token_encrypted')
+      const automaticWorkspaceId = automaticSettings.get('google_drive_auto_workspace_id')
+      if (automaticToken && automaticWorkspaceId) {
+        try {
+          const accessToken = await (input.getAutomaticAccessToken ?? getGoogleDriveAutomaticAccessToken)(
+            input.db, input.safeStorage, platform
+          )
+          // Publish in sequence order. A bounded batch keeps one poll cycle responsive.
+          for (let index = 0; index < 20; index += 1) {
+            const published = await (input.publishCloudChange ?? publishNextGoogleDriveCloudChange)({
+              db: input.db, accessToken, workspaceId: automaticWorkspaceId
+            })
+            if (published.status === 'idle') break
+          }
+          await (input.receiveCloudChanges ?? receiveGoogleDriveAccountCloudChanges)({
+            db: input.db, accessToken, workspaceId: automaticWorkspaceId
+          })
+        } catch (error) {
+          input.onError?.(error)
+        }
+        return
+      }
 
       const folder = input.db.prepare(
         "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_sync_folder_id'"
