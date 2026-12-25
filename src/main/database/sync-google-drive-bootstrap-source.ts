@@ -64,17 +64,21 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
     .get(input.recipientDeviceId) as { status: string } | undefined
   const peerSync = input.db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
     .get(input.recipientDeviceId) as { sync_status: string } | undefined
-  const recipientCredential = input.db.prepare(`
+  const recipientCredentials = input.db.prepare(`
     SELECT credential_id FROM device_credentials
     WHERE device_id = ? AND status = 'active'
-    ORDER BY activated_at DESC, credential_id DESC LIMIT 1
-  `).get(input.recipientDeviceId) as { credential_id: string } | undefined
+    ORDER BY activated_at DESC, credential_id DESC
+  `).all(input.recipientDeviceId) as { credential_id: string }[]
+  const recipientCredential = recipientCredentials.length === 1 &&
+    UUID.test(recipientCredentials[0].credential_id)
+    ? recipientCredentials[0]
+    : undefined
   const delivery = input.db.prepare(
     'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
   ).get(input.recipientDeviceId) as { bootstrap_status: string } | undefined
   if (!peer || peer.status !== 'active' || !peerSync || peerSync.sync_status !== 'idle' ||
       !recipientCredential || !delivery || delivery.bootstrap_status !== 'pending') {
-    throw new Error('Bootstrap recipient must be an active, approved peer awaiting its initial bootstrap.')
+    throw new Error('Bootstrap recipient must be an active, approved peer with exactly one active signing credential awaiting its initial bootstrap.')
   }
 
   const accessToken = await getGoogleDriveAccessToken(
