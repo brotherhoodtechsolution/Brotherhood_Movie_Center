@@ -173,7 +173,7 @@ const [googleDriveError, setGoogleDriveError] = useState('')
     window.api.getGoogleDriveSyncStatus()
       .then((status) => {
         if (!active) return
-        setGoogleDriveConnected(status.connected)
+        setGoogleDriveConnected(status.accountConnected)
         setGoogleDriveWorkspaceReady(status.automaticSyncReady)
         setGoogleDriveError('')
       })
@@ -479,7 +479,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setGoogleDriveError('')
     try {
       const status = await window.api.getGoogleDriveSyncStatus()
-      setGoogleDriveConnected(status.connected)
+      setGoogleDriveConnected(status.accountConnected)
       setGoogleDriveWorkspaceReady(status.automaticSyncReady)
       setGoogleDriveMessage('Google Drive connection status refreshed.')
     } catch (error) {
