@@ -1,19 +1,14 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
-import { deliverNextGoogleDriveSyncChange } from './sync-google-drive-delivery.ts'
-import { advanceGoogleDriveBootstrapReceiverFinalization, advanceGoogleDriveBootstrapSourceFinalization } from './sync-google-drive-bootstrap-finalization.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 
 const DEFAULT_INTERVAL_MS = 60_000
-const MAX_PEERS_PER_CYCLE = 50
 
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
     SELECT
-      SUM(CASE WHEN setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
-        AND length(setting_value) > 0 THEN 1 ELSE 0 END) AS legacy,
       SUM(CASE WHEN (setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
         AND length(setting_value) > 0) OR
         (setting_key = 'google_drive_auto_sync_ready' AND setting_value = 'true')
@@ -41,9 +36,6 @@ export function createGoogleDriveSyncScheduler(input: {
   platform?: NodeJS.Platform
   intervalMs?: number
   onError?: (error: unknown) => void
-  advanceBootstrapSource?: typeof advanceGoogleDriveBootstrapSourceFinalization
-  advanceBootstrapReceiver?: typeof advanceGoogleDriveBootstrapReceiverFinalization
-  deliverSyncChange?: typeof deliverNextGoogleDriveSyncChange
   publishCloudChange?: typeof publishNextGoogleDriveCloudChange
   receiveCloudChanges?: typeof receiveGoogleDriveAccountCloudChanges
   getAutomaticAccessToken?: typeof getGoogleDriveAutomaticAccessToken
@@ -96,76 +88,10 @@ export function createGoogleDriveSyncScheduler(input: {
         return
       }
 
-      const folder = input.db.prepare(
-        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_sync_folder_id'"
-      ).get() as { setting_value: string } | undefined
-      if (folder?.setting_value) {
-        const sourceRecipients = input.db.prepare(`
-          SELECT DISTINCT recipient_device_id
-          FROM sync_bootstrap_exports
-          WHERE source_device_id = ? AND status IN ('uploaded', 'accepted')
-            AND upload_state = 'uploaded'
-          ORDER BY recipient_device_id
-          LIMIT ?
-        `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { recipient_device_id: string }[]
-        for (const item of sourceRecipients) {
-          try {
-            await (input.advanceBootstrapSource ?? advanceGoogleDriveBootstrapSourceFinalization)({
-              db: input.db,
-              safeStorage: input.safeStorage,
-              storageDirectory: input.storageDirectory,
-              folderId: folder.setting_value,
-              recipientDeviceId: item.recipient_device_id,
-              platform
-            })
-          } catch (error) {
-            input.onError?.(error)
-          }
-        }
+      // Account-workspace sync is the only active background transport. Legacy
+      // peer records remain in the database for compatibility and recovery, but
+      // are never used as an automatic fallback.
 
-        const reviewSources = input.db.prepare(`
-          SELECT DISTINCT source_device_id
-          FROM sync_bootstrap_imports
-          WHERE recipient_device_id = ? AND review_status = 'receipt_created'
-          ORDER BY source_device_id
-          LIMIT ?
-        `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { source_device_id: string }[]
-        for (const item of reviewSources) {
-          try {
-            await (input.advanceBootstrapReceiver ?? advanceGoogleDriveBootstrapReceiverFinalization)({
-              db: input.db,
-              safeStorage: input.safeStorage,
-              storageDirectory: input.storageDirectory,
-              folderId: folder.setting_value,
-              sourceDeviceId: item.source_device_id,
-              platform
-            })
-          } catch (error) {
-            input.onError?.(error)
-          }
-        }
-      }
-
-      const peers = input.db.prepare(`
-        SELECT d.id
-        FROM devices d
-        JOIN sync_peer_delivery_state state ON state.peer_device_id = d.id
-        JOIN sync_state peer_state ON peer_state.device_id = d.id
-        WHERE d.status = 'active' AND state.bootstrap_status = 'ready'
-          AND d.id <> ?
-        ORDER BY d.id
-        LIMIT ?
-      `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { id: string }[]
-
-      for (const peer of peers) {
-        try {
-          await (input.deliverSyncChange ?? deliverNextGoogleDriveSyncChange)(
-            input.db, input.safeStorage, input.storageDirectory, peer.id, platform
-          )
-        } catch (error) {
-          input.onError?.(error)
-        }
-      }
     })()
     activeRun = task
     try {
