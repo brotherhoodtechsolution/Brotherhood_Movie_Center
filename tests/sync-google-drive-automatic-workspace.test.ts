@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { discoverOrCreateGoogleDriveAutomaticWorkspace } from '../src/main/database/sync-google-drive-automatic-workspace.ts'
+
+const token = 'google_access_token_value_long_enough_for_validation'
+const workspaceId = '33333333-3333-4333-8333-333333333333'
+const fileId = 'drive_workspace_123456789'
+
+function response(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+}
+function workspace(id = workspaceId, file = fileId): Record<string, unknown> {
+  return {
+    id: file,
+    name: 'brotherhood-movie-center-workspace-v1.json',
+    mimeType: 'application/json',
+    trashed: false,
+    createdTime: '2026-12-25T10:00:00.000Z',
+    appProperties: { productId: 'brotherhood-movie-center', protocolVersion: '1', workspaceId: id }
+  }
+}
+
+test('automatic workspace discovery returns the existing hidden account workspace without creating another', async () => {
+  let calls = 0
+  const found = await discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async (input, init) => {
+      calls += 1
+      const url = new URL(String(input))
+      assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
+      assert.match(url.searchParams.get('q') ?? '', /'appDataFolder' in parents/)
+      assert.equal(init?.method, undefined)
+      return response({ files: [workspace()] })
+    }
+  })
+  assert.equal(calls, 1)
+  assert.equal(found.fileId, fileId)
+  assert.equal(found.workspaceId, workspaceId)
+})
+
+test('automatic workspace creation uses Drive appDataFolder and verifies the created workspace', async () => {
+  let listCalls = 0
+  let uploadBody = ''
+  const found = await discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async (_input, init) => {
+      if (init?.method === 'POST') {
+        uploadBody = Buffer.from(init.body as Uint8Array).toString('utf8')
+        assert.match(new Headers(init.headers).get('content-type') ?? '', /^multipart\/related; boundary=bmc_workspace_/)
+        assert.match(uploadBody, /"parents":\["appDataFolder"\]/)
+        return response(workspace())
+      }
+      listCalls += 1
+      return response({ files: listCalls === 1 ? [] : [workspace()] })
+    }
+  })
+  assert.equal(listCalls, 2)
+  assert.equal(found.fileId, fileId)
+  assert.match(uploadBody, /"protocolVersion":1/)
+})
+
+test('automatic workspace discovery refuses duplicate workspaces rather than selecting one', async () => {
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async () => response({ files: [workspace(), workspace(workspaceId, 'drive_workspace_987654321')] })
+  }), /More than one Brotherhood Movie Center cloud workspace/)
+})
+
+test('automatic workspace discovery rejects malformed workspace metadata', async () => {
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async () => response({ files: [{ ...workspace(), appProperties: { productId: 'other-app' } }] })
+  }), /metadata failed validation/)
+})
+
+test('automatic workspace setup detects a concurrent creator instead of silently forking', async () => {
+  let listCalls = 0
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async (_input, init) => {
+      if (init?.method === 'POST') return response(workspace())
+      listCalls += 1
+      return response({ files: listCalls === 1 ? [] : [workspace(), workspace(workspaceId, 'drive_workspace_987654321')] })
+    }
+  }), /More than one Brotherhood Movie Center cloud workspace/)
+})
+
+test('automatic workspace discovery does not expose Google response bodies on authorization failure', async () => {
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async () => new Response('private-token-data', { status: 401 })
+  }), /authorization expired or was revoked/)
+})
