@@ -23,6 +23,7 @@ function createManifestDatabase(): Database.Database {
     CREATE TABLE sync_device_counters(device_id TEXT PRIMARY KEY, next_sequence INTEGER NOT NULL);
     CREATE TABLE sync_bootstrap_imports(
       snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL,
+      review_status TEXT NOT NULL DEFAULT 'pending',
       imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `)
