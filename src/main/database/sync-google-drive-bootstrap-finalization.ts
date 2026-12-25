@@ -35,6 +35,7 @@ import {
 interface ExportRow {
   snapshot_id: string
   source_device_id: string
+  source_credential_id: string | null
   recipient_device_id: string
   recipient_credential_id: string
   source_last_sequence: number
@@ -75,12 +76,15 @@ function googleDriveFolderId(db: Database.Database): string {
 
 function readExport(db: Database.Database, snapshotId: string): ExportRow {
   const row = db.prepare(`
-    SELECT snapshot_id, source_device_id, recipient_device_id, recipient_credential_id,
+    SELECT snapshot_id, source_device_id, source_credential_id, recipient_device_id, recipient_credential_id,
       source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
       status, accepted_receipt_digest
     FROM sync_bootstrap_exports WHERE snapshot_id = ?
   `).get(snapshotId) as ExportRow | undefined
   if (!row) throw new Error('The source bootstrap export manifest was not found.')
+  if (!row.source_credential_id) {
+    throw new Error('This bootstrap export predates exact source-credential binding and must be reviewed before it can be finalized.')
+  }
   if (localDeviceId(db) !== row.source_device_id) {
     throw new Error('This computer is not the source of the requested bootstrap export.')
   }
@@ -124,20 +128,6 @@ function contextFromImport(row: ImportRow): SyncBootstrapReviewContext {
     snapshotContentSha256: row.content_sha256,
     encryptedPackageSha256: row.encrypted_package_sha256
   }
-}
-
-function activeCredentialId(db: Database.Database, deviceId: string): string {
-  const rows = db.prepare(`
-    SELECT c.credential_id
-    FROM device_credentials c
-    JOIN devices d ON d.id = c.device_id
-    WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
-    ORDER BY c.activated_at DESC, c.credential_id DESC
-  `).all(deviceId) as { credential_id: string }[]
-  if (rows.length !== 1) {
-    throw new Error('The bootstrap signing credential is missing or ambiguous; recovery review is required.')
-  }
-  return rows[0].credential_id
 }
 
 async function access(input: {
@@ -362,7 +352,7 @@ export async function advanceGoogleDriveBootstrapSourceFinalization(input: {
     throw new Error('The source has no authenticated administrator review receipt for this bootstrap.')
   }
 
-  const sourceCredentialId = activeCredentialId(input.db, context.sourceDeviceId)
+  const sourceCredentialId = manifest.source_credential_id as string
   const confirmation = await ensureOutboundMessage({
     ...input, context, messageType: 'source_confirmation', receiptDigest,
     previousMessageDigest: receiptDigest, signerCredentialId: sourceCredentialId,
