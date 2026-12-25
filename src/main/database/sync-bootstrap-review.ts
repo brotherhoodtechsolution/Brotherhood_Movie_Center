@@ -241,7 +241,10 @@ export function verifySyncBootstrapReviewReceipt(input: {
 
 /** Stable digest for source-side replay/idempotency storage; it never contains the signature secret. */
 export function getSyncBootstrapReviewReceiptDigest(receipt: SyncBootstrapReviewReceipt): string {
-  const { signature: _signature, ...payload } = receipt
+  const { signature, ...payload } = receipt
+  if (!/^[A-Za-z0-9_-]{86}$/.test(signature)) {
+    throw new Error('Bootstrap review receipt signature is invalid.')
+  }
   const bytes = canonicalPayload(payload)
   try { return createHash('sha256').update(bytes).digest('hex') }
   finally { bytes.fill(0) }
