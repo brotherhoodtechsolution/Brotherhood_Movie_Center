@@ -173,13 +173,6 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
       accessToken: authorization.tokens.accessToken
     })
-    const previousAutomaticSettings = db.prepare(`
-      SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
-    `).all() as { key: string; value: string }[]
-    const previousAutomatic = new Map(previousAutomaticSettings.map((item) => [item.key, item.value]))
-    const preserveReady = previousAutomatic.get('google_drive_auto_workspace_id') === workspace.workspaceId &&
-      previousAutomatic.get('google_drive_auto_sync_ready') === 'true'
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken!)
     try {
       const save = db.transaction(() => {
@@ -187,7 +180,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
           ['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')],
           ['google_drive_auto_workspace_file_id', workspace.fileId],
           ['google_drive_auto_workspace_id', workspace.workspaceId],
-          ['google_drive_auto_sync_ready', preserveReady ? 'true' : 'false']
+          ['google_drive_auto_sync_ready', 'false']
         ]) {
           db.prepare(`
             INSERT INTO app_settings (setting_key, setting_value, updated_at)
