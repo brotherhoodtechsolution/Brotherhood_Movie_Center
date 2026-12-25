@@ -117,7 +117,8 @@ export async function importNextGoogleDriveBootstrapPackage(input: {
     }
     return importSyncBootstrapSnapshot(input.db, snapshot, {
       encryptedPackageSha256: parts.encryptedPackageSha256,
-      transferSha256
+      transferSha256,
+      sourceCredentialId: credential.credential_id
     })
   } finally {
     downloaded.fill(0)
