@@ -26,7 +26,7 @@ test('desktop Picker opens system browser, receives one folder, and exchanges PK
       refresh_token: 'refresh_token_value_that_is_long_enough',
       expires_in: 3600,
       token_type: 'Bearer',
-      scope: 'https://www.googleapis.com/auth/drive.file'
+      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
     }), { status: 200 })
   })
   assert.ok(openedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'))
