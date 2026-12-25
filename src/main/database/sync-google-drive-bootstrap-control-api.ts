@@ -80,7 +80,7 @@ function parseFile(value: unknown): GoogleDriveBootstrapControlFile {
 }
 async function readBounded(response: Response, limit: number): Promise<Buffer> {
   const declared = response.headers.get('content-length')
-  if (declared && (!/^\\d+$/.test(declared) || Number(declared) > limit)) {
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > limit)) {
     throw new Error('Google Drive bootstrap control response exceeds its size limit.')
   }
   const reader = response.body?.getReader()
