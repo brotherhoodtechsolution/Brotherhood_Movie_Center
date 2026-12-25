@@ -48,7 +48,7 @@ interface BrotherHoodAPI {
   }>
   getGoogleDriveBootstrapReviewPreview: (sourceDeviceId: string) => Promise<{
     snapshotId: string
-    reviewStatus: 'pending' | 'receipt_created'
+    reviewStatus: 'pending' | 'receipt_created' | 'accepted'
     businessDays: number
     transactions: number
     expenses: number
