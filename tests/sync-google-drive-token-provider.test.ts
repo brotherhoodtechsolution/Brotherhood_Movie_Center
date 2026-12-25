@@ -42,7 +42,7 @@ test('token provider decrypts refresh token, refreshes access token, and never r
       access_token: 'new_google_access_token_value_long_enough',
       expires_in: 3600,
       token_type: 'Bearer',
-      scope: 'https://www.googleapis.com/auth/drive.file'
+      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
     }), { status: 200 })
   })
   assert.equal(token, 'new_google_access_token_value_long_enough')
@@ -56,7 +56,7 @@ test('token provider re-encrypts credentials when OS storage requests migration'
     access_token: 'new_google_access_token_value_long_enough',
     expires_in: 3600,
     token_type: 'Bearer',
-    scope: 'https://www.googleapis.com/auth/drive.file'
+    scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
   }), { status: 200 }))
   assert.equal(fixture.getUpdated(), Buffer.from('replacement-encrypted-token').toString('base64'))
 })
