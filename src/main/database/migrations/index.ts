@@ -23,6 +23,7 @@ import { syncBootstrapFinalizationLedgerMigration } from './020_sync_bootstrap_f
 import { syncBootstrapFinalizationReadyAckMigration } from './021_sync_bootstrap_finalization_ready_ack'
 import { syncBootstrapExportRecoveryMigration } from './022_sync_bootstrap_export_recovery'
 import { syncBootstrapFinalizationDeliveryMigration } from './023_sync_bootstrap_finalization_delivery'
+import { googleDriveCloudPublicationLedgerMigration } from './024_google_drive_cloud_publication_ledger'
 
 export interface Migration {
   version: number
@@ -53,7 +54,8 @@ const migrations: Migration[] = [
   syncBootstrapFinalizationLedgerMigration,
   syncBootstrapFinalizationReadyAckMigration,
   syncBootstrapExportRecoveryMigration,
-  syncBootstrapFinalizationDeliveryMigration
+  syncBootstrapFinalizationDeliveryMigration,
+  googleDriveCloudPublicationLedgerMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
