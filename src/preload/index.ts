@@ -17,6 +17,7 @@ const api = {
   changePassword: (data: { currentPassword: string; newPassword: string }) => ipcRenderer.invoke('auth:change-password', data),
   getGoogleDriveSyncStatus: () => ipcRenderer.invoke('sync-google-drive:status'),
   connectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:connect'),
+  connectGoogleDriveAutomaticSync: () => ipcRenderer.invoke('sync-google-drive:connect-account'),
   disconnectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:disconnect'),
   runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
   exportGoogleDriveBootstrap: (recipientDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-export', { recipientDeviceId }),
