@@ -522,6 +522,20 @@ test('both devices can persist and verify the complete five-message finalization
     assert.equal(markSyncBootstrapFinalizationMessageUploaded(
       sourceDb, context.snapshotId, 'source_ready_acknowledgement', readyDigest
     ), true)
+    sourceDb.prepare(`
+      UPDATE sync_bootstrap_finalization_messages
+      SET direction = 'sent'
+      WHERE snapshot_id = ? AND message_type = 'recipient_final_acknowledgement'
+    `).run(context.snapshotId)
+    assert.throws(
+      () => markSyncBootstrapSourcePeerReady(sourceDb, context.snapshotId),
+      /recipient final acknowledgement is durably verified/
+    )
+    sourceDb.prepare(`
+      UPDATE sync_bootstrap_finalization_messages
+      SET direction = 'received'
+      WHERE snapshot_id = ? AND message_type = 'recipient_final_acknowledgement'
+    `).run(context.snapshotId)
     assert.equal(markSyncBootstrapSourcePeerReady(sourceDb, context.snapshotId), true)
 
     const receiverReady = acceptSyncBootstrapReadyAcknowledgement({
