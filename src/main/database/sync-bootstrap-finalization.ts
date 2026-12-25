@@ -47,7 +47,11 @@ function assertDigest(value: string, label: string): void {
 }
 
 function assertCredentialId(value: string): void {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 128 ||\n      Array.from(value).some((character) => {\n        const code = character.charCodeAt(0)\n        return code <= 31 || code === 127\n      })) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 128 ||
+      Array.from(value).some((character) => {
+        const code = character.charCodeAt(0)
+        return code <= 31 || code === 127
+      })) {
     throw new Error('Bootstrap finalization signing credential is invalid.')
   }
 }
