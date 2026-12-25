@@ -91,13 +91,17 @@ export async function publishNextGoogleDriveCloudChange(input: {
   fetcher?: typeof fetch
 }): Promise<GoogleDriveCloudOutboxResult> {
   const deviceId = readLocalDeviceId(input.db)
+  if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const row = input.db.prepare(`
     SELECT q.id, q.origin_device_id, q.device_sequence, q.protocol_version,
       q.entity_type, q.entity_sync_id, q.operation, q.entity_version,
       q.payload, q.created_at
     FROM sync_queue q
     LEFT JOIN sync_cloud_publications p ON p.change_id = q.id
+    LEFT JOIN sync_cloud_snapshot_source_baselines b
+      ON b.workspace_id = ? AND b.origin_device_id = q.device_id
     WHERE q.device_id = ? AND p.change_id IS NULL
+      AND (b.origin_device_id IS NULL OR q.device_sequence > b.last_sequence)
     ORDER BY q.device_sequence ASC
     LIMIT 1
   `).get(input.workspaceId, deviceId) as LocalQueueRow | undefined

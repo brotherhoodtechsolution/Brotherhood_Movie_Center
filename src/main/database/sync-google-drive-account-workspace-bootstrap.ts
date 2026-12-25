@@ -95,6 +95,8 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
   const published = await publishGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, snapshot, fetcher
   })
+  recordPublishedSnapshotBaseline(input.db, input.workspaceId, published.snapshotId,
+    snapshot.sourceDeviceId, snapshot.sourceLastSequence)
   return {
     status: 'published',
     snapshotId: published.snapshotId,
