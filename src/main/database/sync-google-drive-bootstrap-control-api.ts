@@ -173,23 +173,26 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
     }))
     listUrl.searchParams.set('pageSize', '10')
     listUrl.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,size,appProperties,createdTime)')
-    const existingResponse = await fetcher(listUrl, {
-      headers: authHeaders(input.accessToken), signal: AbortSignal.timeout(20_000)
-    })
-    await checkResponse(existingResponse, 'duplicate lookup')
-    const existingData = await readJson(existingResponse, MAX_LIST_BYTES) as { files?: unknown; nextPageToken?: unknown }
-    if (!Array.isArray(existingData.files) || existingData.files.length > 10 || existingData.nextPageToken !== undefined) {
-      throw new Error('Google Drive bootstrap control duplicate lookup is ambiguous.')
-    }
-    const existing = existingData.files.map(parseFile)
-    if (existing.length > 1) throw new Error('Duplicate bootstrap control messages require manual review.')
-    if (existing.length === 1) {
+    const findExisting = async (): Promise<GoogleDriveBootstrapControlFile | null> => {
+      const existingResponse = await fetcher(listUrl, {
+        headers: authHeaders(input.accessToken), signal: AbortSignal.timeout(20_000)
+      })
+      await checkResponse(existingResponse, 'duplicate lookup')
+      const existingData = await readJson(existingResponse, MAX_LIST_BYTES) as { files?: unknown; nextPageToken?: unknown }
+      if (!Array.isArray(existingData.files) || existingData.files.length > 10 || existingData.nextPageToken !== undefined) {
+        throw new Error('Google Drive bootstrap control duplicate lookup is ambiguous.')
+      }
+      const existing = existingData.files.map(parseFile)
+      if (existing.length > 1) throw new Error('Duplicate bootstrap control messages require manual review.')
+      if (existing.length === 0) return null
       const file = existing[0]
       if (file.messageDigest !== messageDigest || file.contentSha256 !== contentSha256 || file.size !== bytes.length) {
         throw new Error('An existing Google Drive bootstrap control message conflicts with this message.')
       }
       return file
     }
+    const existing = await findExisting()
+    if (existing) return existing
 
     const metadata = {
       name: expectedName(input.message.snapshotId, input.message.messageType, messageDigest),
@@ -216,16 +219,34 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
       const url = new URL(DRIVE_UPLOAD_API + '/files')
       url.searchParams.set('uploadType', 'multipart')
       url.searchParams.set('fields', 'id,name,mimeType,size,appProperties,createdTime')
-      const response = await fetcher(url, {
-        method: 'POST',
-        headers: {
-          ...authHeaders(input.accessToken),
-          'content-type': 'multipart/related; boundary=' + boundary,
-          'content-length': String(body.length)
-        },
-        body,
-        signal: AbortSignal.timeout(20_000)
-      })
+      let response: Response
+      try {
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: {
+            ...authHeaders(input.accessToken),
+            'content-type': 'multipart/related; boundary=' + boundary,
+            'content-length': String(body.length)
+          },
+          body,
+          signal: AbortSignal.timeout(20_000)
+        })
+      } catch (uploadError) {
+        // Drive may have committed the object even when the client never receives
+        // the response. Resolve the deterministic identity before considering retry.
+        try {
+          const recovered = await findExisting()
+          if (recovered) return recovered
+        } catch (lookupError) {
+          if (lookupError instanceof Error &&
+              (lookupError.message.includes('conflicts with this message') ||
+               lookupError.message.includes('Duplicate bootstrap control messages') ||
+               lookupError.message.includes('ambiguous'))) {
+            throw lookupError
+          }
+        }
+        throw uploadError
+      }
       await checkResponse(response, 'upload')
       const file = parseFile(await readJson(response))
       if (file.snapshotId !== input.message.snapshotId ||
