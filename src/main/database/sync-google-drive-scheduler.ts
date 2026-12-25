@@ -34,6 +34,9 @@ export function createGoogleDriveSyncScheduler(input: {
   platform?: NodeJS.Platform
   intervalMs?: number
   onError?: (error: unknown) => void
+  advanceBootstrapSource?: typeof advanceGoogleDriveBootstrapSourceFinalization
+  advanceBootstrapReceiver?: typeof advanceGoogleDriveBootstrapReceiverFinalization
+  deliverSyncChange?: typeof deliverNextGoogleDriveSyncChange
 }): GoogleDriveSyncScheduler {
   const intervalMs = input.intervalMs ?? DEFAULT_INTERVAL_MS
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 15_000 || intervalMs > 15 * 60_000) {
@@ -67,7 +70,7 @@ export function createGoogleDriveSyncScheduler(input: {
         `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { recipient_device_id: string }[]
         for (const item of sourceRecipients) {
           try {
-            await advanceGoogleDriveBootstrapSourceFinalization({
+            await (input.advanceBootstrapSource ?? advanceGoogleDriveBootstrapSourceFinalization)({
               db: input.db,
               safeStorage: input.safeStorage,
               storageDirectory: input.storageDirectory,
@@ -89,7 +92,7 @@ export function createGoogleDriveSyncScheduler(input: {
         `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { source_device_id: string }[]
         for (const item of reviewSources) {
           try {
-            await advanceGoogleDriveBootstrapReceiverFinalization({
+            await (input.advanceBootstrapReceiver ?? advanceGoogleDriveBootstrapReceiverFinalization)({
               db: input.db,
               safeStorage: input.safeStorage,
               storageDirectory: input.storageDirectory,
@@ -116,7 +119,7 @@ export function createGoogleDriveSyncScheduler(input: {
 
       for (const peer of peers) {
         try {
-          await deliverNextGoogleDriveSyncChange(
+          await (input.deliverSyncChange ?? deliverNextGoogleDriveSyncChange)(
             input.db, input.safeStorage, input.storageDirectory, peer.id, platform
           )
         } catch (error) {
