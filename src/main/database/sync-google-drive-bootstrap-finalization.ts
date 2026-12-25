@@ -313,7 +313,7 @@ export async function advanceGoogleDriveBootstrapSourceFinalization(input: {
   if (!recipientAck) return { status: 'awaiting_peer', snapshotId: context.snapshotId, completedSteps }
   previousDigest = getSyncBootstrapFinalizationMessageDigest(recipientAck)
 
-  previousDigest = await deliverOutbound({
+  await deliverOutbound({
     ...input, accessToken, context, receiptDigest,
     messageType: 'source_finalization',
     previousMessageDigest: previousDigest,
@@ -330,7 +330,7 @@ export async function advanceGoogleDriveBootstrapSourceFinalization(input: {
   if (!recipientFinalAck) return { status: 'awaiting_peer', snapshotId: context.snapshotId, completedSteps }
   previousDigest = getSyncBootstrapFinalizationMessageDigest(recipientFinalAck)
 
-  previousDigest = await deliverOutbound({
+  await deliverOutbound({
     ...input, accessToken, context, receiptDigest,
     messageType: 'source_ready_acknowledgement',
     previousMessageDigest: previousDigest,
@@ -403,7 +403,7 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
   if (!sourceConfirmation) return { status: 'awaiting_peer', snapshotId: context.snapshotId, completedSteps }
   let previousDigest = getSyncBootstrapFinalizationMessageDigest(sourceConfirmation)
 
-  previousDigest = await deliverOutbound({
+  await deliverOutbound({
     ...input, accessToken, context, receiptDigest: manifest.receiptDigest,
     messageType: 'recipient_acknowledgement',
     previousMessageDigest: previousDigest,
@@ -421,7 +421,7 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
   if (!sourceFinalization) return { status: 'awaiting_peer', snapshotId: context.snapshotId, completedSteps }
   previousDigest = getSyncBootstrapFinalizationMessageDigest(sourceFinalization)
 
-  previousDigest = await deliverOutbound({
+  await deliverOutbound({
     ...input, accessToken, context, receiptDigest: manifest.receiptDigest,
     messageType: 'recipient_final_acknowledgement',
     previousMessageDigest: previousDigest,
