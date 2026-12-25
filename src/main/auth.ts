@@ -18,6 +18,13 @@ import { authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-s
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
 import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
+import { createAndUploadGoogleDriveBootstrapPackage } from './database/sync-google-drive-bootstrap-source'
+import { importNextGoogleDriveBootstrapPackage } from './database/sync-google-drive-bootstrap-receiver'
+import {
+  advanceGoogleDriveBootstrapReceiverFinalization,
+  advanceGoogleDriveBootstrapSourceFinalization,
+  confirmGoogleDriveBootstrapImportReview
+} from './database/sync-google-drive-bootstrap-finalization'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -177,6 +184,92 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       encryptedRefreshToken.fill(0)
     }
     return { success: true, connected: true }
+  })
+
+  const getGoogleDriveBootstrapFolderId = (): string => {
+    const row = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_sync_folder_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!row?.setting_value) throw new Error('Connect a Google Drive sync folder before running initial bootstrap.')
+    return row.setting_value
+  }
+  const assertBootstrapPeerId = (value: unknown, label: string): string => {
+    if (typeof value !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+      throw new Error('Select a valid approved ' + label + ' device.')
+    }
+    return value
+  }
+
+  registerSecureIpcHandler('sync-google-drive:bootstrap-export', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const recipientDeviceId = assertBootstrapPeerId(data.recipientDeviceId, 'recipient')
+    const result = await createAndUploadGoogleDriveBootstrapPackage({
+      db, safeStorage: options.safeStorage, folderId: getGoogleDriveBootstrapFolderId(),
+      recipientDeviceId, storageDirectory: options.syncStorageDirectory
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-export-uploaded', 'sync', ?)")
+      .run(actor.id, JSON.stringify({ snapshotId: result.snapshotId, recipientDeviceId, imported: result.imported }))
+    return { snapshotId: result.snapshotId, imported: result.imported, uploaded: true }
+  })
+
+  registerSecureIpcHandler('sync-google-drive:bootstrap-import', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const sourceDeviceId = assertBootstrapPeerId(data.sourceDeviceId, 'source')
+    const result = await importNextGoogleDriveBootstrapPackage({
+      db, safeStorage: options.safeStorage, folderId: getGoogleDriveBootstrapFolderId(), sourceDeviceId
+    })
+    if (result) {
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-imported-review-required', 'sync', ?)")
+        .run(actor.id, JSON.stringify({
+          snapshotId: result.snapshotId, sourceDeviceId,
+          businessDays: result.businessDays, transactions: result.transactions,
+          expenses: result.expenses, payments: result.payments, tombstones: result.tombstones
+        }))
+    }
+    return result
+  })
+
+  registerSecureIpcHandler('sync-google-drive:bootstrap-advance-source', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const recipientDeviceId = assertBootstrapPeerId(data.recipientDeviceId, 'recipient')
+    const result = await advanceGoogleDriveBootstrapSourceFinalization({
+      db, safeStorage: options.safeStorage, storageDirectory: options.syncStorageDirectory,
+      folderId: getGoogleDriveBootstrapFolderId(), recipientDeviceId
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-source-finalization', 'sync', ?)")
+      .run(actor.id, JSON.stringify({ recipientDeviceId, status: result.status, snapshotId: result.snapshotId, completedSteps: result.completedSteps }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-google-drive:bootstrap-advance-receiver', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const sourceDeviceId = assertBootstrapPeerId(data.sourceDeviceId, 'source')
+    const result = await advanceGoogleDriveBootstrapReceiverFinalization({
+      db, safeStorage: options.safeStorage, storageDirectory: options.syncStorageDirectory,
+      folderId: getGoogleDriveBootstrapFolderId(), sourceDeviceId
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-receiver-finalization', 'sync', ?)")
+      .run(actor.id, JSON.stringify({ sourceDeviceId, status: result.status, snapshotId: result.snapshotId, completedSteps: result.completedSteps }))
+    return result
+  })
+
+  registerSecureIpcHandler('sync-google-drive:bootstrap-confirm-review', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const sourceDeviceId = assertBootstrapPeerId(data.sourceDeviceId, 'source')
+    if (data.confirmed !== true) throw new Error('Confirm the imported record summary before approving initial synchronization.')
+    const result = await confirmGoogleDriveBootstrapImportReview({
+      db, safeStorage: options.safeStorage, storageDirectory: options.syncStorageDirectory,
+      folderId: getGoogleDriveBootstrapFolderId(), sourceDeviceId, adminConfirmed: true
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-review-confirmed', 'sync', ?)")
+      .run(actor.id, JSON.stringify({ sourceDeviceId, status: result.status, snapshotId: result.snapshotId }))
+    return result
   })
 
   registerSecureIpcHandler('sync-google-drive:run', async () => {
