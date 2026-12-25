@@ -18,6 +18,7 @@ import {
 } from './sync-bootstrap-review-ledger.ts'
 import { getGoogleDriveAccessToken } from './sync-google-drive-token-provider.ts'
 import {
+  downloadGoogleDriveBootstrapPackage,
   listGoogleDriveBootstrapPackages,
   uploadGoogleDriveBootstrapPackage,
   type GoogleDriveBootstrapFile
@@ -96,6 +97,20 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       if (file.sourceLastSequence !== existingExport.sourceLastSequence ||
           file.contentSha256 !== existingExport.transferSha256) {
         throw new Error('The existing Google Drive bootstrap file conflicts with its prepared local export.')
+      }
+      const recoveredBytes = await downloadGoogleDriveBootstrapPackage({
+        accessToken,
+        file,
+        expectedSourceDeviceId: sourceDeviceId,
+        expectedRecipientDeviceId: input.recipientDeviceId,
+        fetcher: input.fetcher
+      })
+      try {
+        if (getSyncBootstrapTransferDigest(recoveredBytes) !== existingExport.transferSha256) {
+          throw new Error('The recovered Google Drive bootstrap file does not match the prepared transfer digest.')
+        }
+      } finally {
+        recoveredBytes.fill(0)
       }
       if (existingExport.uploadState === 'prepared') {
         markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)

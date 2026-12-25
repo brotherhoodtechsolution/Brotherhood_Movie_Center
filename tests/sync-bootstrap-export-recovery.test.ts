@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import test from 'node:test'
 import {
+  acceptSyncBootstrapReviewReceipt,
   cancelPreparedSyncBootstrapExport,
   getActiveSyncBootstrapExportForRecipient,
   markSyncBootstrapExportUploaded,
@@ -78,6 +79,29 @@ test('migration preserves legacy exports and treats their existing Drive uploads
     }
     assert.deepEqual(row, { status: 'uploaded', upload_state: 'uploaded' })
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_exports').get() as {count:number}).count, 1)
+  } finally { db.close() }
+})
+
+test('review receipt is rejected until the exact prepared export is confirmed uploaded', () => {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+    CREATE TABLE sync_bootstrap_exports(
+      snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL, recipient_device_id TEXT NOT NULL,
+      recipient_credential_id TEXT NOT NULL, source_last_sequence INTEGER NOT NULL,
+      snapshot_content_sha256 TEXT NOT NULL, encrypted_package_sha256 TEXT NOT NULL,
+      transfer_sha256 TEXT NOT NULL, business_days INTEGER NOT NULL, transactions INTEGER NOT NULL,
+      expenses INTEGER NOT NULL, payments INTEGER NOT NULL, tombstones INTEGER NOT NULL,
+      status TEXT NOT NULL, upload_state TEXT NOT NULL, accepted_receipt_digest TEXT
+    );
+    CREATE TABLE sync_bootstrap_review_receipts(snapshot_id TEXT PRIMARY KEY, receipt_digest TEXT NOT NULL);
+  `)
+  const snapshotId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  db.prepare(`INSERT INTO sync_bootstrap_exports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded', 'prepared', NULL)`)
+    .run(snapshotId, source, recipient, credential, 17, '1'.repeat(64), '2'.repeat(64), '3'.repeat(64), 2, 7, 3, 4, 1)
+  try {
+    assert.throws(() => acceptSyncBootstrapReviewReceipt(db, { snapshotId }),
+      /not been confirmed as uploaded/)
   } finally { db.close() }
 })
 
