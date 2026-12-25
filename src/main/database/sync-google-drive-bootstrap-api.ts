@@ -90,13 +90,34 @@ function parseFile(value: unknown): GoogleDriveBootstrapFile {
     ...(typeof item.createdTime === 'string' ? { createdTime: item.createdTime } : {})
   }
 }
-async function readJson(response: Response, limit = 64 * 1024): Promise<unknown> {
+async function readBounded(response: Response, limit: number): Promise<Buffer> {
   const length = response.headers.get('content-length')
   if (length && (!/^\\d+$/.test(length) || Number(length) > limit)) {
-    throw new Error('Google Drive metadata response exceeds its size limit.')
+    throw new Error('Google Drive response exceeds its configured size limit.')
   }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.length > limit) throw new Error('Google Drive metadata response exceeds its size limit.')
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Google Drive returned an empty response body.')
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    while (true) {
+      const part = await reader.read()
+      if (part.done) break
+      total += part.value.byteLength
+      if (total > limit) {
+        await reader.cancel()
+        throw new Error('Google Drive response exceeds its configured size limit.')
+      }
+      chunks.push(Buffer.from(part.value))
+    }
+    return Buffer.concat(chunks, total)
+  } finally {
+    for (const chunk of chunks) chunk.fill(0)
+    reader.releaseLock()
+  }
+}
+async function readJson(response: Response, limit = 64 * 1024): Promise<unknown> {
+  const bytes = await readBounded(response, limit)
   try { return JSON.parse(bytes.toString('utf8')) as unknown }
   catch { throw new Error('Google Drive returned invalid bootstrap metadata.') }
   finally { bytes.fill(0) }
@@ -122,7 +143,7 @@ function validateSessionUrl(value: string): URL {
 }
 function confirmedOffset(response: Response, total: number): number {
   const range = response.headers.get('range')
-  if (!range) return 0
+  if (!range) throw new Error('Google Drive omitted the confirmed resumable upload range.')
   const match = /^bytes=0-(\\d+)$/.exec(range)
   if (!match) throw new Error('Google Drive returned an invalid resumable upload range.')
   const offset = Number(match[1]) + 1
@@ -188,15 +209,15 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
   const fetcher = input.fetcher ?? fetch
   const bytes = Buffer.from(input.encryptedPackage)
   const digest = createHash('sha256').update(bytes).digest('hex')
-  const existing = await findExisting({
-    accessToken: input.accessToken, folderId: input.folderId,
-    descriptor: input.descriptor, digest, fetcher
-  })
-  if (existing) {
-    if (existing.size !== bytes.length) throw new Error('Existing bootstrap file size differs from the retried package.')
-    bytes.fill(0)
-    return existing
-  }
+  try {
+    const existing = await findExisting({
+      accessToken: input.accessToken, folderId: input.folderId,
+      descriptor: input.descriptor, digest, fetcher
+    })
+    if (existing) {
+      if (existing.size !== bytes.length) throw new Error('Existing bootstrap file size differs from the retried package.')
+      return existing
+    }
 
   const metadata = {
     name: expectedName(input.descriptor.snapshotId),
@@ -372,8 +393,8 @@ export async function downloadGoogleDriveBootstrapPackage(input: {
   if (declared && (!/^\\d+$/.test(declared) || Number(declared) !== file.size)) {
     throw new Error('Downloaded bootstrap package length differs from Drive metadata.')
   }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.length !== file.size || bytes.length > MAX_BOOTSTRAP_BYTES ||
+  const bytes = await readBounded(response, Math.min(file.size, MAX_BOOTSTRAP_BYTES))
+  if (bytes.length !== file.size ||
       createHash('sha256').update(bytes).digest('hex') !== file.contentSha256) {
     bytes.fill(0)
     throw new Error('Downloaded bootstrap package failed its size or SHA-256 integrity check.')
