@@ -1456,7 +1456,6 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
     </div>
-    </div>
 
   </div>
  ) : activeSection === 'LAN Network' ? (
