@@ -85,7 +85,8 @@ test('download verifies the full file digest and snapshot identity before return
 })
 
 test('refuses to overwrite a different initial snapshot already in the workspace', async () => {
-  const { contentSha256: _oldDigest, ...changedBody } = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }\n  const changed = { ...changedBody, contentSha256: createHash('sha256').update(JSON.stringify(canonical(changedBody))).digest('hex') }
+  const { contentSha256: _oldDigest, ...changedBody } = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
+  const changed = { ...changedBody, contentSha256: createHash('sha256').update(JSON.stringify(canonical(changedBody))).digest('hex') }
   await assert.rejects(publishGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, snapshot: changed, fetcher: makeFetcher() }), /already has a different initial snapshot/)
 })
 
