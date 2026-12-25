@@ -77,6 +77,10 @@ interface BootstrapBody {
 export interface SyncBootstrapSnapshot extends BootstrapBody {
   contentSha256: string
 }
+export interface SyncBootstrapImportTransportContext {
+  encryptedPackageSha256: string
+  transferSha256: string
+}
 export interface SyncBootstrapImportResult {
   snapshotId: string
   businessDays: number
@@ -326,7 +330,8 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
 /** Imports once into a genuinely empty receiver, atomically and without local outbox events. */
 export function importSyncBootstrapSnapshot(
   db: Database.Database,
-  snapshot: SyncBootstrapSnapshot
+  snapshot: SyncBootstrapSnapshot,
+  transportContext?: SyncBootstrapImportTransportContext
 ): SyncBootstrapImportResult {
   const body = validateSnapshot(snapshot)
   const localIdentity = db.prepare(
@@ -339,6 +344,18 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
+  if (transportContext && (!/^[0-9a-f]{64}$/.test(transportContext.encryptedPackageSha256) ||
+      !/^[0-9a-f]{64}$/.test(transportContext.transferSha256))) {
+    throw new Error('Bootstrap transport integrity context is invalid.')
+  }
+  const localCredential = db.prepare(`
+    SELECT credential_id FROM device_credentials
+    WHERE device_id = ? AND status = 'active'
+    ORDER BY activated_at DESC, credential_id DESC LIMIT 1
+  `).get(localIdentity.setting_value) as { credential_id: string } | undefined
+  if (transportContext && !localCredential) {
+    throw new Error('Receiving computer has no active signing credential; bootstrap import is blocked.')
+  }
   // Check business history first so a repeated import reports the existing
   // receiver-data guard, even when the imported source is now pending review.
   isEmptyReceiver(db)
@@ -442,12 +459,18 @@ export function importSyncBootstrapSnapshot(
     const manifest = db.prepare(`
       INSERT INTO sync_bootstrap_imports(
         snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
-        imported_transactions, imported_expenses, imported_payments, imported_tombstones
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        imported_transactions, imported_expenses, imported_payments, imported_tombstones,
+        recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
       body.businessDays.length, body.transactions.length, body.expenses.length,
-      body.payments.length, body.tombstones.length)
+      body.payments.length, body.tombstones.length,
+      transportContext ? localIdentity.setting_value : null,
+      transportContext?.encryptedPackageSha256 ?? null,
+      transportContext?.transferSha256 ?? null,
+      transportContext ? localCredential?.credential_id : null,
+      transportContext ? 'pending' : 'legacy')
 
     db.prepare(`
       INSERT OR IGNORE INTO devices(id, device_name, status)
