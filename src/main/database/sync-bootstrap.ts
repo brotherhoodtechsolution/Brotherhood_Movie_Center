@@ -344,6 +344,14 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
+  if (localCounter.next_sequence !== 0) {
+    throw new Error('Initial bootstrap is blocked because this receiver already has synchronization history.')
+  }
+  const localSyncState = db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
+    .get(localIdentity.setting_value) as { sync_status: string } | undefined
+  if (localSyncState && localSyncState.sync_status !== 'idle') {
+    throw new Error('Initial bootstrap is blocked while this receiver has an unresolved recovery or review state.')
+  }
   if (transportContext && (!/^[0-9a-f]{64}$/.test(transportContext.encryptedPackageSha256) ||
       !/^[0-9a-f]{64}$/.test(transportContext.transferSha256))) {
     throw new Error('Bootstrap transport integrity context is invalid.')
@@ -374,15 +382,15 @@ export function importSyncBootstrapSnapshot(
   `).get(snapshot.sourceDeviceId) as {
     deviceStatus: string; syncStatus: string | null; activeCredentialId: string | null
   } | undefined
-  if (existingSource && (existingSource.deviceStatus !== 'active' ||
-      existingSource.syncStatus !== 'idle' || !existingSource.activeCredentialId)) {
+  if (!existingSource || existingSource.deviceStatus !== 'active' ||
+      existingSource.syncStatus !== 'idle' || !existingSource.activeCredentialId) {
     throw new Error('Bootstrap source must be an active, approved peer with no pending recovery review.')
   }
   const existingDelivery = db.prepare(
     'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
   ).get(snapshot.sourceDeviceId) as { bootstrap_status: string } | undefined
-  if (existingDelivery?.bootstrap_status === 'ready') {
-    throw new Error('This peer is already bootstrap-ready; use a reviewed re-bootstrap procedure.')
+  if (!existingDelivery || existingDelivery.bootstrap_status !== 'pending') {
+    throw new Error('Initial bootstrap requires an active approved peer that is still pending bootstrap.')
   }
   withSyncApplyContext(db, () => {
     isEmptyReceiver(db)
@@ -488,18 +496,12 @@ export function importSyncBootstrapSnapshot(
       UPDATE sync_state SET sync_status = 'bootstrap_review_required'
       WHERE device_id = ?
     `).run(localIdentity.setting_value)
+    const identityAfterImport = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string } | undefined
+    const counterAfterImport = db.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localIdentity.setting_value) as { next_sequence: number } | undefined
+    if (identityAfterImport?.setting_value !== localIdentity.setting_value || counterAfterImport?.next_sequence !== localCounter.next_sequence || count(db, 'sync_queue') !== 0) {
+      throw new Error('Bootstrap changed local identity or generated local synchronization history.')
+    }
   })
-
-  if ((db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value !== localIdentity.setting_value) {
-    throw new Error('Bootstrap unexpectedly changed the receiving computer identity.')
-  }
-  const afterCounter = db.prepare(
-    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
-  ).get(localIdentity.setting_value) as { next_sequence: number }
-  if (afterCounter.next_sequence !== localCounter.next_sequence) {
-    throw new Error('Bootstrap unexpectedly changed the receiving computer sequence.')
-  }
-  if (count(db, 'sync_queue') !== 0) throw new Error('Bootstrap unexpectedly generated local sync events.')
 
   return {
     snapshotId: snapshot.snapshotId,
