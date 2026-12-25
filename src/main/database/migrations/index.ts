@@ -17,6 +17,7 @@ import { lanTlsCaTrustMigration } from './014_lan_tls_ca_trust'
 import { syncPeerDeliveryMigration } from './015_sync_peer_delivery'
 import { lanPeerEndpointMigration } from './016_lan_peer_endpoints'
 import { syncBootstrapReviewLedgerMigration } from './017_sync_bootstrap_review_ledger'
+import { syncBootstrapReceiverReviewMigration } from './018_sync_bootstrap_receiver_review'
 
 export interface Migration {
   version: number
@@ -41,7 +42,8 @@ const migrations: Migration[] = [
   lanTlsCaTrustMigration,
   syncPeerDeliveryMigration,
   lanPeerEndpointMigration,
-  syncBootstrapReviewLedgerMigration
+  syncBootstrapReviewLedgerMigration,
+  syncBootstrapReceiverReviewMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
