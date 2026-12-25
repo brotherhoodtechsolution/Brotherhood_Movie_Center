@@ -536,6 +536,12 @@ test('both devices can persist and verify the complete five-message finalization
       SET direction = 'received'
       WHERE snapshot_id = ? AND message_type = 'recipient_final_acknowledgement'
     `).run(context.snapshotId)
+    sourceDb.prepare("UPDATE device_credentials SET status = 'revoked' WHERE credential_id = 'recipient-credential'").run()
+    assert.throws(
+      () => markSyncBootstrapSourcePeerReady(sourceDb, context.snapshotId),
+      /recipient signing credential must remain active/
+    )
+    sourceDb.prepare("UPDATE device_credentials SET status = 'active' WHERE credential_id = 'recipient-credential'").run()
     assert.equal(markSyncBootstrapSourcePeerReady(sourceDb, context.snapshotId), true)
 
     const receiverReady = acceptSyncBootstrapReadyAcknowledgement({
