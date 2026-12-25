@@ -129,7 +129,7 @@ function createDriveTransport(): typeof fetch {
         access_token: accessToken,
         expires_in: 3600,
         token_type: 'Bearer',
-        scope: 'https://www.googleapis.com/auth/drive.file'
+        scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
 
