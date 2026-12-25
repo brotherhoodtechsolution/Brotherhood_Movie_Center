@@ -24,6 +24,13 @@ const context: SyncBootstrapReviewContext = {
   encryptedPackageSha256: '2'.repeat(64)
 }
 const receiptDigest = '3'.repeat(64)
+const MESSAGE_TYPES_FOR_TEST = [
+  'source_confirmation',
+  'recipient_acknowledgement',
+  'source_finalization',
+  'recipient_final_acknowledgement',
+  'source_ready_acknowledgement'
+] as const
 
 function setup(localDeviceId: string): Database.Database {
   const db = new Database(':memory:')
@@ -387,4 +394,103 @@ test('finalization ledger migration preserves prior records and admits the termi
     )
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE message_type = 'source_ready_acknowledgement'").get() as {count:number}).count, 1)
   } finally { db.close() }
+})
+
+
+test('both devices can persist and verify the complete five-message finalization chain', () => {
+  const sourceDb = setup(context.sourceDeviceId)
+  const recipientDb = setup(context.recipientDeviceId)
+  const sourcePair = generateKeyPairSync('ed25519')
+  const recipientPair = generateKeyPairSync('ed25519')
+  const sourcePublicKey = sourcePair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const recipientPublicKey = recipientPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+
+  for (const db of [sourceDb, recipientDb]) {
+    registerCredential(db, context.sourceDeviceId, 'source-credential', sourcePublicKey)
+    registerCredential(db, context.recipientDeviceId, 'recipient-credential', recipientPublicKey)
+  }
+  seedAcceptedExport(sourceDb)
+  seedReviewedImport(recipientDb)
+
+  const accept = (
+    db: Database.Database,
+    message: SyncBootstrapFinalizationMessage,
+    messageType: SyncBootstrapFinalizationMessage['messageType'],
+    credentialId: string
+  ): void => {
+    const result = acceptSyncBootstrapFinalizationMessage({
+      db,
+      message,
+      expectedContext: context,
+      expectedMessageType: messageType,
+      expectedSignerCredentialId: credentialId,
+      expectedReceiptDigest: receiptDigest
+    })
+    assert.equal(result.alreadyAccepted, false)
+  }
+
+  const record = (db: Database.Database, message: SyncBootstrapFinalizationMessage): void => {
+    assert.equal(recordSyncBootstrapFinalizationMessage(db, message).alreadyRecorded, false)
+  }
+
+  try {
+    const confirmation = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
+      sourcePair.privateKey
+    )
+    record(sourceDb, confirmation)
+    accept(recipientDb, confirmation, 'source_confirmation', 'source-credential')
+
+    const recipientAck = signMessage(
+      unsignedMessage(
+        'recipient_acknowledgement', context.recipientDeviceId, 'recipient-credential',
+        getSyncBootstrapFinalizationMessageDigest(confirmation)
+      ),
+      recipientPair.privateKey
+    )
+    record(recipientDb, recipientAck)
+    accept(sourceDb, recipientAck, 'recipient_acknowledgement', 'recipient-credential')
+
+    const sourceFinalization = signMessage(
+      unsignedMessage(
+        'source_finalization', context.sourceDeviceId, 'source-credential',
+        getSyncBootstrapFinalizationMessageDigest(recipientAck)
+      ),
+      sourcePair.privateKey
+    )
+    record(sourceDb, sourceFinalization)
+    accept(recipientDb, sourceFinalization, 'source_finalization', 'source-credential')
+
+    const recipientFinalAck = signMessage(
+      unsignedMessage(
+        'recipient_final_acknowledgement', context.recipientDeviceId, 'recipient-credential',
+        getSyncBootstrapFinalizationMessageDigest(sourceFinalization)
+      ),
+      recipientPair.privateKey
+    )
+    record(recipientDb, recipientFinalAck)
+    accept(sourceDb, recipientFinalAck, 'recipient_final_acknowledgement', 'recipient-credential')
+
+    const sourceReadyAck = signMessage(
+      unsignedMessage(
+        'source_ready_acknowledgement', context.sourceDeviceId, 'source-credential',
+        getSyncBootstrapFinalizationMessageDigest(recipientFinalAck)
+      ),
+      sourcePair.privateKey
+    )
+    record(sourceDb, sourceReadyAck)
+    accept(recipientDb, sourceReadyAck, 'source_ready_acknowledgement', 'source-credential')
+
+    assert.deepEqual(
+      MESSAGE_TYPES_FOR_TEST.map((type) => getSyncBootstrapFinalizationMessage(sourceDb, context.snapshotId, type) !== null),
+      [true, true, true, true, true]
+    )
+    assert.deepEqual(
+      MESSAGE_TYPES_FOR_TEST.map((type) => getSyncBootstrapFinalizationMessage(recipientDb, context.snapshotId, type) !== null),
+      [true, true, true, true, true]
+    )
+  } finally {
+    sourceDb.close()
+    recipientDb.close()
+  }
 })
