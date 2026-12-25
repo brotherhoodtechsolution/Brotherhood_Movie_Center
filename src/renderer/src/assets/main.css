@@ -3466,6 +3466,11 @@ button:focus-visible {
   border-color: rgba(214, 173, 69, 0.25);
 }
 
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
 .settings-content {
   min-height: 430px;
   padding: 25px;
@@ -5049,6 +5054,21 @@ button {
 .sync-action-button:hover:not(:disabled) {
   transform: translateY(-1px);
   border-color: var(--accent-color);
+}
+
+.sync-action-button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.sync-action-quiet {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.sync-action-secondary {
+  border-color: var(--accent-color);
+  color: var(--text-primary);
 }
 
 .sync-action-button:disabled {
