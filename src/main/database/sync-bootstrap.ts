@@ -77,6 +77,11 @@ interface BootstrapBody {
 export interface SyncBootstrapSnapshot extends BootstrapBody {
   contentSha256: string
 }
+export interface SyncAccountWorkspaceImportContext {
+  workspaceId: string
+  driveFileId: string
+  fileSha256: string
+}
 export interface SyncBootstrapImportTransportContext {
   encryptedPackageSha256: string
   transferSha256: string
@@ -130,7 +135,7 @@ function isEmptyReceiver(db: Database.Database): void {
   if (count(db, 'business_days') || count(db, 'daily_transactions') ||
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
       count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
-      count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records')) {
+      count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records') ||\n      count(db, 'sync_cloud_snapshot_imports')) {
     throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
   }
   const profile = db.prepare(`
@@ -370,29 +375,31 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Initial bootstrap is blocked while this receiver has an unresolved recovery or review state.')
   }
 
-  // Pairing registers the source device before bootstrap. Preserve that approved
-  // identity and credential instead of trying to insert the same device again.
-  const existingSource = db.prepare(`
-    SELECT d.status AS deviceStatus, s.sync_status AS syncStatus,
-      c.credential_id AS activeCredentialId
-    FROM devices d
-    LEFT JOIN sync_state s ON s.device_id = d.id
-    LEFT JOIN device_credentials c ON c.device_id = d.id AND c.status = 'active'
-    WHERE d.id = ?
-    ORDER BY c.activated_at DESC, c.credential_id DESC
-    LIMIT 1
-  `).get(snapshot.sourceDeviceId) as {
-    deviceStatus: string; syncStatus: string | null; activeCredentialId: string | null
-  } | undefined
-  if (!existingSource || existingSource.deviceStatus !== 'active' ||
-      existingSource.syncStatus !== 'idle' || !existingSource.activeCredentialId) {
-    throw new Error('Bootstrap source must be an active, approved peer with no pending recovery review.')
-  }
-  const existingDelivery = db.prepare(
-    'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
-  ).get(snapshot.sourceDeviceId) as { bootstrap_status: string } | undefined
-  if (!existingDelivery || existingDelivery.bootstrap_status !== 'pending') {
-    throw new Error('Initial bootstrap requires an active approved peer that is still pending bootstrap.')
+  if (!accountWorkspaceContext) {
+    // Pairing registers the source device before bootstrap. Preserve that approved
+    // identity and credential instead of trying to insert the same device again.
+    const existingSource = db.prepare(`
+      SELECT d.status AS deviceStatus, s.sync_status AS syncStatus,
+        c.credential_id AS activeCredentialId
+      FROM devices d
+      LEFT JOIN sync_state s ON s.device_id = d.id
+      LEFT JOIN device_credentials c ON c.device_id = d.id AND c.status = 'active'
+      WHERE d.id = ?
+      ORDER BY c.activated_at DESC, c.credential_id DESC
+      LIMIT 1
+    `).get(snapshot.sourceDeviceId) as {
+      deviceStatus: string; syncStatus: string | null; activeCredentialId: string | null
+    } | undefined
+    if (!existingSource || existingSource.deviceStatus !== 'active' ||
+        existingSource.syncStatus !== 'idle' || !existingSource.activeCredentialId) {
+      throw new Error('Bootstrap source must be an active, approved peer with no pending recovery review.')
+    }
+    const existingDelivery = db.prepare(
+      'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+    ).get(snapshot.sourceDeviceId) as { bootstrap_status: string } | undefined
+    if (!existingDelivery || existingDelivery.bootstrap_status !== 'pending') {
+      throw new Error('Initial bootstrap requires an active approved peer that is still pending bootstrap.')
+    }
   }
   withSyncApplyContext(db, () => {
     isEmptyReceiver(db)
@@ -466,40 +473,64 @@ export function importSyncBootstrapSnapshot(
       body.profile.address, body.profile.registrationNumber, body.profile.syncId,
       body.profile.version, body.profile.updatedAt)
 
-    const manifest = db.prepare(`
-      INSERT INTO sync_bootstrap_imports(
-        snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
-        imported_transactions, imported_expenses, imported_payments, imported_tombstones,
-        recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
-        source_credential_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
-      body.businessDays.length, body.transactions.length, body.expenses.length,
-      body.payments.length, body.tombstones.length,
-      transportContext ? localIdentity.setting_value : null,
-      transportContext?.encryptedPackageSha256 ?? null,
-      transportContext?.transferSha256 ?? null,
-      transportContext ? localCredential?.credential_id : null,
-      transportContext ? 'pending' : 'legacy',
-      transportContext?.sourceCredentialId ?? null)
-
-    db.prepare(`
-      INSERT OR IGNORE INTO devices(id, device_name, status)
-      VALUES (?, 'Bootstrap source', 'bootstrap_pending')
-    `).run(snapshot.sourceDeviceId)
-    db.prepare(`
-      INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
-      VALUES (?, ?, 'bootstrap_review_required')
-      ON CONFLICT(device_id) DO UPDATE SET
-        last_server_sequence = excluded.last_server_sequence,
-        sync_status = 'bootstrap_review_required'
-    `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
-
-    db.prepare(`
-      UPDATE sync_state SET sync_status = 'bootstrap_review_required'
-      WHERE device_id = ?
-    `).run(localIdentity.setting_value)
+    if (accountWorkspaceContext) {
+      db.prepare(`
+        INSERT INTO sync_cloud_snapshot_imports(
+          snapshot_id, workspace_id, drive_file_id, source_device_id,
+          source_last_sequence, content_sha256, file_sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(snapshot.snapshotId, accountWorkspaceContext.workspaceId,
+        accountWorkspaceContext.driveFileId, snapshot.sourceDeviceId,
+        snapshot.sourceLastSequence, snapshot.contentSha256, accountWorkspaceContext.fileSha256)
+      db.prepare(`
+        INSERT OR IGNORE INTO devices(id, device_name, status)
+        VALUES (?, 'Google Drive account device', 'cloud')
+      `).run(snapshot.sourceDeviceId)
+      db.prepare(`
+        INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
+        VALUES (?, ?, 'idle')
+        ON CONFLICT(device_id) DO NOTHING
+      `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+      db.prepare(`
+        INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
+        VALUES (?, ?, ?)
+      `).run(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+    } else {
+      const manifest = db.prepare(`
+        INSERT INTO sync_bootstrap_imports(
+          snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
+          imported_transactions, imported_expenses, imported_payments, imported_tombstones,
+          recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+          source_credential_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
+        body.businessDays.length, body.transactions.length, body.expenses.length,
+        body.payments.length, body.tombstones.length,
+        transportContext ? localIdentity.setting_value : null,
+        transportContext?.encryptedPackageSha256 ?? null,
+        transportContext?.transferSha256 ?? null,
+        transportContext ? localCredential?.credential_id : null,
+        transportContext ? 'pending' : 'legacy',
+        transportContext?.sourceCredentialId ?? null)
+  
+      db.prepare(`
+        INSERT OR IGNORE INTO devices(id, device_name, status)
+        VALUES (?, 'Bootstrap source', 'bootstrap_pending')
+      `).run(snapshot.sourceDeviceId)
+      db.prepare(`
+        INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
+        VALUES (?, ?, 'bootstrap_review_required')
+        ON CONFLICT(device_id) DO UPDATE SET
+          last_server_sequence = excluded.last_server_sequence,
+          sync_status = 'bootstrap_review_required'
+      `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+  
+      db.prepare(`
+        UPDATE sync_state SET sync_status = 'bootstrap_review_required'
+        WHERE device_id = ?
+      `).run(localIdentity.setting_value)
+    }
     const identityAfterImport = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string } | undefined
     const counterAfterImport = db.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localIdentity.setting_value) as { next_sequence: number } | undefined
     if (identityAfterImport?.setting_value !== localIdentity.setting_value || counterAfterImport?.next_sequence !== localCounter.next_sequence || count(db, 'sync_queue') !== 0) {
