@@ -6,7 +6,6 @@ import {
   type SyncBootstrapReviewContext,
   type SyncBootstrapReviewReceipt
 } from './sync-bootstrap-review.ts'
-import { markSyncPeerBootstrapReady } from './sync-delivery.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const SHA256 = /^[0-9a-f]{64}$/
@@ -160,9 +159,10 @@ export function recordSyncBootstrapExportManifest(
 }
 
 /**
- * Atomically verifies a signed review acknowledgement, persists replay
- * protection, and enables ordinary per-peer delivery at the exact snapshot
- * baseline. Duplicate delivery of the identical accepted receipt is a no-op.
+ * Atomically verifies a signed review acknowledgement and persists replay
+ * protection. This is only the receiver's review stage: ordinary delivery
+ * must remain disabled until the separate final-confirmation handshake ends.
+ * Duplicate delivery of the identical accepted receipt is a no-op.
  */
 export function acceptSyncBootstrapReviewReceipt(
   db: Database.Database,
@@ -217,11 +217,8 @@ export function acceptSyncBootstrapReviewReceipt(
       SELECT receipt_digest FROM sync_bootstrap_review_receipts WHERE snapshot_id = ?
     `).get(snapshotId) as { receipt_digest: string } | undefined
     if (previous) {
-      const peerState = db.prepare(
-        'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
-      ).get(manifest.recipient_device_id) as { bootstrap_status: string } | undefined
       if (previous.receipt_digest === receiptDigest && manifest.status === 'accepted' &&
-          manifest.accepted_receipt_digest === receiptDigest && peerState?.bootstrap_status === 'ready') {
+          manifest.accepted_receipt_digest === receiptDigest) {
         return { receiptDigest, alreadyAccepted: true }
       }
       throw new Error('A different bootstrap review receipt was already recorded for this snapshot.')
@@ -240,10 +237,6 @@ export function acceptSyncBootstrapReviewReceipt(
       verified.imported.businessDays, verified.imported.transactions,
       verified.imported.expenses, verified.imported.payments, verified.imported.tombstones
     )
-
-    // This function creates its own better-sqlite3 transaction; called here it
-    // uses a savepoint, so any failure rolls back both the receipt and readiness.
-    markSyncPeerBootstrapReady(db, manifest.recipient_device_id, manifest.source_last_sequence)
 
     db.prepare(`
       UPDATE sync_bootstrap_exports
