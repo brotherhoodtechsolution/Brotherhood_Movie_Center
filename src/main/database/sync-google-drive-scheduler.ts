@@ -42,6 +42,9 @@ export function createGoogleDriveSyncScheduler(input: {
   advanceBootstrapSource?: typeof advanceGoogleDriveBootstrapSourceFinalization
   advanceBootstrapReceiver?: typeof advanceGoogleDriveBootstrapReceiverFinalization
   deliverSyncChange?: typeof deliverNextGoogleDriveSyncChange
+  publishCloudChange?: typeof publishNextGoogleDriveCloudChange
+  receiveCloudChanges?: typeof receiveGoogleDriveAccountCloudChanges
+  getAutomaticAccessToken?: typeof getGoogleDriveAutomaticAccessToken
 }): GoogleDriveSyncScheduler {
   const intervalMs = input.intervalMs ?? DEFAULT_INTERVAL_MS
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 15_000 || intervalMs > 15 * 60_000) {
