@@ -18,6 +18,7 @@ import { syncPeerDeliveryMigration } from './015_sync_peer_delivery'
 import { lanPeerEndpointMigration } from './016_lan_peer_endpoints'
 import { syncBootstrapReviewLedgerMigration } from './017_sync_bootstrap_review_ledger'
 import { syncBootstrapReceiverReviewMigration } from './018_sync_bootstrap_receiver_review'
+import { syncBootstrapSourceCredentialMigration } from './019_sync_bootstrap_source_credential'
 
 export interface Migration {
   version: number
@@ -43,7 +44,8 @@ const migrations: Migration[] = [
   syncPeerDeliveryMigration,
   lanPeerEndpointMigration,
   syncBootstrapReviewLedgerMigration,
-  syncBootstrapReceiverReviewMigration
+  syncBootstrapReceiverReviewMigration,
+  syncBootstrapSourceCredentialMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
