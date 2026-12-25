@@ -20,6 +20,15 @@ function workspace(id = workspaceId, file = fileId): Record<string, unknown> {
   }
 }
 
+function manifest(id = workspaceId): Record<string, unknown> {
+  return {
+    productId: 'brotherhood-movie-center',
+    protocolVersion: 1,
+    workspaceId: id,
+    createdAt: '2026-12-25T10:00:00.000Z'
+  }
+}
+
 test('automatic workspace discovery returns the existing hidden account workspace without creating another', async () => {
   let calls = 0
   const found = await discoverOrCreateGoogleDriveAutomaticWorkspace({
@@ -27,6 +36,10 @@ test('automatic workspace discovery returns the existing hidden account workspac
     fetcher: async (input, init) => {
       calls += 1
       const url = new URL(String(input))
+      if (url.pathname.endsWith('/' + fileId)) {
+        assert.equal(url.searchParams.get('alt'), 'media')
+        return response(manifest())
+      }
       assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
       assert.match(url.searchParams.get('q') ?? '', /'appDataFolder' in parents/)
       assert.equal(init?.method, undefined)
@@ -44,6 +57,12 @@ test('automatic workspace creation uses Drive appDataFolder and verifies the cre
   const found = await discoverOrCreateGoogleDriveAutomaticWorkspace({
     accessToken: token,
     fetcher: async (_input, init) => {
+      const url = new URL(String(_input))
+      if (url.pathname.endsWith('/' + fileId) && url.searchParams.get('alt') === 'media') {
+        const createdWorkspaceId = /"workspaceId":"([0-9a-f-]{36})"/.exec(uploadBody)?.[1]
+        assert.ok(createdWorkspaceId)
+        return response(manifest(createdWorkspaceId))
+      }
       if (init?.method === 'POST') {
         uploadBody = Buffer.from(init.body as Uint8Array).toString('utf8')
         assert.match(new Headers(init.headers).get('content-type') ?? '', /^multipart\/related; boundary=bmc_workspace_/)
@@ -100,4 +119,22 @@ test('automatic workspace discovery does not expose Google response bodies on au
     accessToken: token,
     fetcher: async () => new Response('private-token-data', { status: 401 })
   }), /authorization expired or was revoked/)
+})
+
+test('automatic workspace discovery rejects incomplete paginated listings', async () => {
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async () => response({ files: [], nextPageToken: 'more-results' })
+  }), /incomplete result/)
+})
+
+test('automatic workspace discovery rejects a manifest that disagrees with Drive appProperties', async () => {
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/' + fileId)) return response(manifest('44444444-4444-4444-8444-444444444444'))
+      return response({ files: [workspace()] })
+    }
+  }), /does not match its verified Drive metadata/)
 })
