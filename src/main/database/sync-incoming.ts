@@ -406,6 +406,13 @@ export function applyIncomingSyncChange(
         .run(change.deviceSequence, 'conflict', change.originDeviceId)
       db.prepare('INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id) VALUES (?, ?)')
         .run(change.originDeviceId, change.changeId)
+      if (accountWorkspaceId) {
+        db.prepare(`
+          UPDATE sync_cloud_receive_cursors
+          SET last_applied_sequence = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE workspace_id = ? AND origin_device_id = ?
+        `).run(change.deviceSequence, accountWorkspaceId, change.originDeviceId)
+      }
       return { status: 'conflict', changeId: change.changeId, lastSequence: change.deviceSequence, conflictId }
     }
 
@@ -421,6 +428,13 @@ export function applyIncomingSyncChange(
       .run(change.deviceSequence, hasPendingConflicts ? 'conflict' : 'idle', change.originDeviceId)
     db.prepare('INSERT OR IGNORE INTO sync_acknowledgements(peer_device_id, change_id) VALUES (?, ?)')
       .run(change.originDeviceId, change.changeId)
+    if (accountWorkspaceId) {
+      db.prepare(`
+        UPDATE sync_cloud_receive_cursors
+        SET last_applied_sequence = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE workspace_id = ? AND origin_device_id = ?
+      `).run(change.deviceSequence, accountWorkspaceId, change.originDeviceId)
+    }
 
     return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
   })
