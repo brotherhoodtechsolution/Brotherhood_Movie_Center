@@ -41,6 +41,34 @@ interface BrotherHoodAPI {
       | { status: 'failed'; peerDeviceId: string; changeId: string | null; error: string; incomingProcessed: number }
     >
   }>
+  exportGoogleDriveBootstrap: (recipientDeviceId: string) => Promise<{
+    snapshotId: string
+    imported: { businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number }
+    uploaded: true
+  }>
+  importGoogleDriveBootstrap: (sourceDeviceId: string) => Promise<{
+    snapshotId: string
+    businessDays: number
+    transactions: number
+    expenses: number
+    payments: number
+    tombstones: number
+  } | null>
+  advanceGoogleDriveBootstrapSource: (recipientDeviceId: string) => Promise<{
+    status: 'no_bootstrap' | 'awaiting_review' | 'awaiting_peer' | 'ready' | 'already_ready'
+    snapshotId?: string
+    completedSteps: string[]
+  }>
+  advanceGoogleDriveBootstrapReceiver: (sourceDeviceId: string) => Promise<{
+    status: 'no_bootstrap' | 'awaiting_review' | 'awaiting_peer' | 'ready' | 'already_ready'
+    snapshotId?: string
+    completedSteps: string[]
+  }>
+  confirmGoogleDriveBootstrapReview: (sourceDeviceId: string, confirmed: boolean) => Promise<{
+    status: 'no_bootstrap' | 'awaiting_review' | 'awaiting_peer' | 'ready' | 'already_ready'
+    snapshotId?: string
+    completedSteps: string[]
+  }>
   getLanListenerStatus: () => Promise<
     | { state: 'stopped' }
     | { state: 'starting' }
