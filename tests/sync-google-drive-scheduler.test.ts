@@ -15,7 +15,7 @@ function createSettingsDatabase(): Database.Database {
   return db
 }
 
-test('Google Drive background sync requires both encrypted account token and selected folder', () => {
+test('Google Drive background sync accepts either an account workspace or a legacy selected folder', () => {
   const db = createSettingsDatabase()
   try {
     assert.equal(isGoogleDriveSyncConfigured(db), false)
@@ -148,4 +148,42 @@ test('background scheduler advances approved bootstrap handshakes and only deliv
   } finally {
     db.close()
   }
+})
+
+test('automatic account workspace scheduler publishes queued changes and receives cloud changes without peer delivery', async () => {
+  const db = createSettingsDatabase()
+  const localId = '11111111-1111-4111-8111-111111111111'
+  const workspaceId = '22222222-2222-4222-8222-222222222222'
+  try {
+    const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+    setting.run('sync_device_id', localId)
+    setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+    setting.run('google_drive_auto_workspace_id', workspaceId)
+    const published: string[] = []
+    const received: string[] = []
+    const errors: unknown[] = []
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      storageDirectory: '/test-only',
+      onError: error => errors.push(error),
+      getAutomaticAccessToken: async () => 'fresh_google_access_token_for_test',
+      publishCloudChange: async input => {
+        published.push(input.workspaceId)
+        return published.length === 1 ? { status: 'published', changeId: 'a'.repeat(32), reference: {
+          fileId: 'drive_file_123456789', changeId: 'a'.repeat(32),
+          originDeviceId: localId, deviceSequence: 1, digest: '1'.repeat(64)
+        } } : { status: 'idle' }
+      },
+      receiveCloudChanges: async input => {
+        received.push(input.workspaceId)
+        return { discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+      },
+      deliverSyncChange: async () => { throw new Error('legacy peer delivery must not run in account mode') }
+    })
+    await scheduler.runNow()
+    assert.deepEqual(published, [workspaceId, workspaceId])
+    assert.deepEqual(received, [workspaceId])
+    assert.deepEqual(errors, [])
+  } finally { db.close() }
 })
