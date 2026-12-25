@@ -10,6 +10,8 @@ import {
   Database,
   Bell,
   Monitor,
+  Network,
+  Cloud,
   ChevronRight
 } from 'lucide-react'
 
@@ -19,6 +21,8 @@ const settingSections = [
   { name: 'Business Profile', description: 'Manage your movie center information', icon: Building2 },
   { name: 'Calendar & Regional', description: 'Ethiopian calendar, date and currency settings', icon: CalendarDays },
   { name: 'Security & Privacy', description: 'Password and security preferences', icon: ShieldCheck },
+  { name: 'Internet Sync', description: 'Connect a Google Drive folder for cloud synchronization', icon: Cloud },
+  { name: 'LAN Network', description: 'Administrator-controlled local network listener', icon: Network },
   { name: 'Excel & Documents', description: 'Configure import, export and documents', icon: FileSpreadsheet },
   { name: 'Backup & Storage', description: 'Manage database backups and storage', icon: Database },
   { name: 'Notifications', description: 'Manage system notifications', icon: Bell },
@@ -27,13 +31,28 @@ const settingSections = [
 
 type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 
+type OutstandingBillAlert = {
+  id: number
+  customerName: string
+  category: string
+  balance: number
+  year: number
+  month: number
+  day: number
+}
+
+
 interface SettingsProps {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
+  initialSection?: string
+  onSectionChange: (section: string) => void
 }
 
-function Settings({ theme, onThemeChange }: SettingsProps): React.JSX.Element {
-    const [activeSection, setActiveSection] = useState('General Settings')
+function Settings({ theme, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
+  const activeSection = settingSections.some((section) => section.name === initialSection)
+    ? initialSection!
+    : 'General Settings'
   const [businessProfile, setBusinessProfile] = useState({
     businessName: 'Brother Hood Movie Center',
     phone: '',
@@ -52,6 +71,18 @@ function Settings({ theme, onThemeChange }: SettingsProps): React.JSX.Element {
 
   const [restoreLoading, setRestoreLoading] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordMessage, setPasswordMessage] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [autoLockEnabled, setAutoLockEnabled] = useState(true)
+  const [autoLockMinutes, setAutoLockMinutes] = useState(5)
+  const [autoLockLoading, setAutoLockLoading] = useState(false)
+  const [autoLockSaving, setAutoLockSaving] = useState(false)
+  const [autoLockMessage, setAutoLockMessage] = useState('')
+  const [autoLockError, setAutoLockError] = useState('')
 
   const [generalSettings, setGeneralSettings] = useState({
   confirmDelete: true,
@@ -84,7 +115,115 @@ const [documentLoading, setDocumentLoading] = useState(false)
 const [documentSaving, setDocumentSaving] = useState(false)
 const [documentMessage, setDocumentMessage] = useState('')
 
-    useEffect(() => {
+const [outstandingAlerts, setOutstandingAlerts] = useState<OutstandingBillAlert[]>([])
+const [alertsLoading, setAlertsLoading] = useState(false)
+const [alertsError, setAlertsError] = useState('')
+const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
+const [lanInterfaceName, setLanInterfaceName] = useState('')
+const [lanAddress, setLanAddress] = useState('')
+const [lanPort, setLanPort] = useState('8765')
+const [lanStatus, setLanStatus] = useState<
+  | { state: 'stopped' }
+  | { state: 'starting' }
+  | { state: 'running'; address: string; port: number }
+  | { state: 'stopping'; address: string; port: number }
+>({ state: 'stopped' })
+const [lanLoading, setLanLoading] = useState(false)
+const [lanBusy, setLanBusy] = useState(false)
+const [lanMessage, setLanMessage] = useState('')
+const [lanError, setLanError] = useState('')
+const [lanPeers, setLanPeers] = useState<Array<{ deviceId: string; deviceName: string; deviceStatus: string; isLocalDevice: number; syncStatus: string | null; credentialStatus: string | null }>>([])
+const [lanPeerEndpoints, setLanPeerEndpoints] = useState<Array<{ peerDeviceId: string; deviceName: string; address: string; port: number }>>([])
+const [lanPeerDeviceId, setLanPeerDeviceId] = useState('')
+const [lanPeerAddress, setLanPeerAddress] = useState('')
+const [lanPeerPort, setLanPeerPort] = useState('8765')
+const [lanPeerSaving, setLanPeerSaving] = useState(false)
+const [lanDeliveryBusy, setLanDeliveryBusy] = useState(false)
+const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
+const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
+const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
+const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
+const [googleDriveMessage, setGoogleDriveMessage] = useState('')
+const [googleDriveError, setGoogleDriveError] = useState('')
+
+
+  useEffect(() => {
+    if (activeSection !== 'Security & Privacy') return
+    let active = true
+    window.api.getAutoLockSettings()
+      .then((settings) => {
+        if (!active) return
+        setAutoLockError('')
+        setAutoLockEnabled(settings.enabled)
+        setAutoLockMinutes(settings.minutes)
+      })
+      .catch((error: unknown) => {
+        if (active) setAutoLockError(error instanceof Error ? error.message : 'Could not load automatic lock settings.')
+      })
+      .finally(() => { if (active) setAutoLockLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+  useEffect(() => {
+    if (activeSection !== 'Internet Sync') return
+    let active = true
+    Promise.resolve().then(() => {
+      if (active) setGoogleDriveLoading(true)
+    })
+    window.api.getGoogleDriveSyncStatus()
+      .then((status) => {
+        if (!active) return
+        setGoogleDriveConnected(status.connected)
+        setGoogleDriveError('')
+      })
+      .catch((error: unknown) => {
+        if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
+      })
+      .finally(() => { if (active) setGoogleDriveLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+
+  useEffect(() => {
+    if (activeSection !== 'LAN Network') return
+    let active = true
+    Promise.all([
+      window.api.getLanListenerStatus(),
+      window.api.getLanListenerSettings(),
+      window.api.getSyncDevices(),
+      window.api.getLanPeerEndpoints()
+    ])
+      .then(([status, settings, peers, endpoints]) => {
+        if (!active) return
+        setLanStatus(status)
+        setLanInterfaceName(settings.interfaceName)
+        setLanAddress(settings.address)
+        setLanPort(String(settings.port))
+        setLanPeers(peers)
+        setLanPeerEndpoints(endpoints)
+        setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
+        setLanError('')
+      })
+      .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener settings.') })
+      .finally(() => { if (active) setLanLoading(false) })
+    return () => { active = false }
+  }, [activeSection])
+
+  useEffect(() => {
+    if (activeSection !== 'Notifications') return
+    let active = true
+    window.api.getUnpaidBills()
+      .then((result) => {
+        if (!active) return
+        setAlertsError('')
+        setOutstandingAlerts(Array.isArray(result) ? result as OutstandingBillAlert[] : [])
+      })
+      .catch((error: unknown) => {
+        if (active) setAlertsError(error instanceof Error ? error.message : 'Could not load outstanding bill alerts.')
+      })
+      .finally(() => { if (active) setAlertsLoading(false) })
+    return () => { active = false }
+  }, [activeSection, alertsRefreshKey])
+
+  useEffect(() => {
     const loadBusinessProfile = async (): Promise<void> => {
       setProfileLoading(true)
 
@@ -179,6 +318,19 @@ useEffect(() => {
   void loadGeneralSettings()
 }, [])
 
+const handleSaveAutoLockSettings = async (): Promise<void> => {
+  setAutoLockSaving(true)
+  setAutoLockMessage('')
+  setAutoLockError('')
+  try {
+    await window.api.saveAutoLockSettings({ enabled: autoLockEnabled, minutes: autoLockMinutes })
+    setAutoLockMessage('Automatic application lock settings saved successfully.')
+  } catch (error) {
+    setAutoLockError(error instanceof Error ? error.message : 'Failed to save automatic lock settings.')
+  } finally {
+    setAutoLockSaving(false)
+  }
+}
     const handleSaveBusinessProfile = async (): Promise<void> => {
     setProfileSaving(true)
     setProfileMessage('')
@@ -310,6 +462,156 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     }
   }
 
+  const handleChangePassword = async (): Promise<void> => {
+    setPasswordMessage(''); setPasswordError('')
+    if (newPassword.length < 6 || newPassword.length > 128) { setPasswordError('New password must be between 6 and 128 characters.'); return }
+    if (newPassword !== confirmNewPassword) { setPasswordError('The new passwords do not match.'); return }
+    setPasswordSaving(true)
+    try { await window.api.changePassword({ currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setConfirmNewPassword(''); setPasswordMessage('Your password was changed successfully.') }
+    catch (error) { setPasswordError(error instanceof Error ? error.message : 'Unable to change password.') }
+    finally { setPasswordSaving(false) }
+  }
+
+  const handleRefreshGoogleDriveStatus = async (): Promise<void> => {
+    setGoogleDriveLoading(true)
+    setGoogleDriveError('')
+    try {
+      const status = await window.api.getGoogleDriveSyncStatus()
+      setGoogleDriveConnected(status.connected)
+      setGoogleDriveMessage('Google Drive connection status refreshed.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not refresh Google Drive connection status.')
+    } finally {
+      setGoogleDriveLoading(false)
+    }
+  }
+
+  const handleConnectGoogleDrive = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    setGoogleDriveMessage('Complete Google sign-in and choose the shared synchronization folder in your browser.')
+    try {
+      await window.api.connectGoogleDriveSync()
+      setGoogleDriveConnected(true)
+      setGoogleDriveMessage('Google Drive account and folder connected. Use Sync now to exchange encrypted packages with approved, bootstrapped devices.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Google Drive connection failed.')
+      setGoogleDriveMessage('')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleDisconnectGoogleDrive = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    try {
+      await window.api.disconnectGoogleDriveSync()
+      setGoogleDriveConnected(false)
+      setGoogleDriveMessage('Google Drive account disconnected from this computer.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleRunGoogleDriveSync = async (): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    setGoogleDriveMessage('')
+    try {
+      const result = await window.api.runGoogleDriveSync()
+      const failed = result.results.filter((item) => item.status === 'failed')
+      const details = failed.map((item) => item.error).filter(Boolean).slice(0, 2)
+      setGoogleDriveMessage(
+        `Cloud sync checked ${result.peerCount} peer(s): ${result.uploadedCount} package(s) uploaded, ${result.acknowledgedCount} acknowledged, ${result.incomingProcessedCount} incoming change(s) processed, ${result.failedCount} issue(s).`
+      )
+      if (details.length) setGoogleDriveError(details.join(' '))
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleRefreshLanStatus = async (): Promise<void> => {
+    setLanLoading(true)
+    setLanError('')
+    try {
+      const [status, settings, peers, endpoints] = await Promise.all([
+        window.api.getLanListenerStatus(),
+        window.api.getLanListenerSettings(),
+        window.api.getSyncDevices(),
+        window.api.getLanPeerEndpoints()
+      ])
+      setLanStatus(status)
+      setLanInterfaceName(settings.interfaceName)
+      setLanAddress(settings.address)
+      setLanPort(String(settings.port))
+      setLanPeers(peers)
+      setLanPeerEndpoints(endpoints)
+      setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
+    } catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener settings.') }
+    finally { setLanLoading(false) }
+  }
+
+  const handleSaveLanPeerEndpoint = async (): Promise<void> => {
+    setLanPeerSaving(true)
+    setLanError('')
+    setLanMessage('')
+    try {
+      await window.api.saveLanPeerEndpoint({
+        peerDeviceId: lanPeerDeviceId,
+        address: lanPeerAddress.trim(),
+        port: Number(lanPeerPort)
+      })
+      setLanPeerEndpoints(await window.api.getLanPeerEndpoints())
+      setLanMessage('The trusted peer LAN endpoint was saved. No connection or listener was started.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not save the peer LAN endpoint.')
+    } finally {
+      setLanPeerSaving(false)
+    }
+  }
+
+  const handleRunLanDelivery = async (): Promise<void> => {
+    setLanDeliveryBusy(true)
+    setLanError('')
+    setLanDeliveryMessage('')
+    try {
+      const result = await window.api.runLanDelivery({ maxChangesPerPeer: 5 })
+      setLanDeliveryMessage(`LAN delivery finished: ${result.deliveredCount} change(s) acknowledged; ${result.failedCount} failed across ${result.peers.length} peer(s).`)
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not run LAN delivery.')
+    } finally {
+      setLanDeliveryBusy(false)
+    }
+  }
+
+  const handleStartLanListener = async (): Promise<void> => {
+    setLanBusy(true); setLanError(''); setLanMessage('')
+    try {
+      const result = await window.api.startLanListener({ interfaceName: lanInterfaceName, address: lanAddress, port: Number(lanPort) })
+      setLanStatus({ state: 'running', address: result.address, port: result.port })
+      setLanMessage('The LAN listener is running. Its endpoint settings have been saved for the next launch.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not start the LAN listener.')
+      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
+    } finally { setLanBusy(false) }
+  }
+
+  const handleStopLanListener = async (): Promise<void> => {
+    setLanBusy(true); setLanError(''); setLanMessage('')
+    try {
+      await window.api.stopLanListener()
+      setLanStatus({ state: 'stopped' }); setLanMessage('The LAN listener has stopped.')
+    } catch (error) {
+      setLanError(error instanceof Error ? error.message : 'Could not stop the LAN listener.')
+      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
+    } finally { setLanBusy(false) }
+  }
+
   return (
     <div className="settings-page">
       <div className="settings-header">
@@ -331,10 +633,14 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
             return (
               <button
                 key={section.name}
+                type="button"
+                aria-current={activeSection === section.name ? 'page' : undefined}
                 className={`settings-nav-item ${
                   activeSection === section.name ? 'active' : ''
                 }`}
-                onClick={() => setActiveSection(section.name)}
+                onClick={() => {
+                  onSectionChange(section.name)
+                }}
               >
                 <Icon size={19} />
                 <span>{section.name}</span>
@@ -382,8 +688,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
 
         <div className="general-setting-item">
           <div>
-            <strong>Automatic Backup</strong>
-            <p>Enable automatic database backup preference.</p>
+            <strong>Automatic Daily Backup</strong>
+            <p>Save one database backup per day in Documents / BrotherHood Movie Center / Backups.</p>
           </div>
           <input
             type="checkbox"
@@ -412,6 +718,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
             }
           >
             <option value="Dashboard">Dashboard</option>
+            <option value="Year Management">Year Management</option>
             <option value="Income Management">Income Management</option>
             <option value="Expense Management">Expense Management</option>
             <option value="Monthly Accounting">Monthly Accounting</option>
@@ -725,15 +1032,17 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     </div>
 
     <div className="security-setting-item">
-      <div className="security-item-icon">
-        <ShieldCheck size={21} />
-      </div>
-      <div className="security-item-info">
-        <h4>Administrator Password</h4>
-        <p>Change your application administrator password.</p>
-      </div>
-      <span className="security-status">Not configured</span>
+      <div className="security-item-icon"><ShieldCheck size={21} /></div>
+      <div className="security-item-info"><h4>Change Your Password</h4><p>Verify your current password before choosing a new one (6–128 characters).</p></div>
     </div>
+    <div className="profile-form-grid">
+      <label>Current password<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label>
+      <label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={6} maxLength={128} autoComplete="new-password" /></label>
+      <label>Confirm new password<input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} minLength={6} maxLength={128} autoComplete="new-password" /></label>
+    </div>
+    <button className="profile-save-button" onClick={() => void handleChangePassword()} disabled={passwordSaving || !currentPassword || !newPassword || !confirmNewPassword}>{passwordSaving ? 'Changing password...' : 'Change Password'}</button>
+    {passwordError && <p className="database-error" role="alert">{passwordError}</p>}
+    {passwordMessage && <p className="user-success-message" role="status">{passwordMessage}</p>}
 
     <div className="security-setting-item">
       <div className="security-item-icon">
@@ -743,7 +1052,33 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <h4>Automatic Application Lock</h4>
         <p>Automatically lock the application after inactivity.</p>
       </div>
-      <span className="security-status">Coming soon</span>
+      <span className="security-status">{autoLockEnabled ? 'Enabled' : 'Disabled'}</span>
+    </div>
+    <div className="security-lock-controls">
+      {autoLockLoading ? <p>Loading automatic lock settings...</p> : (
+        <>
+          <label className="security-lock-toggle">
+            <input type="checkbox" checked={autoLockEnabled} onChange={(event) => setAutoLockEnabled(event.target.checked)} />
+            <span>Enable automatic locking when the application is inactive</span>
+          </label>
+          <label className="security-lock-timeout">
+            Lock after
+            <select value={autoLockMinutes} onChange={(event) => setAutoLockMinutes(Number(event.target.value))} disabled={!autoLockEnabled}>
+              <option value={1}>1 minute</option>
+              <option value={5}>5 minutes</option>
+              <option value={10}>10 minutes</option>
+              <option value={15}>15 minutes</option>
+              <option value={30}>30 minutes</option>
+            </select>
+            of inactivity
+          </label>
+          <button className="profile-save-button" type="button" onClick={() => void handleSaveAutoLockSettings()} disabled={autoLockSaving || autoLockLoading}>
+            {autoLockSaving ? 'Saving...' : 'Save Lock Settings'}
+          </button>
+        </>
+      )}
+      {autoLockError && <p className="database-error" role="alert">{autoLockError}</p>}
+      {autoLockMessage && <p className="user-success-message" role="status">{autoLockMessage}</p>}
     </div>
 
     <div className="security-setting-item">
@@ -873,6 +1208,160 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {documentMessage && (
         <p className="settings-message">{documentMessage}</p>
       )}
+    </div>
+  </div>
+ ) : activeSection === 'Internet Sync' ? (
+  <div className="documents-settings sync-settings-page">
+    <div className="security-intro">
+      <div className="security-icon"><Cloud size={28} /></div>
+      <div>
+        <h3>Internet Sync</h3>
+        <p>Google Drive helps approved computers exchange encrypted changes. Your local database works independently of this connection.</p>
+      </div>
+    </div>
+    <div className="sync-info-grid">
+      <div className="sync-info-card">
+        <div className="sync-info-icon"><Database size={19} /></div>
+        <div>
+          <span>LOCAL DATABASE</span>
+          <strong>Saved on this computer</strong>
+          <p>You can continue using the app without an internet connection.</p>
+        </div>
+      </div>
+      <div className="sync-info-card">
+        <div className="sync-info-icon"><Cloud size={19} /></div>
+        <div>
+          <span>GOOGLE DRIVE AUTHORIZATION</span>
+          <strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong>
+          <p>This confirms account access only. It does not mean another computer has received your records.</p>
+        </div>
+      </div>
+    </div>
+    <div className="documents-setting-card">
+      <h4>Connect this computer</h4>
+      <p>Use the Google account that has access to the shared synchronization folder. Google will ask you to choose the folder.</p>
+      <p>Only Google Drive file access is requested. Refresh credentials are stored using this computer&apos;s operating-system secure storage.</p>
+      <div className="sync-readiness-note">
+        <strong>Before records can move between computers</strong>
+        <p>Both computers must be connected, paired and approved. The first-time data setup (initial bootstrap) must also be completed. After that, automatic sync checks run while the app is open.</p>
+      </div>
+      <div className="sync-actions">
+        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
+          {googleDriveLoading ? 'Checking...' : 'Refresh status'}
+        </button>
+        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
+          {googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}
+        </button>
+        <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
+          Disconnect
+        </button>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
+          {googleDriveBusy ? 'Syncing...' : 'Sync now'}
+        </button>
+      </div>
+      {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
+      {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
+    </div>
+  </div>
+ ) : activeSection === 'LAN Network' ? (
+  <div className="documents-settings">
+    <div className="security-intro"><div className="security-icon"><Network size={28} /></div><div><h3>Local Network Listener</h3><p>Start or stop this computer&apos;s mutual-TLS LAN sync endpoint. Administrator access is required.</p></div></div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info"><span>Listener status</span><strong>{lanLoading ? 'Checking...' : lanStatus.state === 'running' ? 'Running' : lanStatus.state === 'stopped' ? 'Stopped' : lanStatus.state}</strong></div>
+      {lanStatus.state === 'running' && <div className="documents-setting-info"><span>Bound endpoint</span><strong>{lanStatus.address}:{lanStatus.port}</strong></div>}
+    </div>
+    <div className="documents-setting-card">
+      <h4>Endpoint selection</h4>
+      <p>Enter the exact Windows network interface name and private IPv4 address assigned to it. The app rejects unassigned or non-private addresses.</p>
+      <div className="profile-form-grid">
+        <label>Network interface name<input value={lanInterfaceName} onChange={(event) => setLanInterfaceName(event.target.value)} maxLength={128} placeholder="e.g. Ethernet or Wi-Fi" disabled={lanBusy || lanStatus.state === 'running'} /></label>
+        <label>Private IPv4 address<input value={lanAddress} onChange={(event) => setLanAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.20" disabled={lanBusy || lanStatus.state === 'running'} /></label>
+        <label>Port<input type="number" min={1024} max={65535} step={1} value={lanPort} onChange={(event) => setLanPort(event.target.value)} disabled={lanBusy || lanStatus.state === 'running'} /></label>
+      </div>
+      <p>Endpoint settings are saved only after the listener starts successfully. They are restored when this page opens, but the listener never starts automatically; an administrator must start it manually after each application launch. Network discovery remains disabled.</p>
+    </div>
+    <div className="documents-setting-card">
+      <h4>Trusted peer endpoints</h4>
+      <p>Save the private IPv4 address and port of another active, bootstrapped, TLS-approved computer. This only stores an explicit destination; it does not connect, scan the network, or start a listener.</p>
+      <div className="profile-form-grid">
+        <label>Paired peer computer
+          <select value={lanPeerDeviceId} onChange={(event) => setLanPeerDeviceId(event.target.value)} disabled={lanPeerSaving || lanLoading}>
+            <option value="">Select an active paired peer</option>
+            {lanPeers.filter((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active').map((peer) => (
+              <option key={peer.deviceId} value={peer.deviceId}>{peer.deviceName}</option>
+            ))}
+          </select>
+        </label>
+        <label>Peer private IPv4 address<input value={lanPeerAddress} onChange={(event) => setLanPeerAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.21" disabled={lanPeerSaving} /></label>
+        <label>Peer port<input type="number" min={1024} max={65535} step={1} value={lanPeerPort} onChange={(event) => setLanPeerPort(event.target.value)} disabled={lanPeerSaving} /></label>
+      </div>
+      <button className="profile-save-button" type="button" onClick={() => void handleSaveLanPeerEndpoint()} disabled={lanPeerSaving || lanLoading || !lanPeerDeviceId || !lanPeerAddress.trim() || !lanPeerPort.trim()}>{lanPeerSaving ? 'Saving...' : 'Save Peer Endpoint'}</button>
+      <div className="documents-setting-card">
+        <h4>Saved trusted peers</h4>
+        {lanPeerEndpoints.length === 0 ? <p>No eligible peer endpoints are saved.</p> : lanPeerEndpoints.map((endpoint) => (
+          <div className="documents-setting-info" key={endpoint.peerDeviceId}>
+            <span>{endpoint.deviceName}</span>
+            <strong>{endpoint.address}:{endpoint.port}</strong>
+          </div>
+        ))}
+      </div>
+      <p>Sending is manual. Each run attempts up to five queued changes per saved peer; the receiving computer must have its LAN listener running. No background schedule or network discovery is used.</p>
+      <button className="profile-save-button" type="button" onClick={() => void handleRunLanDelivery()} disabled={lanDeliveryBusy || lanLoading || lanPeerEndpoints.length === 0}>{lanDeliveryBusy ? 'Sending pending changes...' : 'Send Pending Changes Now'}</button>
+      {lanDeliveryMessage && <p className="user-success-message" role="status">{lanDeliveryMessage}</p>}
+    </div>
+    <div className="documents-save-actions">
+      <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>
+      <button className="profile-save-button" type="button" onClick={() => void handleStartLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'stopped' || !lanInterfaceName.trim() || !lanAddress.trim() || !lanPort.trim()}>{lanBusy ? 'Working...' : 'Start LAN Listener'}</button>
+      <button className="profile-save-button" type="button" onClick={() => void handleStopLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'running'}>Stop LAN Listener</button>
+    </div>
+    {lanError && <p className="database-error" role="alert">{lanError}</p>}
+    {lanMessage && <p className="user-success-message" role="status">{lanMessage}</p>}
+  </div>
+) : activeSection === 'Notifications' ? (
+  <div className="notifications-settings">
+    <div className="security-intro">
+      <div className="security-icon"><Bell size={28} /></div>
+      <div>
+        <h3>Business Alerts</h3>
+        <p>Outstanding customer bills that need follow-up. These alerts are based on saved business records.</p>
+      </div>
+    </div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info">
+        <span>Unpaid bills requiring attention</span>
+        <strong>{outstandingAlerts.length}</strong>
+      </div>
+      <div className="documents-setting-info">
+        <span>Total outstanding balance</span>
+        <strong>Br {outstandingAlerts.reduce((total, bill) => total + Number(bill.balance || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+      </div>
+    </div>
+    {alertsLoading ? <p>Loading business alerts...</p> : alertsError ? <p className="database-error" role="alert">{alertsError}</p> : outstandingAlerts.length === 0 ? <p className="settings-message">No outstanding bill alerts. All recorded customer bills are paid.</p> : (
+      <div className="documents-setting-card">
+        <h4>Customers to Follow Up</h4>
+        {outstandingAlerts.map((bill) => (
+          <div className="documents-setting-info" key={bill.id}>
+            <span>{bill.customerName} · {bill.day}/{bill.month}/{bill.year}</span>
+            <strong>Br {Number(bill.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+          </div>
+        ))}
+      </div>
+    )}
+    <button className="profile-save-button" type="button" onClick={() => setAlertsRefreshKey((current) => current + 1)} disabled={alertsLoading}>Refresh Alerts</button>
+  </div>
+) : activeSection === 'System Information' ? (
+  <div className="system-information-settings">
+    <div className="security-intro">
+      <div className="security-icon"><Monitor size={28} /></div>
+      <div><h3>System Information</h3><p>Application environment information available in this window.</p></div>
+    </div>
+    <div className="documents-setting-card">
+      <div className="documents-setting-info"><span>Application</span><strong>Brotherhood Movie Center</strong></div>
+      <div className="documents-setting-info"><span>Publisher</span><strong>Brotherhood Tech Solution</strong></div>
+      <div className="documents-setting-info"><span>Platform</span><strong>{window.navigator.platform || 'Not reported by browser'}</strong></div>
+      <div className="documents-setting-info"><span>Browser runtime</span><strong>{window.navigator.userAgent}</strong></div>
+      <div className="documents-setting-info"><span>Storage mode</span><strong>Local SQLite database</strong></div>
+      <p>Version and database diagnostics are not currently exposed to the settings screen.</p>
     </div>
   </div>
 ) : (

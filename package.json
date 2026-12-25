@@ -1,10 +1,10 @@
 {
-  "name": "brother-hood-tech-solution",
+  "name": "brotherhood-movie-center",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Offline-first business and accounting management for BrotherHood Movie Center.",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Brotherhood Tech Solution",
+  "homepage": "https://github.com/brotherhoodtechsolution/Brotherhood_Movie_Center",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
@@ -18,15 +18,20 @@
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:linux": "electron-vite build && electron-builder --linux",
+    "test": "node --import=reflect-metadata --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
+    "@peculiar/x509": "^3.1.0",
     "better-sqlite3": "^13.2.0",
     "exceljs": "^4.4.0",
     "lucide-react": "^1.78.0",
-    "recharts": "^3.11.1"
+    "recharts": "^3.11.1",
+    "reflect-metadata": "^0.2.2",
+    "@peculiar/asn1-schema": "^3.2.0",
+    "asn1js": "^4.1.0"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",
@@ -52,5 +57,14 @@
   },
   "allowScripts": {
     "better-sqlite3@13.2.0": true
+  },
+  "overrides": {
+    "unzipper": "0.12.5",
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    }
   }
 }

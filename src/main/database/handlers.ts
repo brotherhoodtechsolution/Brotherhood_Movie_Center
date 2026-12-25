@@ -1,12 +1,72 @@
-import { ipcMain, dialog, app } from 'electron'
+import { dialog, app, safeStorage } from 'electron'
 import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
+import { isValidEthiopianDate } from '../../shared/ethiopian-calendar'
+import { getYearlyMonthlySummary } from './yearly-report'
 import {
   closeDatabase,
   getDatabase,
   getDatabasePath
 } from './connection'
+import { registerAuthHandlers, requireRole } from '../auth'
+import { is } from '@electron-toolkit/utils'
+import { registerSecureIpcHandler } from '../ipc-security'
+import { runMigrations } from './migrations'
+import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdentitySnapshot } from './sync-device-identity'
+
+const requiredBackupColumns = {
+  business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
+  daily_transactions: ['id', 'business_day_id', 'entry_order', 'category', 'unit', 'price', 'customer_name', 'amount_paid', 'sync_id', 'version', 'updated_at', 'deleted_at'],
+  daily_expenses: ['id', 'business_day_id', 'entry_order', 'used_for', 'cost', 'sync_id', 'version', 'updated_at', 'deleted_at'],
+  business_profile: ['id', 'business_name', 'phone', 'email', 'address', 'registration_number', 'logo_path', 'sync_id', 'version', 'updated_at'],
+  app_settings: ['setting_key', 'setting_value'],
+  users: ['id', 'username', 'password_hash', 'role', 'app_role', 'is_active'],
+  audit_logs: ['id', 'user_id', 'action', 'entity', 'entity_id', 'details', 'sync_id', 'device_id'],
+  bill_payments: ['id', 'transaction_id', 'amount', 'paid_at'],
+  schema_migrations: ['version', 'name', 'applied_at'],
+  devices: ['id', 'device_name', 'registered_at', 'last_seen_at', 'status'],
+  sync_queue: ['id', 'device_id', 'entity_type', 'entity_sync_id', 'operation', 'payload', 'sync_status', 'retry_count', 'last_error'],
+  sync_state: ['device_id', 'last_sync_at', 'last_server_sequence', 'sync_status'],
+  sync_conflicts: ['id', 'business_day_sync_id', 'local_version', 'server_version', 'local_payload', 'server_payload', 'detected_at', 'resolution_status', 'resolved_by', 'resolved_at'],
+  record_versions: ['id', 'entity_type', 'entity_sync_id', 'version', 'device_id', 'changed_at']
+} as const
+
+function validateBackupSchema(database: Database.Database): void {
+  const tables = new Set(
+    (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+      .map((table) => table.name)
+  )
+  const missingTables = Object.keys(requiredBackupColumns).filter((table) => !tables.has(table))
+  if (missingTables.length) {
+    throw new Error('Incomplete Brotherhood Movie Center backup. Missing tables: ' + missingTables.join(', '))
+  }
+
+  for (const [table, requiredColumns] of Object.entries(requiredBackupColumns)) {
+    const columns = new Set(
+      (database.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[])
+        .map((column) => column.name)
+    )
+    const missingColumns = requiredColumns.filter((column) => !columns.has(column))
+    if (missingColumns.length) {
+      throw new Error(`Incomplete Brotherhood Movie Center backup. Table "${table}" is missing columns: ${missingColumns.join(', ')}`)
+    }
+  }
+
+  const migrationVersions = new Set(
+    (database.prepare('SELECT version FROM schema_migrations').all() as { version: number }[])
+      .map((migration) => migration.version)
+  )
+  const missingMigrations = [1, 2, 3].filter((version) => !migrationVersions.has(version))
+  if (missingMigrations.length) {
+    throw new Error('Backup is missing required database migrations: ' + missingMigrations.join(', '))
+  }
+
+  const foreignKeyViolations = database.pragma('foreign_key_check') as unknown[]
+  if (foreignKeyViolations.length) {
+    throw new Error('The selected backup contains invalid database relationships.')
+  }
+}
 
 const categories = [
   'series_movies',
@@ -61,11 +121,7 @@ function validateDate(data: Record<string, unknown>): EthiopianDate {
     throw new Error('Invalid Ethiopian date')
   }
 
-  if (month === 13) {
-    if (day < 1 || day > 6) {
-      throw new Error('Pagume must have between 1 and 6 days')
-    }
-  } else if (day < 1 || day > 30) {
+  if (!isValidEthiopianDate(year, month, day)) {
     throw new Error('Invalid day for Ethiopian month')
   }
 
@@ -121,8 +177,84 @@ function getNextEntryOrder(
 export function registerDatabaseHandlers(): void {
   const db = getDatabase()
 
+  registerSecureIpcHandler('orders:list', () => {
+    requireRole('admin', 'manager')
+    return db.prepare(`
+      SELECT o.id, o.customer_name AS customerName,
+        o.customer_phone AS customerPhone, o.item_description AS itemDescription,
+        o.quantity, o.notes, o.status,
+        creator.username AS createdByName, o.created_at AS createdAt,
+        accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+      FROM orders o
+      JOIN users creator ON creator.id = o.created_by
+      LEFT JOIN users accepter ON accepter.id = o.accepted_by
+      ORDER BY o.created_at DESC, o.id DESC
+    `).all()
+  })
+
+  registerSecureIpcHandler('orders:create', (_event, value: unknown) => {
+    const session = requireRole('admin', 'manager')
+    const data = getObject(value)
+    const customerName = typeof data.customerName === 'string' ? data.customerName.trim() : ''
+    const customerPhone = typeof data.customerPhone === 'string' ? data.customerPhone.trim() : ''
+    const itemDescription = typeof data.itemDescription === 'string' ? data.itemDescription.trim() : ''
+    const notes = typeof data.notes === 'string' ? data.notes.trim() : ''
+    const quantity = Number(data.quantity)
+    if (!customerName || customerName.length > 100) throw new Error('Customer name is required (maximum 100 characters)')
+    if (customerPhone.length > 30) throw new Error('Phone number must be 30 characters or fewer')
+    if (!itemDescription || itemDescription.length > 160) throw new Error('Order item is required (maximum 160 characters)')
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new Error('Quantity must be a whole number from 1 to 999')
+    if (notes.length > 1000) throw new Error('Notes must be 1000 characters or fewer')
+    const create = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id)
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+        VALUES (?, 'create', 'orders', ?, ?)
+      `).run(session.id, result.lastInsertRowid, `Created pending order for ${customerName}`)
+      return { success: true, id: Number(result.lastInsertRowid) }
+    })
+    return create()
+  })
+
+  registerSecureIpcHandler('orders:accept', (_event, value: unknown) => {
+    const session = requireRole('admin', 'manager')
+    const orderId = Number(value)
+    if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
+    const accept = db.transaction(() => {
+      const existing = db.prepare('SELECT id, status, customer_name FROM orders WHERE id = ?').get(orderId) as { id: number; status: string; customer_name: string } | undefined
+      if (!existing) throw new Error('Order not found')
+      if (existing.status !== 'pending') throw new Error('This order has already been processed')
+      const changed = db.prepare(`
+        UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+      `).run(session.id, orderId)
+      if (changed.changes !== 1) throw new Error('This order has already been processed')
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+        VALUES (?, 'accept', 'orders', ?, ?)
+      `).run(session.id, orderId, `Accepted order for ${existing.customer_name}`)
+      const order = db.prepare(`
+        SELECT o.id, o.customer_name AS customerName,
+          o.customer_phone AS customerPhone, o.item_description AS itemDescription,
+          o.quantity, o.notes, o.status,
+          creator.username AS createdByName, o.created_at AS createdAt,
+          accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+        FROM orders o
+        JOIN users creator ON creator.id = o.created_by
+        LEFT JOIN users accepter ON accepter.id = o.accepted_by
+        WHERE o.id = ?
+      `).get(orderId)
+      return { order, acceptedBy: session.username }
+    })
+    return accept()
+  })
+
     // Get General Settings
-  ipcMain.handle('settings:get-general', () => {
+  registerSecureIpcHandler('settings:get-general', () => {
+    requireRole('admin', 'manager', 'cashier')
     const rows = db
       .prepare('SELECT setting_key, setting_value FROM app_settings')
       .all() as { setting_key: string; setting_value: string }[]
@@ -133,7 +265,8 @@ export function registerDatabaseHandlers(): void {
   })
 
   // Get Calendar & Regional Settings
-ipcMain.handle('settings:get-regional', () => {
+registerSecureIpcHandler('settings:get-regional', () => {
+    requireRole('admin')
   const rows = db
     .prepare(`
       SELECT setting_key, setting_value
@@ -153,7 +286,8 @@ ipcMain.handle('settings:get-regional', () => {
 })
 
 // Save Calendar & Regional Settings
-ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
+registerSecureIpcHandler('settings:save-regional', (_event, value: unknown) => {
+    requireRole('admin')
   const data = getObject(value)
 
   const allowedCalendar = ['Ethiopian']
@@ -195,7 +329,8 @@ ipcMain.handle('settings:save-regional', (_event, value: unknown) => {
 })
 
 // Get Excel & Documents Settings
-ipcMain.handle('settings:get-documents', () => {
+registerSecureIpcHandler('settings:get-documents', () => {
+    requireRole('admin')
   console.log('GET DOCUMENT SETTINGS: handler called')
   const rows = db
     .prepare(`
@@ -216,7 +351,8 @@ ipcMain.handle('settings:get-documents', () => {
 })
 
 // Save Excel & Documents Settings
-ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
+registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => {
+    requireRole('admin')
   console.log('SAVE DOCUMENT SETTINGS: handler called', value)
   const data = getObject(value)
 
@@ -255,7 +391,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 })
 
   // Save General Settings
-  ipcMain.handle('settings:save-general', (_event, value: unknown) => {
+  registerSecureIpcHandler('settings:save-general', (_event, value: unknown) => {
+    requireRole('admin')
     const data = getObject(value)
 
     if (
@@ -267,6 +404,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     const allowedPages = [
       'Dashboard',
+      'Year Management',
       'Income Management',
       'Expense Management',
       'Monthly Accounting',
@@ -301,7 +439,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Create database backup
-  ipcMain.handle('backup:create', async () => {
+  registerSecureIpcHandler('backup:create', async () => {
+    requireRole('admin')
     const defaultName = `BrotherHood_Backup_${new Date()
       .toISOString()
       .replace(/[:.]/g, '-')}.db`
@@ -327,7 +466,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Restore database from a backup
-  ipcMain.handle('backup:restore', async () => {
+  registerSecureIpcHandler('backup:restore', async (event) => {
+    requireRole('admin')
     const result = await dialog.showOpenDialog({
       title: 'Select Database Backup',
       properties: ['openFile'],
@@ -343,6 +483,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     let validationDb: Database.Database | null = null
     let safetyBackupPath = ''
+    let localSyncIdentity: LocalSyncIdentitySnapshot | null = null
+    let databaseReplacementStarted = false
 
     try {
       // Validate the selected backup
@@ -359,15 +501,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         throw new Error('The selected backup is damaged.')
       }
 
-      const tables = validationDb
-        .prepare(
-          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )
-        .get() as { count: number }
-
-      if (tables.count === 0) {
-        throw new Error('The selected file does not contain a valid database.')
-      }
+      validateBackupSchema(validationDb)
 
       validationDb.close()
       validationDb = null
@@ -379,7 +513,17 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         `BrotherHood_Safety_Backup_${timestamp}.db`
       )
 
-      await getDatabase().backup(safetyBackupPath)
+      // A restore must never clone another computer's identity or roll back this
+      // installation's sequence counter. Pause restore if this computer has
+      // unacknowledged sync work that could otherwise be lost.
+      const currentDb = getDatabase()
+      await currentDb.backup(safetyBackupPath)
+
+      // Re-check after the asynchronous backup. No await is allowed between
+      // this snapshot and closing SQLite, so no local sequence increment can
+      // slip into the database being replaced.
+      localSyncIdentity = captureLocalSyncIdentity(currentDb)
+      databaseReplacementStarted = true
 
       // Close the current database
       closeDatabase()
@@ -399,12 +543,32 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       if (restoredIntegrity[0]?.integrity_check !== 'ok') {
         throw new Error('Restored database verification failed.')
       }
+      validateBackupSchema(restoredDb)
+      // Older valid backups may predate the latest sync journal migration.
+      runMigrations(restoredDb)
+      if (!localSyncIdentity) {
+        throw new Error('Local device identity was not captured before restore.')
+      }
+      restoreLocalSyncIdentity(restoredDb, localSyncIdentity)
 
-      // Restart the application to reload all records
+      // Give the restore IPC response time to return before refreshing the app.
       setTimeout(() => {
+        if (is.dev) {
+          // The dev server owns the Electron process. Do not relaunch Electron
+          // independently or it may lose the Vite renderer URL.
+          // Re-register handlers so they capture the newly opened database.
+          registerAuthHandlers({
+            safeStorage,
+            syncStorageDirectory: join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
+          })
+          registerDatabaseHandlers()
+          if (!event.sender.isDestroyed()) event.sender.reload()
+          return
+        }
+
         app.relaunch()
-        app.exit(0)
-      }, 1000)
+        app.quit()
+      }, 1500)
 
       return {
         canceled: false,
@@ -419,7 +583,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   console.error('Database restore failed:', error)
 
   // Recover the original database if restoration failed
-  if (safetyBackupPath) {
+  if (databaseReplacementStarted && safetyBackupPath) {
     try {
       closeDatabase()
 
@@ -428,7 +592,11 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
       await copyFile(safetyBackupPath, databasePath)
 
-      getDatabase()
+      const recoveredDb = getDatabase()
+      runMigrations(recoveredDb)
+      if (localSyncIdentity) {
+        restoreLocalSyncIdentity(recoveredDb, localSyncIdentity)
+      }
 
       console.log('Original database successfully recovered.')
     } catch (recoveryError) {
@@ -448,7 +616,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Select business logo
-    ipcMain.handle('business:select-logo', async () => {
+    registerSecureIpcHandler('business:select-logo', async () => {
+    requireRole('admin')
       const result = await dialog.showOpenDialog({
         title: 'Select Business Logo',
         properties: ['openFile'],
@@ -471,7 +640,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     })
 
     // Get business profile
-  ipcMain.handle('business:get-profile', () => {
+  registerSecureIpcHandler('business:get-profile', () => {
+    requireRole('admin')
     return db
       .prepare(`
         SELECT
@@ -488,7 +658,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
     // Get business logo image
-  ipcMain.handle('business:get-logo', async () => {
+  registerSecureIpcHandler('business:get-logo', async () => {
+    requireRole('admin', 'manager', 'cashier')
     const profile = db
       .prepare('SELECT logo_path AS logoPath FROM business_profile WHERE id = 1')
       .get() as { logoPath: string } | undefined
@@ -522,7 +693,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save business profile
-  ipcMain.handle('business:save-profile', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('business:save-profile', (_event, rawData: unknown) => {
+    requireRole('admin')
     const data = getObject(rawData)
 
     const fields = [
@@ -574,7 +746,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get daily accounting record
-  ipcMain.handle('accounting:get-daily', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:get-daily', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -604,28 +777,30 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     const income = db
       .prepare(
         `
-      SELECT category, unit, price
+      SELECT id, category, unit, price
       FROM daily_transactions
       WHERE business_day_id = ?
       ORDER BY entry_order ASC
     `
       )
       .all(businessDay.id) as Array<{
+      id: number
       category: string
-      unit: number
+      unit: number | string
       price: number
     }>
 
     const expenses = db
       .prepare(
         `
-      SELECT used_for AS usedFor, cost
+      SELECT id, used_for AS usedFor, cost
       FROM daily_expenses
       WHERE business_day_id = ?
       ORDER BY entry_order ASC
     `
       )
       .all(businessDay.id) as Array<{
+      id: number
       usedFor: string
       cost: number
     }>
@@ -645,7 +820,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get dashboard statistics (all-time or selected Ethiopian date range)
-  ipcMain.handle('dashboard:get-stats', (_event, rawData?: unknown) => {
+  registerSecureIpcHandler('dashboard:get-stats', (_event, rawData?: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     let dateFilter = ''
     const params: number[] = []
 
@@ -782,8 +958,46 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
     }
   })
 
+  // Get the latest five income and expense records for the dashboard.
+  registerSecureIpcHandler('dashboard:get-recent-activity', () => {
+    requireRole('admin', 'manager', 'cashier')
+    return db.prepare(`
+      SELECT
+        'income-' || daily_transactions.id AS id,
+        'income' AS type,
+        REPLACE(daily_transactions.category, '_', ' ') AS title,
+        daily_transactions.price AS amount,
+        business_days.ethiopian_year AS year,
+        business_days.ethiopian_month AS month,
+        business_days.ethiopian_day AS day,
+        daily_transactions.entry_order AS entryOrder
+      FROM daily_transactions
+      JOIN business_days
+        ON business_days.id = daily_transactions.business_day_id
+
+      UNION ALL
+
+      SELECT
+        'expense-' || daily_expenses.id AS id,
+        'expense' AS type,
+        daily_expenses.used_for AS title,
+        daily_expenses.cost AS amount,
+        business_days.ethiopian_year AS year,
+        business_days.ethiopian_month AS month,
+        business_days.ethiopian_day AS day,
+        daily_expenses.entry_order AS entryOrder
+      FROM daily_expenses
+      JOIN business_days
+        ON business_days.id = daily_expenses.business_day_id
+
+      ORDER BY year DESC, month DESC, day DESC, entryOrder DESC
+      LIMIT 5
+    `).all()
+  })
+
   // Get all transactions
-  ipcMain.handle('transactions:get-all', () => {
+  registerSecureIpcHandler('transactions:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
         `
@@ -794,6 +1008,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         t.category,
         t.unit,
         t.price,
+        t.customer_name AS customerName,
+        t.amount_paid AS amountPaid,
         b.ethiopian_year AS year,
         b.ethiopian_month AS month,
         b.ethiopian_day AS day
@@ -810,7 +1026,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Monthly accounting report
-  ipcMain.handle('accounting:get-monthly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:get-monthly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
 
     const year = Number(data.year)
@@ -911,7 +1128,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Get monthly Z-Report
-  ipcMain.handle('reports:get-monthly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('reports:get-monthly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
     const month = Number(data.month)
@@ -937,6 +1155,22 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
           AND b.ethiopian_month = ?
       ), 0) AS totalIncome,
 
+      COALESCE((
+        SELECT SUM(t.amount_paid)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS totalCollected,
+
+      COALESCE((
+        SELECT SUM(MAX(t.price - t.amount_paid, 0))
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+          AND b.ethiopian_month = ?
+      ), 0) AS outstandingBalance,
+
       (
         SELECT COUNT(*)
         FROM daily_transactions t
@@ -961,8 +1195,10 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
           AND b.ethiopian_month = ?
       ) AS expenseCount
   `)
-  .get(year, month, year, month, year, month, year, month) as {
+  .get(year, month, year, month, year, month, year, month, year, month, year, month) as {
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     incomeCount: number
     totalExpenses: number
     expenseCount: number
@@ -997,12 +1233,17 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       SELECT
         b.ethiopian_day AS day,
         COALESCE(t.totalIncome, 0) AS totalIncome,
+        COALESCE(t.totalCollected, 0) AS totalCollected,
+        COALESCE(t.outstandingBalance, 0) AS outstandingBalance,
         COALESCE(e.totalExpenses, 0) AS totalExpenses,
         COALESCE(t.incomeCount, 0) AS incomeCount,
         COALESCE(e.expenseCount, 0) AS expenseCount
       FROM business_days b
       LEFT JOIN (
-        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
+        SELECT business_day_id, SUM(price) AS totalIncome,
+          SUM(amount_paid) AS totalCollected,
+          SUM(MAX(price - amount_paid, 0)) AS outstandingBalance,
+          COUNT(*) AS incomeCount
         FROM daily_transactions
         GROUP BY business_day_id
       ) t ON t.business_day_id = b.id
@@ -1028,7 +1269,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Get yearly Z-Report
-  ipcMain.handle('reports:get-yearly', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('reports:get-yearly', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const year = Number(data.year)
 
@@ -1045,6 +1287,20 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         JOIN business_days b ON b.id = t.business_day_id
         WHERE b.ethiopian_year = ?
       ), 0) AS totalIncome,
+
+      COALESCE((
+        SELECT SUM(t.amount_paid)
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS totalCollected,
+
+      COALESCE((
+        SELECT SUM(MAX(t.price - t.amount_paid, 0))
+        FROM daily_transactions t
+        JOIN business_days b ON b.id = t.business_day_id
+        WHERE b.ethiopian_year = ?
+      ), 0) AS outstandingBalance,
 
       (
         SELECT COUNT(*)
@@ -1067,8 +1323,10 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         WHERE b.ethiopian_year = ?
       ) AS expenseCount
   `)
-  .get(year, year, year, year) as {
+  .get(year, year, year, year, year, year) as {
     totalIncome: number
+    totalCollected: number
+    outstandingBalance: number
     incomeCount: number
     totalExpenses: number
     expenseCount: number
@@ -1099,27 +1357,7 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       ORDER BY totalCost DESC
     `).all(year)
 
-    const monthlySummary = db.prepare(`
-      SELECT
-        b.ethiopian_month AS month,
-        COALESCE(t.totalIncome, 0) AS totalIncome,
-        COALESCE(e.totalExpenses, 0) AS totalExpenses,
-        COALESCE(t.incomeCount, 0) AS incomeCount,
-        COALESCE(e.expenseCount, 0) AS expenseCount
-      FROM business_days b
-      LEFT JOIN (
-        SELECT business_day_id, SUM(price) AS totalIncome, COUNT(*) AS incomeCount
-        FROM daily_transactions
-        GROUP BY business_day_id
-      ) t ON t.business_day_id = b.id
-      LEFT JOIN (
-        SELECT business_day_id, SUM(cost) AS totalExpenses, COUNT(*) AS expenseCount
-        FROM daily_expenses
-        GROUP BY business_day_id
-      ) e ON e.business_day_id = b.id
-      WHERE b.ethiopian_year = ?
-      ORDER BY b.ethiopian_month
-    `).all(year)
+    const monthlySummary = getYearlyMonthlySummary(db, year)
 
     return {
       year,
@@ -1134,7 +1372,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Save a transaction
-  ipcMain.handle('transactions:save', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('transactions:save', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -1145,32 +1384,90 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       throw new Error('Invalid transaction category')
     }
 
-    const unit = getNumber(data.unit, 'Unit')
+    const unit = typeof data.unit === 'string'
+      ? data.unit.trim()
+      : String(getNumber(data.unit, 'Unit'))
+
+    if (!unit) {
+      throw new Error('Unit / Quantity is required')
+    }
     const price = getNumber(data.price, 'Price')
+    const customerName = typeof data.customerName === 'string' ? data.customerName.trim() : ''
+    if (customerName.length > 200) throw new Error('Customer name cannot exceed 200 characters')
+    const amountPaid = data.amountPaid === undefined ? price : getNumber(data.amountPaid, 'Amount received')
+    if (amountPaid > price) throw new Error('Amount received cannot exceed the bill price')
+    if (amountPaid < price && !customerName) throw new Error('Customer name is required for an unpaid bill')
 
     const dayId = getBusinessDayId(db, date)
     const order = getNextEntryOrder(db, 'daily_transactions', dayId)
 
-    const result = db
-      .prepare(
-        `
-      INSERT INTO daily_transactions
-        (business_day_id, entry_order, category, unit, price)
-      VALUES (?, ?, ?, ?, ?)
-    `
-      )
-      .run(dayId, order, data.category, unit, price)
+    const saveTransaction = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO daily_transactions
+          (business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(dayId, order, data.category, unit, price, customerName, amountPaid)
 
-    return { id: Number(result.lastInsertRowid) }
+      const transactionId = Number(result.lastInsertRowid)
+      if (amountPaid > 0) {
+        db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(transactionId, amountPaid)
+      }
+      return { id: transactionId }
+    })
+
+    return saveTransaction()
   })
 
 
+  // Retrieve outstanding customer bills.
+  registerSecureIpcHandler('unpaid-bills:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
+    return db.prepare(`
+    SELECT t.id, t.customer_name AS customerName, t.category, t.unit, t.price,
+      t.amount_paid AS amountPaid, (t.price - t.amount_paid) AS balance,
+      b.ethiopian_year AS year, b.ethiopian_month AS month, b.ethiopian_day AS day
+    FROM daily_transactions t
+    JOIN business_days b ON b.id = t.business_day_id
+    WHERE t.price > t.amount_paid AND TRIM(t.customer_name) <> ''
+    ORDER BY LOWER(TRIM(t.customer_name)), t.category,
+      b.ethiopian_year, b.ethiopian_month, b.ethiopian_day
+  `).all()
+  })
+
+  // Record a payment and keep its history.
+  registerSecureIpcHandler('unpaid-bills:record-payment', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
+    const data = getObject(rawData)
+    const id = Number(data.id)
+    const amount = getNumber(data.amount, 'Payment amount')
+    if (!Number.isInteger(id) || id <= 0 || amount <= 0) throw new Error('Enter a valid bill and payment amount')
+    const savePayment = db.transaction(() => {
+      const bill = db.prepare('SELECT price, amount_paid AS amountPaid FROM daily_transactions WHERE id = ?')
+        .get(id) as { price: number; amountPaid: number } | undefined
+      if (!bill) throw new Error('Bill not found')
+      const balance = bill.price - bill.amountPaid
+      if (amount > balance) throw new Error('Payment cannot exceed the outstanding balance')
+      db.prepare('INSERT INTO bill_payments (transaction_id, amount) VALUES (?, ?)').run(id, amount)
+      db.prepare('UPDATE daily_transactions SET amount_paid = amount_paid + ? WHERE id = ?').run(amount, id)
+      return { success: true, remainingBalance: balance - amount }
+    })
+    return savePayment()
+  })
+
   // Delete an individual income transaction
-  ipcMain.handle('transactions:delete', (_event, rawId: unknown) => {
+  registerSecureIpcHandler('transactions:delete', (_event, rawId: unknown) => {
+    requireRole('admin', 'manager')
     const id = Number(rawId)
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new Error('Invalid transaction ID')
+    }
+
+    const paymentHistory = db.prepare(
+      'SELECT COUNT(*) AS count FROM bill_payments WHERE transaction_id = ?'
+    ).get(id) as { count: number }
+    if (paymentHistory.count > 0) {
+      throw new Error('This transaction has payment history and cannot be deleted. Record a compensating correction instead.')
     }
 
     const result = db
@@ -1185,7 +1482,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Delete an individual expense
-  ipcMain.handle('expenses:delete', (_event, rawId: unknown) => {
+  registerSecureIpcHandler('expenses:delete', (_event, rawId: unknown) => {
+    requireRole('admin', 'manager')
     const id = Number(rawId)
 
     if (!Number.isInteger(id) || id <= 0) {
@@ -1205,7 +1503,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
 
   // Get all expenses
-  ipcMain.handle('expenses:get-all', () => {
+  registerSecureIpcHandler('expenses:get-all', () => {
+    requireRole('admin', 'manager', 'cashier')
     return db
       .prepare(
         `
@@ -1231,7 +1530,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save an expense
-  ipcMain.handle('expenses:save', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('expenses:save', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -1266,7 +1566,8 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
   })
 
   // Save complete daily accounting record
-  ipcMain.handle('accounting:save-daily', (_event, rawData: unknown) => {
+  registerSecureIpcHandler('accounting:save-daily', (_event, rawData: unknown) => {
+    requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
 
@@ -1312,7 +1613,13 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
         throw new Error('Expense description must be 1–500 characters')
       }
 
+      const id = item.id === undefined ? undefined : Number(item.id)
+      if (id !== undefined && (!Number.isSafeInteger(id) || id <= 0)) {
+        throw new Error('Invalid expense ID')
+      }
+
       return {
+        id,
         usedFor,
         cost: getNumber(item.cost, 'Cost')
       }
@@ -1320,21 +1627,37 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
 
     const saveRecord = db.transaction(() => {
       const dayId = getBusinessDayId(db, date)
+      const outstanding = db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM daily_transactions
+        WHERE business_day_id = ? AND price > amount_paid
+      `).get(dayId) as { count: number }
+      if (outstanding.count > 0) {
+        throw new Error('This day contains unpaid customer bills. Record or settle those bills from Unpaid Bills before replacing the daily accounting record.')
+      }
 
-      db.prepare(
-        `
-        DELETE FROM daily_transactions
+      const paymentHistory = db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM bill_payments p
+        JOIN daily_transactions t ON t.id = p.transaction_id
+        WHERE t.business_day_id = ?
+      `).get(dayId) as { count: number }
+      if (paymentHistory.count > 0) {
+        throw new Error('This day contains recorded payment history. Daily accounting replacement is blocked to protect those immutable payment records.')
+      }
+
+      const existingIncome = db.prepare(`
+        SELECT id, category, unit, price
+        FROM daily_transactions
         WHERE business_day_id = ?
-      `
-      ).run(dayId)
+      `).all(dayId) as Array<{ id: number; category: string; unit: number; price: number }>
+      const incomeByCategory = new Map(existingIncome.map((item) => [item.category, item]))
 
-      db.prepare(
-        `
-        DELETE FROM daily_expenses
-        WHERE business_day_id = ?
-      `
-      ).run(dayId)
-
+      const updateIncome = db.prepare(`
+        UPDATE daily_transactions
+        SET unit = ?, price = ?
+        WHERE id = ? AND (unit IS NOT ? OR price IS NOT ?)
+      `)
       const insertIncome = db.prepare(`
         INSERT INTO daily_transactions
           (business_day_id, entry_order, category, unit, price)
@@ -1342,9 +1665,34 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       `)
 
       incomeItems.forEach((item, index) => {
-        insertIncome.run(dayId, index + 1, item.category, item.unit, item.price)
+        const existing = incomeByCategory.get(item.category)
+        if (existing) {
+          updateIncome.run(item.unit, item.price, existing.id, item.unit, item.price)
+        } else {
+          insertIncome.run(dayId, index + 1, item.category, item.unit, item.price)
+        }
       })
 
+      const existingExpenses = db.prepare(`
+        SELECT id FROM daily_expenses WHERE business_day_id = ?
+      `).all(dayId) as Array<{ id: number }>
+      const existingExpenseIds = new Set(existingExpenses.map((item) => item.id))
+      const submittedExpenseIds = expenseItems
+        .filter((item): item is typeof item & { id: number } => item.id !== undefined)
+        .map((item) => item.id)
+
+      if (new Set(submittedExpenseIds).size !== submittedExpenseIds.length) {
+        throw new Error('Duplicate expense IDs')
+      }
+      if (submittedExpenseIds.some((id) => !existingExpenseIds.has(id))) {
+        throw new Error('An expense does not belong to the selected day or no longer exists. Reload the record and try again.')
+      }
+
+      const updateExpense = db.prepare(`
+        UPDATE daily_expenses
+        SET used_for = ?, cost = ?
+        WHERE id = ? AND (used_for IS NOT ? OR cost IS NOT ?)
+      `)
       const insertExpense = db.prepare(`
         INSERT INTO daily_expenses
           (business_day_id, entry_order, used_for, cost)
@@ -1352,8 +1700,22 @@ ipcMain.handle('settings:save-documents', (_event, value: unknown) => {
       `)
 
       expenseItems.forEach((item, index) => {
-        insertExpense.run(dayId, index + 1, item.usedFor, item.cost)
+        if (item.id !== undefined) {
+          updateExpense.run(item.usedFor, item.cost, item.id, item.usedFor, item.cost)
+        } else {
+          insertExpense.run(dayId, index + 1, item.usedFor, item.cost)
+        }
       })
+
+      const deleteRemovedExpenses = db.prepare(`
+        DELETE FROM daily_expenses
+        WHERE business_day_id = ? AND id = ?
+      `)
+      for (const id of existingExpenseIds) {
+        if (!submittedExpenseIds.includes(id)) {
+          deleteRemovedExpenses.run(dayId, id)
+        }
+      }
 
       const totalIncome = incomeItems.reduce((sum, item) => sum + item.price, 0)
 

@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
 import IncomeManagement from './IncomeManagement'
+import UnpaidBills from './UnpaidBills'
 import ExpenseManagement from './ExpenseManagement'
 import MonthlyAccounting from './MonthlyAccounting'
 import DailyAccounting from './DailyAccounting'
 import Reports from './Reports'
+import YearManagement from './YearManagement'
 import ExcelImportExport from './ExcelImportExport'
 import SettingsPage from './Settings'
+import UserManagement from './UserManagement'
+import OrdersPage from './Orders'
+import OrderAcceptanceNotifications from './OrderAcceptanceNotifications'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -13,6 +18,7 @@ import {
   BookOpen,
   TrendingUp,
   Wallet,
+  ContactRound,
   FileText,
   FileSpreadsheet,
   Users,
@@ -20,20 +26,27 @@ import {
   Settings,
   Bell,
   Search,
-  ChevronDown,
   Clapperboard,
+  Cloud,
   Plus,
   ArrowUpRight,
   ArrowDownRight,
   Clock,
   Menu,
   X,
-  MonitorPlay
+  MonitorPlay,
+  ShoppingBag
 } from 'lucide-react'
 
 
 type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 
+
+const canAccessPage = (page: string, role: 'admin' | 'manager' | 'cashier'): boolean => {
+  if (role === 'admin') return true
+  if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings', 'Internet Sync'].includes(page)
+  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills'].includes(page)
+}
 
 const navigation = [
   {
@@ -42,14 +55,16 @@ const navigation = [
       { name: 'Dashboard', icon: LayoutDashboard },
       { name: 'Year Management', icon: CalendarDays },
       { name: 'Monthly Accounting', icon: Calendar },
-      { name: 'Daily Accounting', icon: BookOpen }
+      { name: 'Daily Accounting', icon: BookOpen },
+      { name: 'Orders', icon: ShoppingBag }
     ]
   },
   {
     title: 'FINANCIAL MANAGEMENT',
     items: [
       { name: 'Income Management', icon: TrendingUp },
-      { name: 'Expense Management', icon: Wallet }
+      { name: 'Expense Management', icon: Wallet },
+      { name: 'Unpaid Bills', icon: ContactRound }
     ]
   },
   {
@@ -61,8 +76,25 @@ const navigation = [
       { name: 'Backup & Restore', icon: Database },
       { name: 'Settings', icon: Settings }
     ]
+  },
+  {
+    title: 'CONNECTIVITY',
+    items: [
+      { name: 'Internet Sync', icon: Cloud }
+    ]
   }
 ]
+
+interface RecentActivity {
+  id: string
+  type: 'income' | 'expense'
+  title: string
+  amount: number
+  year: number
+  month: number
+  day: number
+  entryOrder?: number
+}
 
 interface DashboardStats {
   totalIncome: number
@@ -132,8 +164,14 @@ function formatMoney(value: number): string {
   })
 }
 
-function App(): React.JSX.Element {
-  const [activePage, setActivePage] = useState('Dashboard')
+interface AppProps {
+  session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }
+  onLogout: () => void
+}
+
+function App({ session, onLogout }: AppProps): React.JSX.Element {
+  const [activePage, setActivePage] = useState(session.role === 'cashier' ? 'Income Management' : 'Dashboard')
+  const [settingsSection, setSettingsSection] = useState<string | undefined>('General Settings')
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
 
   const [theme, setTheme] = useState<AppTheme>(() => {
@@ -153,6 +191,8 @@ function App(): React.JSX.Element {
   })
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
 
   const [businessLogo, setBusinessLogo] = useState('')
 
@@ -182,7 +222,7 @@ useEffect(() => {
 
   const [transactionCount, setTransactionCount] = useState(0)
   const [loadingStats, setLoadingStats] = useState(true)
-  const [recentActivity, setRecentActivity] = useState<any[]>([])
+  const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([])
 
   const [refreshKey, setRefreshKey] = useState(0)
 
@@ -195,6 +235,7 @@ useEffect(() => {
 
       const allowedPages = [
         'Dashboard',
+        'Year Management',
         'Income Management',
         'Expense Management',
         'Monthly Accounting',
@@ -204,7 +245,8 @@ useEffect(() => {
 
       if (
         typeof settings.startup_page === 'string' &&
-        allowedPages.includes(settings.startup_page)
+        allowedPages.includes(settings.startup_page) &&
+        canAccessPage(settings.startup_page, session.role)
       ) {
         setActivePage(settings.startup_page)
       }
@@ -225,48 +267,22 @@ useEffect(() => {
       setLoadingStats(true)
 
       try {
-        const rawStats = await window.api.getDashboardStats({
-          from: dateFrom,
-          to: dateTo
-        })
+        const [rawStats, rawRecentActivity] = await Promise.all([
+          window.api.getDashboardStats({
+            from: dateFrom,
+            to: dateTo
+          }),
+          window.api.getRecentActivity()
+        ])
 
         const result = rawStats as DashboardStats
-        const [incomeRecords, expenseRecords] = await Promise.all([
-  window.api.getTransactions(),
-  window.api.getExpenses()
-])
+        const recentItems = Array.isArray(rawRecentActivity)
+          ? (rawRecentActivity as RecentActivity[])
+          : []
 
-const activities = [
-  ...(incomeRecords as any[]).map((item) => ({
-    id: `income-${item.id}`,
-    type: 'income',
-    title: item.category.replace(/_/g, ' '),
-    amount: Number(item.price),
-    year: item.year,
-    month: item.month,
-    day: item.day,
-    order: item.entry_order
-  })),
-  ...(expenseRecords as any[]).map((item) => ({
-    id: `expense-${item.id}`,
-    type: 'expense',
-    title: item.usedFor,
-    amount: Number(item.cost),
-    year: item.year,
-    month: item.month,
-    day: item.day,
-    order: item.entry_order
-  }))
-]
-
-activities.sort((a, b) =>
-  b.year - a.year ||
-  b.month - a.month ||
-  b.day - a.day ||
-  b.order - a.order
-)
-
-setRecentActivity(activities.slice(0, 5))
+        if (mounted) {
+          setRecentActivity(recentItems)
+        }
 
         if (
           typeof result.totalIncome !== 'number' ||
@@ -402,20 +418,41 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         <div className="sidebar-divider" />
 
         <div className="navigation">
-          {navigation.map((group) => (
+          {navigation.map((group) => ({ ...group, items: group.items.filter((item) => canAccessPage(item.name, session.role)) })).filter((group) => group.items.length > 0).map((group) => (
             <div className="nav-group" key={group.title}>
               <p className="nav-heading">{group.title}</p>
 
               {group.items.map((item) => {
                 const Icon = item.icon
-                const active = activePage === item.name
+                const active =
+                  activePage === item.name && item.name !== 'Settings' ||
+                  item.name === 'Settings' && activePage === 'Settings' && !['Backup & Storage', 'Internet Sync'].includes(settingsSection || '') ||
+                  item.name === 'Backup & Restore' && activePage === 'Settings' && settingsSection === 'Backup & Storage' ||
+                  item.name === 'Internet Sync' && activePage === 'Settings' && settingsSection === 'Internet Sync'
 
                 return (
                   <button
                     key={item.name}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
                     className={`nav-item ${active ? 'active' : ''}`}
                     onClick={() => {
-                      setActivePage(item.name)
+                      if (item.name === 'Backup & Restore') {
+                        setSettingsSection('Backup & Storage')
+                        setActivePage('Settings')
+                      } else if (item.name === 'Internet Sync') {
+                        setSettingsSection('Internet Sync')
+                        setActivePage('Settings')
+                      } else if (item.name === 'Settings') {
+                        setSettingsSection('General Settings')
+                        setActivePage('Settings')
+                      } else if (item.name === 'User Management') {
+                        setSettingsSection(undefined)
+                        setActivePage('User Management')
+                      } else {
+                        setSettingsSection(undefined)
+                        setActivePage(item.name)
+                      }
                       setSidebarOpen(false)
                     }}
                   >
@@ -429,12 +466,12 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         </div>
 
         <div className="sidebar-footer">
-          <div className="offline-indicator">
-            <span className="status-dot" />
-            <span>Local Offline System</span>
+          <div className="local-database-indicator">
+            <Database size={15} />
+            <span>Local database</span>
           </div>
-          <p>Brother Hood Movie Center</p>
-          <p className="version">Management System · v1.0</p>
+          <p>Business records stay on this computer.</p>
+          <p className="version">Works offline · Internet Sync is optional</p>
         </div>
       </aside>
 
@@ -463,50 +500,109 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           </div>
 
           <div className="topbar-actions">
-            <div className="offline-label">
-              <span className="status-dot" />
-              OFFLINE
+            <div
+              className="local-data-label"
+              title="Business records are stored in this computer's local database. Internet Sync is separate."
+            >
+              <Database size={14} />
+              <span>LOCAL DATA</span>
             </div>
 
-            <button className="icon-button" aria-label="Search">
+            <button className="icon-button" aria-label="Search" title="Search pages" onClick={() => { setSearchQuery(''); setSearchOpen(true) }}>
               <Search size={19} />
             </button>
 
-            <button className="icon-button" aria-label="Notifications">
+            <button
+              className="icon-button"
+              aria-label="Notifications"
+              title="Business alerts"
+              onClick={() => {
+                if (session.role === 'admin') {
+                  setSettingsSection('Notifications')
+                  setActivePage('Settings')
+                } else {
+                  setSettingsSection(undefined)
+                  setActivePage('Unpaid Bills')
+                }
+              }}
+            >
               <Bell size={19} />
             </button>
 
-            <div className="profile">
-              <div className="profile-avatar">BH</div>
+            <button className="profile profile-logout" onClick={onLogout} title="Sign out" aria-label="Sign out">
+              <div className="profile-avatar">{session.username.slice(0, 2).toUpperCase()}</div>
               <div className="profile-info">
-                <strong>Administrator</strong>
-                <span>System Admin</span>
+                <strong>{session.username}</strong>
+                <span>{session.role.charAt(0).toUpperCase() + session.role.slice(1)}</span>
               </div>
-              <ChevronDown size={16} />
-            </div>
+              <span className="profile-signout">Sign out</span>
+            </button>
           </div>
         </header>
 
+        {searchOpen && (
+          <div className="dashboard-search-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSearchOpen(false) }}>
+            <section className="dashboard-search-dialog" role="dialog" aria-modal="true" aria-label="Search pages">
+              <div className="dashboard-search-input-wrap">
+                <Search size={18} />
+                <input
+                  autoFocus
+                  type="search"
+                  placeholder="Search pages..."
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Escape') setSearchOpen(false) }}
+                />
+                <button type="button" onClick={() => setSearchOpen(false)} aria-label="Close search">Esc</button>
+              </div>
+              <div className="dashboard-search-results">
+                {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((item) => (
+                  <button key={item.name} type="button" onClick={() => {
+                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : item.name === 'Internet Sync' ? 'Internet Sync' : item.name === 'Settings' ? 'General Settings' : undefined)
+                    setActivePage(item.name === 'Backup & Restore' || item.name === 'Internet Sync' ? 'Settings' : item.name)
+                    setSearchOpen(false)
+                  }}>
+                    <span>{item.name}</span>
+                    <span>Open</span>
+                  </button>
+                ))}
+                {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && <p>No matching pages found.</p>}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {session.role !== 'cashier' && <OrderAcceptanceNotifications />}
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
-          {activePage === 'Daily Accounting' ? (
+          {activePage === 'Orders' ? (
+            <OrdersPage />
+          ) : activePage === 'Year Management' ? (
+            <YearManagement />
+          ) : activePage === 'Daily Accounting' ? (
             <DailyAccounting onSaved={() => setRefreshKey((previous) => previous + 1)} />
           ) : activePage === 'Monthly Accounting' ? (
             <MonthlyAccounting />
           ) : activePage === 'Income Management' ? (
-            <IncomeManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
+            <IncomeManagement onSaved={() => setRefreshKey((previous) => previous + 1)} canDelete={session.role !== 'cashier'} />
           ) : activePage === 'Expense Management' ? (
-            <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} />
+            <ExpenseManagement onSaved={() => setRefreshKey((previous) => previous + 1)} canDelete={session.role !== 'cashier'} />
+          ) : activePage === 'Unpaid Bills' ? (
+            <UnpaidBills />
           ) : activePage === 'Reports' ? (
             <Reports />
           ) : activePage === 'Excel Import / Export' ? (
             <ExcelImportExport
               onImported={() => setRefreshKey((previous) => previous + 1)}
             />
+          ) : activePage === 'User Management' ? (
+            <UserManagement />
           ) : activePage === 'Settings' ? (
-            <SettingsPage 
+            <SettingsPage
               theme={theme}
               onThemeChange={setTheme}
+              initialSection={settingsSection}
+              onSectionChange={setSettingsSection}
             />
           ) : isDashboard ? (
             <>
@@ -708,13 +804,11 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       <h3>Financial Performance</h3>
                       <p>Income and expenses overview</p>
                     </div>
-                    <button className="period-button">
-  {dateFrom.year === dateTo.year &&
-  dateFrom.month === dateTo.month
+                    <div className="period-button" aria-label="Selected chart period">
+  {dateFrom.year === dateTo.year && dateFrom.month === dateTo.month
     ? `${ethiopianMonths[dateFrom.month - 1]} ${dateFrom.year}`
     : 'Selected Period'}
-  <ChevronDown size={15} />
-</button>
+</div>
                   </div>
 
                   <div className="chart-placeholder">
@@ -780,7 +874,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       <h3>Recent Activity</h3>
                       <p>Latest business transactions</p>
                     </div>
-                    <button className="more-button">•••</button>
+
                   </div>
 
                   {recentActivity.length === 0 ? (
@@ -905,9 +999,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                     <strong>ETB (Br)</strong>
                   </div>
                   <div className="system-row">
-                    <span>Connection</span>
+                    <span>Storage mode</span>
                     <strong className="local-status">
-                      <i className="status-dot" /> Offline Ready
+                      <i className="status-dot" /> Local-first · offline capable
                     </strong>
                   </div>
                 </div>

@@ -17,15 +17,31 @@ import { syncInboxFingerprintMigration } from '../src/main/database/migrations/0
 import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
 import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
 import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
+import { manualOrdersMigration } from '../src/main/database/migrations/013_manual_orders.ts'
+import { syncPeerDeliveryMigration } from '../src/main/database/migrations/015_sync_peer_delivery.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
+import { acknowledgeSyncDelivery, claimNextSyncDelivery, failSyncDelivery, markSyncPeerBootstrapReady } from '../src/main/database/sync-delivery.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
 import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { createSyncBootstrapEncryptionKey, decryptSyncBootstrapPackage, encryptSyncBootstrapPackage } from '../src/main/database/sync-bootstrap-package.ts'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity } from '../src/main/database/sync-device-identity.ts'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { activateDeviceCredential, registerDeviceCredential, revokeDevice } from '../src/main/database/sync-device-credentials.ts'
+import { approvePairedDevice, registerAuthenticatedPairingPeer } from '../src/main/database/sync-pairing-approval.ts'
 import { ensureLocalDeviceSigningKey, signLocalDeviceMessage, verifyDeviceMessage, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 import { createPairingIdentityProof, verifyPairingIdentityProof, verifyRegisteredPairingIdentityProof } from '../src/main/database/sync-pairing-identity.ts'
+import {
+  createAuthenticatedSyncPairingOffer,
+  createAuthenticatedSyncPairingResponse,
+  acceptAuthenticatedSyncPairingResponse,
+  verifyAuthenticatedSyncPairingConfirmation,
+  completeAuthenticatedSyncPairing,
+} from '../src/main/database/sync-pairing-authenticated.ts'
+import { SyncPairingSessionManager } from '../src/main/database/sync-pairing-session.ts'
+import { getApprovedBootstrapPairingSecret } from '../src/main/database/sync-bootstrap-pairing-secret.ts'
+import { provisionLanPeerTransportKeys, getLanPeerTransportKeys } from '../src/main/database/sync-lan-key-storage.ts'
+import { LanKeyExchangeSessionManager } from '../src/main/database/sync-lan-key-exchange-session.ts'
+
 import {
   acceptSyncPairingResponse,
   completeSyncPairing,
@@ -39,7 +55,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1500,6 +1516,56 @@ test('device credential registry rejects non-Ed25519 keys and duplicate active c
   }
 })
 
+test('paired-device registration and approval require an active administrator and reject altered identities', () => {
+  const db = createDatabase()
+  try {
+    const staff = Number(db.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncstaff', 'test-hash', 'staff', 'cashier', 1)"
+    ).run().lastInsertRowid)
+    const admin = Number(db.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncadmin2', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const peerId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const pair = generateKeyPairSync('ed25519')
+    const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    const fingerprint = createHash('sha256').update(Buffer.from(publicKeyDerBase64, 'base64')).digest('hex')
+    const identity = {
+      deviceId: peerId,
+      publicKeyDerBase64,
+      keyFingerprint: fingerprint,
+      pendingApprovalRequired: true as const
+    }
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, identity, 'Peer computer', staff),
+      /Only an active administrator/
+    )
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, { ...identity, keyFingerprint: '0'.repeat(64) }, 'Peer computer', admin),
+      /fingerprint does not match/
+    )
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(peerId) as { count: number }).count, 0)
+
+    const pending = registerAuthenticatedPairingPeer(db, identity, 'Peer computer', admin)
+    assert.throws(() => approvePairedDevice(db, pending.credentialId, staff), /Only an active administrator/)
+    db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(admin)
+    assert.throws(() => approvePairedDevice(db, pending.credentialId, admin), /Only an active administrator/)
+    assert.equal((db.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'pending')
+    assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
+
+    db.prepare('UPDATE users SET is_active = 1 WHERE id = ?').run(admin)
+    const bootstrapPeerId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Bootstrap source', 'bootstrap_pending')").run(bootstrapPeerId)
+    const bootstrapIdentity = { ...identity, deviceId: bootstrapPeerId }
+    assert.throws(
+      () => registerAuthenticatedPairingPeer(db, bootstrapIdentity, 'Bootstrap source', admin),
+      /already registered/
+    )
+    assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(bootstrapPeerId) as { status: string }).status, 'bootstrap_pending')
+  } finally {
+    db.close()
+  }
+})
+
 test('device revocation disables the peer and permanently revokes its credentials', () => {
   const db = createDatabase()
   try {
@@ -1610,6 +1676,229 @@ test('local signing key setup rejects weak storage backends and tampered key fil
 })
 
 
+
+test('pairing identity proofs bind the device, stage and exact transcript', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-identity-'))
+  try {
+    const storage = createMockSecureStorage()
+    const identity = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'source'))
+    const transcript = Buffer.from(JSON.stringify([
+      'BMC-SYNC-PAIRING', 1, 'offer-123', identity.deviceId,
+      'source-device', 'receiver-nonce', 'source-nonce'
+    ]), 'utf8')
+    const proof = await createPairingIdentityProof(
+      db, storage, join(directory, 'source'), 'response', transcript
+    )
+
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript, identity.deviceId),
+      true
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'offer', transcript, identity.deviceId),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', Buffer.from('altered transcript'), identity.deviceId),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+      false
+    )
+    assert.equal(
+      verifyPairingIdentityProof(proof, 'response', transcript, undefined as unknown as string),
+      false
+    )
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('registered pairing identity proofs require an active matching credential', async () => {
+  const sourceDb = createDatabase()
+  const receiverDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-trusted-pairing-identity-'))
+  try {
+    const storage = createMockSecureStorage()
+    const identity = await ensureLocalDeviceSigningKey(sourceDb, storage, join(directory, 'source'))
+    const transcript = Buffer.from('complete pairing transcript', 'utf8')
+    const proof = await createPairingIdentityProof(
+      sourceDb, storage, join(directory, 'source'), 'confirmation', transcript
+    )
+
+    receiverDb.prepare(
+      "INSERT INTO devices(id, device_name, status) VALUES (?, 'New Peer', 'active')"
+    ).run(identity.deviceId)
+    const credential = registerDeviceCredential(
+      receiverDb, identity.deviceId, identity.publicKeyDerBase64
+    )
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      false
+    )
+
+    activateDeviceCredential(receiverDb, credential.credentialId)
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      true
+    )
+    revokeDevice(receiverDb, identity.deviceId, 'Pairing trust revoked')
+    assert.equal(
+      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'confirmation', transcript),
+      false
+    )
+  } finally {
+    sourceDb.close()
+    receiverDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+
+test('authenticated pairing binds all four handshake stages to permanent device identities', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId
+    )
+    const accepted = await acceptAuthenticatedSyncPairingResponse(
+      receiverDb, storage, receiverDirectory, offered.state, responded.response
+    )
+    const acknowledged = await verifyAuthenticatedSyncPairingConfirmation(
+      sourceDb, storage, sourceDirectory, responded.state, accepted.confirmation
+    )
+    const completed = completeAuthenticatedSyncPairing(
+      accepted.state, acknowledged.acknowledgement
+    )
+
+    assert.deepEqual(completed.sessionKey, acknowledged.sessionKey)
+    assert.equal(completed.peerIdentity.deviceId, sourceIdentity.deviceId)
+    assert.equal(completed.peerIdentity.keyFingerprint, sourceIdentity.keyFingerprint)
+    assert.equal(completed.peerIdentity.pendingApprovalRequired, true)
+    assert.equal(responded.state.peerIdentity.deviceId, receiverIdentity.deviceId)
+    assert.equal(responded.state.peerIdentity.pendingApprovalRequired, true)
+    assert.equal((receiverDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { count: number }).count, 0)
+    assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+
+    const admin = Number(receiverDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('syncadmin', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const pending = registerAuthenticatedPairingPeer(
+      receiverDb, completed.peerIdentity, 'Office Laptop', admin, '2026-12-23T12:00:00.000Z'
+    )
+    assert.equal(pending.status, 'pending')
+    assert.equal((receiverDb.prepare('SELECT status FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { status: string }).status, 'pending_approval')
+    assert.equal((receiverDb.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'pending')
+    assert.equal((receiverDb.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(sourceIdentity.deviceId) as { sync_status: string }).sync_status, 'pending_approval')
+
+    approvePairedDevice(receiverDb, pending.credentialId, admin, '2026-12-23T12:01:00.000Z')
+    assert.equal((receiverDb.prepare('SELECT status FROM devices WHERE id = ?').get(sourceIdentity.deviceId) as { status: string }).status, 'active')
+    assert.equal((receiverDb.prepare('SELECT status FROM device_credentials WHERE credential_id = ?').get(pending.credentialId) as { status: string }).status, 'active')
+    assert.equal((receiverDb.prepare('SELECT COUNT(*) AS count FROM audit_logs WHERE user_id = ? AND action IN (\'pairing-pending-approval\', \'pairing-approved\')').get(admin) as { count: number }).count, 2)
+    completed.sessionKey.fill(0)
+    acknowledged.sessionKey.fill(0)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('authenticated pairing rejects an altered identity proof without releasing a session key', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-tamper-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId
+    )
+    const altered = {
+      ...responded.response,
+      identityProof: {
+        ...responded.response.identityProof,
+        transcriptSha256: '0'.repeat(64)
+      }
+    }
+    await assert.rejects(
+      () => acceptAuthenticatedSyncPairingResponse(
+        receiverDb, storage, receiverDirectory, offered.state, altered
+      ),
+      /identity proof is invalid/
+    )
+    assert.equal(responded.state.responseState.consumed, false)
+    responded.state.responseState.sessionKey.fill(0)
+    responded.state.responseState.proofKey.fill(0)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+
+test('authenticated pairing expires and clears the handshake before releasing a session key', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-authenticated-pairing-expiry-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const now = 1_800_000_000_000
+    const offered = await createAuthenticatedSyncPairingOffer(
+      receiverDb, storage, receiverDirectory, receiverIdentity.deviceId, now, 30_000
+    )
+    const responded = await createAuthenticatedSyncPairingResponse(
+      sourceDb, storage, sourceDirectory, offered.offer, offered.pairingCode,
+      sourceIdentity.deviceId, now
+    )
+    const accepted = await acceptAuthenticatedSyncPairingResponse(
+      receiverDb, storage, receiverDirectory, offered.state, responded.response, now
+    )
+    await assert.rejects(
+      () => verifyAuthenticatedSyncPairingConfirmation(
+        sourceDb, storage, sourceDirectory, responded.state, accepted.confirmation, now + 30_001
+      ),
+      /expired/
+    )
+    assert.equal(responded.state.responseState.consumed, true)
+    assert.equal(responded.state.responseState.sessionKey.every((byte) => byte === 0), true)
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
 test('device signatures verify on another database and fail after tampering or revocation', async () => {
   const sourceDb = createDatabase()
   const receiverDb = createDatabase()
@@ -1659,64 +1948,517 @@ test('device signatures verify on another database and fail after tampering or r
 })
 
 
-test('pairing identity proofs bind stage and transcript to a long-term device key', async () => {
-  const sourceDb = createDatabase()
+test('pairing session managers complete a two-computer exchange and register both peers as pending', async () => {
   const receiverDb = createDatabase()
-  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-identity-'))
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-session-'))
   try {
     const storage = createMockSecureStorage()
-    const sourceIdentity = await ensureLocalDeviceSigningKey(
-      sourceDb, storage, join(directory, 'source')
-    )
-    const transcript = Buffer.from(
-      JSON.stringify(['BMC-SYNC-PAIRING-V2', 'offer-id', 'receiver-id', 'ephemeral-key']),
-      'utf8'
-    )
-    const proof = await createPairingIdentityProof(
-      sourceDb, storage, join(directory, 'source'), 'response', transcript
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const receiverAdmin = Number(receiverDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairreceiver', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const sourceAdmin = Number(sourceDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairsource', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const now = 1_800_000_000_000
+    const receiver = new SyncPairingSessionManager(receiverDb, storage, receiverDirectory)
+    const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
+
+    const offered = await receiver.createOffer(now)
+    assert.equal(offered.localDeviceId, receiverIdentity.deviceId)
+    assert.equal(JSON.stringify(offered.offer).includes(offered.pairingCode), false)
+
+    const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
+    assert.equal(responded.peer.deviceId, receiverIdentity.deviceId)
+    assert.equal(responded.peer.keyFingerprint, receiverIdentity.keyFingerprint)
+
+    const offerId = offered.offer.offer.offerId
+    const accepted = await receiver.acceptResponse(offerId, responded.response, now)
+    assert.equal(accepted.peer.deviceId, sourceIdentity.deviceId)
+    assert.equal(accepted.peer.keyFingerprint, sourceIdentity.keyFingerprint)
+    const receiverConfirmation = receiver.confirmResponseFingerprint(
+      offerId, sourceIdentity.keyFingerprint, now
     )
 
-    assert.equal(proof.deviceId, sourceIdentity.deviceId)
-    assert.equal(proof.keyFingerprint, sourceIdentity.keyFingerprint)
-    assert.equal('privateKey' in proof, false)
-    assert.equal(
-      verifyPairingIdentityProof(proof, 'response', transcript, sourceIdentity.deviceId),
-      true
+    const acknowledged = await source.verifyConfirmation(
+      offerId, receiverConfirmation, 'Receiver computer',
+      receiverIdentity.keyFingerprint, sourceAdmin, now
     )
-    assert.equal(verifyPairingIdentityProof(proof, 'offer', transcript), false)
-    assert.equal(
-      verifyPairingIdentityProof(
-        proof, 'response', Buffer.from('different pairing transcript'), sourceIdentity.deviceId
-      ),
-      false
+    assert.equal(acknowledged.registration.deviceId, receiverIdentity.deviceId)
+    assert.equal(acknowledged.registration.status, 'pending')
+    assert.equal(acknowledged.registration.approvalRequired, true)
+
+    const receiverRegistration = await receiver.completeAcknowledgement(
+      offerId, acknowledged.acknowledgement, 'Source computer',
+      sourceIdentity.keyFingerprint, receiverAdmin, now
     )
-    assert.equal(
-      verifyPairingIdentityProof(proof, 'response', transcript, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
-      false
+    assert.equal(receiverRegistration.deviceId, sourceIdentity.deviceId)
+    assert.equal(receiverRegistration.status, 'pending')
+
+    for (const [db, peerId] of [
+      [receiverDb, sourceIdentity.deviceId],
+      [sourceDb, receiverIdentity.deviceId]
+    ] as const) {
+      assert.equal((db.prepare('SELECT status FROM devices WHERE id = ?').get(peerId) as { status: string }).status, 'pending_approval')
+      assert.equal((db.prepare('SELECT status FROM device_credentials WHERE device_id = ?').get(peerId) as { status: string }).status, 'pending')
+      assert.equal((db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(peerId) as { sync_status: string }).sync_status, 'pending_approval')
+    }
+
+    await assert.rejects(
+      () => getApprovedBootstrapPairingSecret(receiverDb, storage, sourceIdentity.deviceId),
+      /until this peer is approved/
+    )
+    await assert.rejects(
+      () => getApprovedBootstrapPairingSecret(sourceDb, storage, receiverIdentity.deviceId),
+      /until this peer is approved/
     )
 
-    receiverDb.prepare(
-      "INSERT INTO devices(id, device_name, status) VALUES (?, 'New Pairing Device', 'active')"
-    ).run(sourceIdentity.deviceId)
-    const registered = registerDeviceCredential(
-      receiverDb, sourceIdentity.deviceId, proof.publicKeyDerBase64
-    )
-    activateDeviceCredential(receiverDb, registered.credentialId)
-    assert.equal(
-      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'response', transcript),
-      true
-    )
-    revokeDevice(receiverDb, sourceIdentity.deviceId, 'Pairing trust withdrawn')
-    assert.equal(
-      verifyRegisteredPairingIdentityProof(receiverDb, proof, 'response', transcript),
-      false
-    )
-
-    const alteredProof = { ...proof, keyFingerprint: '0'.repeat(64) }
-    assert.equal(verifyPairingIdentityProof(alteredProof, 'response', transcript), false)
+    approvePairedDevice(receiverDb, receiverRegistration.credentialId, receiverAdmin)
+    approvePairedDevice(sourceDb, acknowledged.registration.credentialId, sourceAdmin)
+    const receiverSecret = await getApprovedBootstrapPairingSecret(receiverDb, storage, sourceIdentity.deviceId)
+    const sourceSecret = await getApprovedBootstrapPairingSecret(sourceDb, storage, receiverIdentity.deviceId)
+    try {
+      assert.equal(receiverSecret.length, 32)
+      assert.deepEqual(receiverSecret, sourceSecret)
+    } finally {
+      receiverSecret.fill(0)
+      sourceSecret.fill(0)
+    }
   } finally {
-    sourceDb.close()
     receiverDb.close()
+    sourceDb.close()
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('pairing session manager requires an exact out-of-band fingerprint confirmation', async () => {
+  const receiverDb = createDatabase()
+  const sourceDb = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-pairing-fingerprint-'))
+  try {
+    const storage = createMockSecureStorage()
+    const receiverDirectory = join(directory, 'receiver')
+    const sourceDirectory = join(directory, 'source')
+    const receiverIdentity = await ensureLocalDeviceSigningKey(receiverDb, storage, receiverDirectory)
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, storage, sourceDirectory)
+    const sourceAdmin = Number(sourceDb.prepare(
+      "INSERT INTO users(username, password_hash, role, app_role, is_active) VALUES ('pairadmin', 'test-hash', 'admin', 'admin', 1)"
+    ).run().lastInsertRowid)
+    const now = 1_800_000_000_000
+    const receiver = new SyncPairingSessionManager(receiverDb, storage, receiverDirectory)
+    const source = new SyncPairingSessionManager(sourceDb, storage, sourceDirectory)
+    const offered = await receiver.createOffer(now)
+    const responded = await source.createResponse(offered.offer, offered.pairingCode, now)
+    await receiver.acceptResponse(offered.offer.offer.offerId, responded.response, now)
+    await assert.rejects(
+      () => receiver.completeAcknowledgement(offered.offer.offer.offerId, {} as never, 'Source computer', sourceIdentity.keyFingerprint, 0, now),
+      /Verify the peer fingerprint/
+    )
+    assert.throws(
+      () => receiver.confirmResponseFingerprint(offered.offer.offer.offerId, '0'.repeat(64), now),
+      /fingerprint was not confirmed/
+    )
+    const receiverConfirmation = receiver.confirmResponseFingerprint(
+      offered.offer.offer.offerId, sourceIdentity.keyFingerprint, now
+    )
+
+    await assert.rejects(
+      () => source.verifyConfirmation(
+        offered.offer.offer.offerId, receiverConfirmation, 'Receiver computer',
+        '0'.repeat(64), sourceAdmin, now
+      ),
+      /fingerprint was not confirmed/
+    )
+    assert.equal((sourceDb.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(receiverIdentity.deviceId) as { count: number }).count, 0)
+    const retried = await source.verifyConfirmation(
+      offered.offer.offer.offerId, receiverConfirmation, 'Receiver computer',
+      receiverIdentity.keyFingerprint, sourceAdmin, now
+    )
+    assert.equal(retried.registration.deviceId, receiverIdentity.deviceId)
+    assert.equal(retried.registration.status, 'pending')
+  } finally {
+    receiverDb.close()
+    sourceDb.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('LAN peer transport keys are OS-encrypted, directional, and unavailable after peer revocation', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-key-vault-'))
+  try {
+    const storage = createMockSecureStorage()
+    const local = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'local'))
+    const peerPair = generateKeyPairSync('ed25519')
+    const peerId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved peer', 'active')").run(peerId)
+    db.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(peerId)
+    const peerCredential = registerDeviceCredential(
+      db, peerId, peerPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    )
+    activateDeviceCredential(db, peerCredential.credentialId)
+
+    const sharedSecret = Buffer.alloc(32, 0x5a)
+    try {
+      const provisioned = await provisionLanPeerTransportKeys(
+        db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, sharedSecret
+      )
+      assert.equal(provisioned.peerDeviceId, peerId)
+      const file = readFileSync(join(directory, 'local', 'lan-transport-keys.json'), 'utf8')
+      assert.equal(file.includes(sharedSecret.toString('base64')), false)
+      const loaded = await getLanPeerTransportKeys(db, storage, join(directory, 'local'), peerId)
+      assert.equal(loaded.keyId, provisioned.keyId)
+      assert.equal(loaded.localDeviceId, local.deviceId)
+      assert.equal(loaded.peerCredentialId, peerCredential.credentialId)
+      assert.equal(loaded.peerFingerprint, peerCredential.keyFingerprint)
+      assert.equal(loaded.outgoingKey.length, 32)
+      assert.equal(loaded.incomingKey.length, 32)
+      assert.notDeepEqual(loaded.outgoingKey, loaded.incomingKey)
+      loaded.outgoingKey.fill(0)
+      loaded.incomingKey.fill(0)
+
+      revokeDevice(db, peerId, 'test revocation')
+      await assert.rejects(
+        () => getLanPeerTransportKeys(db, storage, join(directory, 'local'), peerId),
+        /approved, active device/
+      )
+    } finally {
+      sharedSecret.fill(0)
+    }
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('LAN transport key provisioning rejects pending peers and recovery-review states', async () => {
+  const db = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-key-gate-'))
+  try {
+    const storage = createMockSecureStorage()
+    const local = await ensureLocalDeviceSigningKey(db, storage, join(directory, 'local'))
+    const peerPair = generateKeyPairSync('ed25519')
+    const peerId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Pending peer', 'pending_approval')").run(peerId)
+    db.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'pending_approval')").run(peerId)
+    const peerCredential = registerDeviceCredential(
+      db, peerId, peerPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    )
+    const secret = Buffer.alloc(32, 0x33)
+    try {
+      await assert.rejects(
+        () => provisionLanPeerTransportKeys(
+          db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, secret
+        ),
+        /approved, active device/
+      )
+      db.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(peerId)
+      db.prepare("UPDATE device_credentials SET status = 'active', activated_at = CURRENT_TIMESTAMP WHERE credential_id = ?").run(peerCredential.credentialId)
+      db.prepare("UPDATE sync_state SET sync_status = 'recovery_required' WHERE device_id = ?").run(peerId)
+      await assert.rejects(
+        () => provisionLanPeerTransportKeys(
+          db, storage, join(directory, 'local'), peerId, peerCredential.credentialId, secret
+        ),
+        /approved, active device/
+      )
+      assert.ok(local.deviceId)
+    } finally {
+      secret.fill(0)
+    }
+  } finally {
+    db.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('approved devices exchange and store matching LAN transport keys without exposing the secret', async () => {
+  const dbA = createDatabase()
+  const dbB = createDatabase()
+  const directory = mkdtempSync(join(tmpdir(), 'bmc-lan-exchange-session-'))
+  try {
+    const storageA = createMockSecureStorage()
+    const storageB = createMockSecureStorage()
+    const pathA = join(directory, 'device-a')
+    const pathB = join(directory, 'device-b')
+    const localA = await ensureLocalDeviceSigningKey(dbA, storageA, pathA)
+    const localB = await ensureLocalDeviceSigningKey(dbB, storageB, pathB)
+
+    dbA.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Device B', 'active')").run(localB.deviceId)
+    dbB.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Device A', 'active')").run(localA.deviceId)
+    dbA.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localB.deviceId)
+    dbB.prepare("INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')").run(localA.deviceId)
+    const peerA = registerDeviceCredential(dbB, localA.deviceId, localA.publicKeyDerBase64)
+    const peerB = registerDeviceCredential(dbA, localB.deviceId, localB.publicKeyDerBase64)
+    activateDeviceCredential(dbA, peerB.credentialId)
+    activateDeviceCredential(dbB, peerA.credentialId)
+    dbA.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localB.deviceId)
+    dbB.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(localA.deviceId)
+
+    const managerA = new LanKeyExchangeSessionManager(dbA, storageA, pathA)
+    const managerB = new LanKeyExchangeSessionManager(dbB, storageB, pathB)
+
+    const offered = await managerA.createOffer()
+    const responded = await managerB.createResponse(offered.offer)
+    const confirmed = await managerA.acceptResponse(
+      offered.offer.exchangeId, responded.response
+    )
+    const completed = await managerB.completeResponse(
+      offered.offer.exchangeId, confirmed.confirmation
+    )
+    const storedA = await managerA.verifyAcknowledgement(
+      offered.offer.exchangeId, completed.acknowledgement
+    )
+
+    assert.equal(completed.stored.success, true)
+    assert.equal(storedA.success, true)
+    assert.equal(completed.stored.peerDeviceId, localA.deviceId)
+    assert.equal(storedA.peerDeviceId, localB.deviceId)
+
+    const keysA = await getLanPeerTransportKeys(dbA, storageA, pathA, localB.deviceId)
+    const keysB = await getLanPeerTransportKeys(dbB, storageB, pathB, localA.deviceId)
+    assert.deepEqual(keysA.outgoingKey, keysB.incomingKey)
+    assert.deepEqual(keysA.incomingKey, keysB.outgoingKey)
+    assert.notDeepEqual(keysA.outgoingKey, keysA.incomingKey)
+    keysA.outgoingKey.fill(0)
+    keysA.incomingKey.fill(0)
+    keysB.outgoingKey.fill(0)
+    keysB.incomingKey.fill(0)
+  } finally {
+    dbA.close()
+    dbB.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('manual orders require valid customer details and record acceptance identity', () => {
+  const db = createDatabase()
+  try {
+    const admin = db.prepare(
+      "INSERT INTO users (username, password_hash, role) VALUES ('orders-admin', 'test-hash', 'admin')"
+    ).run()
+    const adminId = Number(admin.lastInsertRowid)
+
+    const inserted = db.prepare(`
+      INSERT INTO orders (customer_name, item_description, quantity, created_by)
+      VALUES ('Customer One', 'Movie download', 2, ?)
+    `).run(adminId)
+    const orderId = Number(inserted.lastInsertRowid)
+    const pending = db.prepare('SELECT status, accepted_by, accepted_at FROM orders WHERE id = ?').get(orderId) as {
+      status: string; accepted_by: number | null; accepted_at: string | null
+    }
+    assert.equal(pending.status, 'pending')
+    assert.equal(pending.accepted_by, null)
+    assert.equal(pending.accepted_at, null)
+
+    assert.throws(() => db.prepare(`
+      INSERT INTO orders (customer_name, item_description, quantity, created_by)
+      VALUES ('Invalid quantity', 'Test', 0, ?)
+    `).run(adminId))
+
+    assert.throws(() => db.prepare(`
+      UPDATE orders SET status = 'accepted' WHERE id = ?
+    `).run(orderId))
+
+    db.prepare(`
+      UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'pending'
+    `).run(adminId, orderId)
+    const accepted = db.prepare('SELECT status, accepted_by, accepted_at FROM orders WHERE id = ?').get(orderId) as {
+      status: string; accepted_by: number | null; accepted_at: string | null
+    }
+    assert.equal(accepted.status, 'accepted')
+    assert.equal(accepted.accepted_by, adminId)
+    assert.ok(accepted.accepted_at)
+  } finally {
+    db.close()
+  }
+})
+
+
+test('outgoing sync delivery waits for approved bootstrap, retries safely, and acknowledges in sequence', () => {
+  const db = createDatabase()
+  try {
+    const peerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    registerSyncPeer(db, peerId)
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 1)').run()
+    const queued = db.prepare("SELECT id, device_sequence FROM sync_queue WHERE entity_type = 'business_day'").get() as { id: string; device_sequence: number }
+
+    assert.throws(
+      () => claimNextSyncDelivery(db, peerId),
+      /approved initial bootstrap/
+    )
+    markSyncPeerBootstrapReady(db, peerId, 0)
+
+    const now = new Date()
+    const first = claimNextSyncDelivery(db, peerId, { now })
+    assert.ok(first)
+    assert.equal(first.changeId, queued.id)
+    assert.equal(first.deviceSequence, 1)
+    assert.equal(first.entityType, 'business_day')
+    assert.equal(first.payload.ethiopianYear, 2022)
+
+    assert.equal(failSyncDelivery(db, peerId, first.changeId, 'temporary network failure', { now, retryDelayMs: 1000 }), 1000)
+    assert.equal(claimNextSyncDelivery(db, peerId, { now }), null)
+
+    const retried = claimNextSyncDelivery(db, peerId, { now: new Date(now.getTime() + 1001) })
+    assert.ok(retried)
+    assert.equal(retried.changeId, first.changeId)
+    const attempts = db.prepare(
+      'SELECT attempt_count FROM sync_deliveries WHERE peer_device_id = ? AND change_id = ?'
+    ).get(peerId, first.changeId) as { attempt_count: number }
+    assert.equal(attempts.attempt_count, 2)
+
+    acknowledgeSyncDelivery(db, peerId, retried.changeId)
+    acknowledgeSyncDelivery(db, peerId, retried.changeId)
+    assert.equal(claimNextSyncDelivery(db, peerId, { now: new Date(now.getTime() + 2000) }), null)
+    const delivery = db.prepare(
+      'SELECT delivery_status FROM sync_deliveries WHERE peer_device_id = ? AND change_id = ?'
+    ).get(peerId, first.changeId) as { delivery_status: string }
+    const queue = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(first.changeId) as { sync_status: string }
+    assert.equal(delivery.delivery_status, 'acknowledged')
+    assert.equal(queue.sync_status, 'synced')
+  } finally {
+    db.close()
+  }
+})
+
+test('outgoing sync delivery respects bootstrap baselines and waits for every ready peer', () => {
+  const db = createDatabase()
+  try {
+    const peerA = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const peerB = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    registerSyncPeer(db, peerA)
+    registerSyncPeer(db, peerB)
+
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 1)').run()
+    const baselineEvent = db.prepare("SELECT id FROM sync_queue WHERE entity_type = 'business_day'").get() as { id: string }
+    markSyncPeerBootstrapReady(db, peerA, 1)
+    markSyncPeerBootstrapReady(db, peerB, 1)
+
+    db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2022, 1, 2)').run()
+    const laterEvent = db.prepare("SELECT id, device_sequence FROM sync_queue WHERE entity_type = 'business_day' ORDER BY device_sequence DESC LIMIT 1").get() as { id: string; device_sequence: number }
+    const now = new Date()
+
+    const firstA = claimNextSyncDelivery(db, peerA, { now })
+    assert.ok(firstA)
+    assert.equal(firstA.changeId, laterEvent.id)
+    assert.equal(firstA.deviceSequence, 2)
+    acknowledgeSyncDelivery(db, peerA, firstA.changeId)
+
+    const afterA = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(laterEvent.id) as { sync_status: string }
+    assert.equal(afterA.sync_status, 'pending')
+
+    const firstB = claimNextSyncDelivery(db, peerB, { now })
+    assert.ok(firstB)
+    assert.equal(firstB.changeId, laterEvent.id)
+    acknowledgeSyncDelivery(db, peerB, firstB.changeId)
+
+    const afterBoth = db.prepare('SELECT sync_status FROM sync_queue WHERE id = ?').get(laterEvent.id) as { sync_status: string }
+    assert.equal(afterBoth.sync_status, 'synced')
+    const skipped = db.prepare('SELECT COUNT(*) AS count FROM sync_deliveries WHERE change_id = ?').get(baselineEvent.id) as { count: number }
+    assert.equal(skipped.count, 0)
+  } finally {
+    db.close()
+  }
+})
+
+
+test('bootstrap snapshot imports atomically into an empty receiver and preserves its local identity', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    const sourceIdentity = captureLocalSyncIdentity(source)
+    const receiverIdentity = captureLocalSyncIdentity(receiver)
+    const snapshot = createSyncBootstrapSnapshot(source)
+    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+
+    assert.equal(result.snapshotId, snapshot.snapshotId)
+    assert.equal(result.businessDays, 0)
+    assert.equal(result.transactions, 0)
+    assert.equal(result.expenses, 0)
+    assert.equal(result.payments, 0)
+    assert.equal(result.tombstones, 0)
+    assert.deepEqual(captureLocalSyncIdentity(receiver), receiverIdentity)
+    assert.notDeepEqual(sourceIdentity, receiverIdentity)
+    assert.equal((receiver.prepare(
+      "SELECT COUNT(*) AS count FROM sync_queue"
+    ).get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare(
+      "SELECT sync_status FROM sync_state WHERE device_id = ?"
+    ).get(receiverIdentity.deviceId) as { sync_status: string }).sync_status, 'bootstrap_review_required')
+    assert.throws(() => importSyncBootstrapSnapshot(receiver, snapshot), /no business history/)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('bootstrap import preserves an already paired and approved source device', () => {
+  const source = createDatabase()
+  const receiver = createDatabase()
+  try {
+    const snapshot = createSyncBootstrapSnapshot(source)
+    receiver.prepare(
+      "INSERT INTO devices(id, device_name, status) VALUES (?, 'Paired source computer', 'active')"
+    ).run(snapshot.sourceDeviceId)
+    receiver.prepare(
+      "INSERT INTO sync_state(device_id, sync_status) VALUES (?, 'idle')"
+    ).run(snapshot.sourceDeviceId)
+    const publicKey = generateKeyPairSync('ed25519').publicKey
+      .export({ type: 'spki', format: 'der' }).toString('base64')
+    const credential = registerDeviceCredential(receiver, snapshot.sourceDeviceId, publicKey)
+    activateDeviceCredential(receiver, credential.credentialId)
+
+    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+
+    assert.equal(result.snapshotId, snapshot.snapshotId)
+    const peer = receiver.prepare(
+      'SELECT device_name, status FROM devices WHERE id = ?'
+    ).get(snapshot.sourceDeviceId) as { device_name: string; status: string }
+    assert.deepEqual(peer, { device_name: 'Paired source computer', status: 'active' })
+    assert.equal((receiver.prepare(
+      'SELECT status FROM device_credentials WHERE credential_id = ?'
+    ).get(credential.credentialId) as { status: string }).status, 'active')
+    const syncState = receiver.prepare(
+      'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+    ).get(snapshot.sourceDeviceId) as { last_server_sequence: number; sync_status: string }
+    assert.equal(syncState.last_server_sequence, snapshot.sourceLastSequence)
+    assert.equal(syncState.sync_status, 'bootstrap_review_required')
+    assert.equal((receiver.prepare(
+      'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+    ).get(snapshot.sourceDeviceId) as { bootstrap_status: string }).bootstrap_status, 'pending')
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('encrypted bootstrap package authenticates its contents and rejects tampering', () => {
+  const db = createDatabase()
+  try {
+    const snapshot = createSyncBootstrapSnapshot(db)
+    const encryptionKey = createSyncBootstrapEncryptionKey()
+    const decryptionKey = Buffer.from(encryptionKey)
+    const encrypted = encryptSyncBootstrapPackage(snapshot, encryptionKey)
+    assert.doesNotMatch(encrypted.toString('utf8'), /Brother Hood Movie Center/)
+    const restored = decryptSyncBootstrapPackage(encrypted, decryptionKey)
+    assert.equal(restored.snapshotId, snapshot.snapshotId)
+
+    const tampered = Buffer.from(encrypted)
+    tampered[tampered.length - 1] ^= 1
+    assert.throws(
+      () => decryptSyncBootstrapPackage(tampered, Buffer.from(createSyncBootstrapEncryptionKey())),
+      /authentication failed|invalid|valid package file|format/i
+    )
+    encrypted.fill(0)
+    tampered.fill(0)
+  } finally {
+    db.close()
   }
 })

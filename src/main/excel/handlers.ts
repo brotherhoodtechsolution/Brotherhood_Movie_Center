@@ -1,9 +1,12 @@
+import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 
-import { dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import ExcelJS from 'exceljs'
 import { basename, extname } from 'path'
 import { readFile } from 'node:fs/promises'
 import { getDatabase } from '../database/connection'
+import { requireRole } from '../auth'
+import { registerSecureIpcHandler } from '../ipc-security'
 
 const ethiopianMonths = [
   'Meskerem',
@@ -34,7 +37,7 @@ const incomeCategories = [
 
 interface ImportedIncome {
   category: string
-  unit: number
+  unit: string
   price: number
 }
 
@@ -76,21 +79,38 @@ function getCellValue(value: unknown): unknown {
 function parseNumber(value: unknown): number | null {
   const actualValue = getCellValue(value)
 
-  if (
-    actualValue === null ||
-    actualValue === undefined ||
-    actualValue === ''
-  ) {
+  if (actualValue === null || actualValue === undefined) {
     return null
   }
 
-  const number = Number(actualValue)
-
-  if (!Number.isFinite(number) || number < 0) {
+  // Excel dates and booleans can be coerced to numbers by JavaScript.
+  // They are not valid monetary amounts or quantities for this import.
+  if (typeof actualValue === 'boolean' || actualValue instanceof Date) {
     return null
   }
 
-  return number
+  if (typeof actualValue !== 'number' && typeof actualValue !== 'string') {
+    return null
+  }
+
+  if (typeof actualValue === 'string') {
+    const trimmedValue = actualValue.trim()
+
+    // Do not silently turn blank/whitespace cells into zero, or accept
+    // arbitrary text that JavaScript's Number() would coerce.
+    if (!trimmedValue || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmedValue)) {
+      return null
+    }
+
+    const number = Number(trimmedValue)
+    return Number.isFinite(number) ? number : null
+  }
+
+  if (!Number.isFinite(actualValue) || actualValue < 0) {
+    return null
+  }
+
+  return actualValue
 }
 
 function getWorkbookDate(fileName: string): {
@@ -167,7 +187,7 @@ async function readExcelWorkbook(
   const days: ImportedDay[] = []
   const warnings: string[] = []
 
-  for (let day = 1; day <= 30; day++) {
+  for (let day = 1; day <= getEthiopianDaysInMonth(year, month); day++) {
     const sheet = workbook.getWorksheet(
       `Day_${String(day).padStart(2, '0')}`
     )
@@ -180,7 +200,14 @@ async function readExcelWorkbook(
     const income: ImportedIncome[] = []
     const expenses: ImportedExpense[] = []
 
-    for (let row = 4; row <= 28; row++) {
+    // Read all exported data rows, not just the original 25-row template.
+    // Stop at the generated daily-total row so totals are never re-imported as transactions.
+    for (let row = 4; row <= sheet.rowCount; row++) {
+      const firstCell = getCellValue(sheet.getCell(row, 1).value)
+      if (typeof firstCell === 'string' && firstCell.trim().toUpperCase() === 'DAILY TOTAL') {
+        break
+      }
+
       for (let index = 0; index < incomeCategories.length; index++) {
         const unitColumn = index * 2 + 1
         const priceColumn = index * 2 + 2
@@ -207,23 +234,9 @@ async function readExcelWorkbook(
           continue
         }
 
-        let unit = 0
-
-        if (
-          unitValue !== null &&
-          unitValue !== undefined &&
-          unitValue !== ''
-        ) {
-          const parsedUnit = parseNumber(rawUnit)
-
-          if (parsedUnit === null) {
-            warnings.push(
-              `Day ${day}, row ${row}, ${incomeCategories[index]}: Text Unit "${String(unitValue)}" was preserved as 0`
-            )
-          } else {
-            unit = parsedUnit
-          }
-        }
+        const unit = unitValue === null || unitValue === undefined
+          ? ''
+          : String(unitValue).trim()
 
         income.push({
           category: incomeCategories[index],
@@ -288,7 +301,10 @@ async function readExcelWorkbook(
 }
 
 export function registerExcelHandlers(): void {
-  ipcMain.handle('excel:import-preview', async () => {
+  registerSecureIpcHandler('excel:import-preview', async () => {
+    requireRole('admin', 'manager')
+    // A canceled or failed new preview must not leave an older workbook confirmable.
+    pendingImport = null
     const result = await dialog.showOpenDialog({
       title: 'Select Brother Hood Excel Workbook',
       properties: ['openFile'],
@@ -333,7 +349,8 @@ export function registerExcelHandlers(): void {
     }
   })
 
-  ipcMain.handle('excel:import-confirm', () => {
+  registerSecureIpcHandler('excel:import-confirm', () => {
+    requireRole('admin', 'manager')
     if (!pendingImport) {
       throw new Error('Please select and preview an Excel workbook first')
     }
@@ -443,7 +460,8 @@ export function registerExcelHandlers(): void {
 
 
   // Excel Export
-  ipcMain.handle('excel:export', async (_event, year: unknown, month: unknown) => {
+  registerSecureIpcHandler('excel:export', async (_event, year: unknown, month: unknown) => {
+    requireRole('admin', 'manager')
     if (
       !Number.isInteger(year) ||
       Number(year) < 1 ||
@@ -544,7 +562,7 @@ const workbook = new ExcelJS.Workbook()
 const businessLogoImageId =
   logoBuffer && logoExtension
     ? workbook.addImage({
-        buffer: logoBuffer as any,
+        base64: logoBuffer.toString('base64'),
         extension: logoExtension
       })
     : null
@@ -567,7 +585,7 @@ const businessLogoImageId =
     `).all(selectedYear, selectedMonth) as {
       day: number
       category: string
-      unit: number
+      unit: number | string
       price: number
     }[]
 
@@ -594,7 +612,7 @@ const businessLogoImageId =
       expenses: number
     }[] = []
 
-    for (let day = 1; day <= 30; day++) {
+    for (let day = 1; day <= getEthiopianDaysInMonth(selectedYear, selectedMonth); day++) {
       const sheet = workbook.addWorksheet(
         `Day_${String(day).padStart(2, '0')}`
       )
@@ -877,7 +895,13 @@ sheet.getCell('A1').value = includeBusinessName
 
       sheet.pageSetup = {
         orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-        paperSize: (paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9) as any,        fitToPage: true,
+        paperSize:
+          paperSize === 'Letter'
+            ? undefined
+            : paperSize === 'A5'
+              ? 11
+              : 9,
+        fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 1,
         margins: {
@@ -1125,12 +1149,17 @@ sheet.getCell('A1').value = includeBusinessName
 
     summarySheet.autoFilter = {
       from: 'A3',
-      to: 'L33'
+      to: `L${grandTotalRow - 1}`
     }
 
     summarySheet.pageSetup = {
       orientation: orientation.toLowerCase() as 'portrait' | 'landscape',
-      paperSize: (paperSize === 'A5' ? 11 : paperSize === 'Letter' ? 1 : 9) as any,
+      paperSize:
+          paperSize === 'Letter'
+            ? undefined
+            : paperSize === 'A5'
+              ? 11
+              : 9,
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,

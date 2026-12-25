@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth, isValidEthiopianDate } from '../../shared/ethiopian-calendar'
 import React, { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
@@ -17,6 +18,7 @@ import {
 
 interface IncomeManagementProps {
   onSaved: () => void
+  canDelete?: boolean
 }
 
 interface EthiopianDate {
@@ -31,8 +33,10 @@ interface IncomeTransaction {
   month: number
   day: number
   category: string
-  unit: number
+  unit: number | string
   price: number
+  customerName: string
+  amountPaid: number
 }
 
 const categories = [
@@ -90,7 +94,7 @@ function getCurrentEthiopianDate(): EthiopianDate {
   }
 }
 
-function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element {
+function IncomeManagement({ onSaved, canDelete = true }: IncomeManagementProps): React.JSX.Element {
   const [initialDate] = useState<EthiopianDate>(getCurrentEthiopianDate)
 
   const [year, setYear] = useState(String(initialDate.year))
@@ -100,6 +104,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
   const [category, setCategory] = useState(categories[0].value)
   const [unit, setUnit] = useState('1')
   const [price, setPrice] = useState('')
+  const [customerName, setCustomerName] = useState('')
+  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'unpaid' | 'partial'>('paid')
+  const [amountPaid, setAmountPaid] = useState('')
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
@@ -147,7 +154,10 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
         ...item,
         records,
         count: records.length,
-        totalUnit: records.reduce((sum, transaction) => sum + transaction.unit, 0),
+        totalUnit: records.reduce((sum, transaction) => {
+          const numericUnit = Number(transaction.unit)
+          return Number.isFinite(numericUnit) ? sum + numericUnit : sum
+        }, 0),
         totalIncome: records.reduce((sum, transaction) => sum + transaction.price, 0)
       }
     })
@@ -201,16 +211,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
       return
     }
 
-    if (
-      !Number.isInteger(Number(year)) ||
-      !Number.isInteger(Number(month)) ||
-      !Number.isInteger(Number(day)) ||
-      Number(year) < 1 ||
-      Number(month) < 1 ||
-      Number(month) > 13 ||
-      Number(day) < 1 ||
-      Number(day) > 30
-    ) {
+    if (!isValidEthiopianDate(Number(year), Number(month), Number(day))) {
       setError(true)
       setMessage('Please enter a valid Ethiopian date.')
       return
@@ -218,13 +219,23 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
 
     if (
       !Number.isFinite(Number(price)) ||
-      Number(price) < 0 ||
-      !Number.isFinite(Number(unit)) ||
-      Number(unit) < 0
+      Number(price) < 0
     ) {
       setError(true)
       setMessage('Please enter valid payment details.')
       return
+    }
+
+    const totalPrice = Number(price)
+    const receivedAmount = paymentStatus === 'paid' ? totalPrice : paymentStatus === 'unpaid' ? 0 : Number(amountPaid)
+    if (!Number.isFinite(receivedAmount) || receivedAmount < 0 || receivedAmount > totalPrice) {
+      setError(true); setMessage('Amount received must be between zero and the full price.'); return
+    }
+    if (paymentStatus === 'partial' && (receivedAmount <= 0 || receivedAmount >= totalPrice)) {
+      setError(true); setMessage('For a partial payment, enter an amount greater than zero and less than the full price.'); return
+    }
+    if (receivedAmount < totalPrice && !customerName.trim()) {
+      setError(true); setMessage('Enter the customer name to save an unpaid bill.'); return
     }
 
     setSaving(true)
@@ -237,8 +248,10 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
         month: Number(month),
         day: Number(day),
         category,
-        unit: Number(unit),
-        price: Number(price)
+        unit: unit.trim(),
+        price: totalPrice,
+        customerName: customerName.trim(),
+        amountPaid: receivedAmount
       })
 
       if (typeof result !== 'object' || result === null || !('id' in result)) {
@@ -251,6 +264,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
       setCategory(categories[0].value)
       setUnit('1')
       setPrice('')
+      setCustomerName('')
+      setPaymentStatus('paid')
+      setAmountPaid('')
 
       setListRefresh((previous) => previous + 1)
       onSaved()
@@ -263,11 +279,15 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
   }
 
   async function handleDelete(id: number): Promise<void> {
-    const confirmed = window.confirm(
-      'Are you sure you want to permanently delete this income transaction?'
-    )
+    let confirmDelete = true
+    try {
+      const settings = await window.api.getGeneralSettings()
+      confirmDelete = settings.confirm_delete !== 'false'
+    } catch (error) {
+      console.warn('Could not read delete confirmation preference; confirmation remains enabled.', error)
+    }
 
-    if (!confirmed) return
+    if (confirmDelete && !window.confirm('Are you sure you want to permanently delete this income transaction?')) return
 
     setDeletingId(id)
     setMessage('')
@@ -292,6 +312,9 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
     setCategory(categories[0].value)
     setUnit('1')
     setPrice('')
+    setCustomerName('')
+    setPaymentStatus('paid')
+    setAmountPaid('')
     setMessage('')
     setError(false)
   }
@@ -366,7 +389,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
               <input
                 type="number"
                 min="1"
-                max="30"
+                max={getEthiopianDaysInMonth(Number(year), Number(month))}
                 required
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
@@ -408,9 +431,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
             <label className="income-field">
               Unit / Quantity
               <input
-                type="number"
-                min="0"
-                step="any"
+                type="text"
                 required
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
@@ -433,6 +454,20 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                 />
               </div>
             </label>
+          </div>
+
+          <div className="income-fields">
+            <label className="income-field">Customer / Person Name
+              <input type="text" maxLength={200} value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Required when payment is not complete" />
+            </label>
+            <label className="income-field">Payment Status
+              <select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value as 'paid' | 'unpaid' | 'partial')}>
+                <option value="paid">Paid in full</option><option value="unpaid">Unpaid</option><option value="partial">Partial payment</option>
+              </select>
+            </label>
+            {paymentStatus === 'partial' && <label className="income-field">Amount Received (ETB)
+              <input type="number" min="0" step="0.01" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} placeholder="Amount received so far" required />
+            </label>}
           </div>
 
           <div className="income-preview">
@@ -531,7 +566,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
             <input
               type="number"
               min="1"
-              max="30"
+              max="35"
               placeholder="All days"
               value={filterDay}
               onChange={(e) => setFilterDay(e.target.value)}
@@ -624,7 +659,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                                     })}
                                   </td>
                                   <td>
-                                    <button
+                                    {canDelete && <button
                                       type="button"
                                       className="income-delete-button"
                                       onClick={() => void handleDelete(transaction.id)}
@@ -632,7 +667,7 @@ function IncomeManagement({ onSaved }: IncomeManagementProps): React.JSX.Element
                                     >
                                       <Trash2 size={15} />
                                       {deletingId === transaction.id ? 'Deleting...' : 'Delete'}
-                                    </button>
+                                    </button>}
                                   </td>
                                 </tr>
                               ))}

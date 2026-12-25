@@ -1,8 +1,14 @@
-appId: com.electron.app
-productName: brother-hood-tech-solution
+appId: com.brotherhoodtechsolution.moviecenter
+productName: Brotherhood Movie Center
 directories:
   buildResources: build
 files:
+  # Never ship local business databases or SQLite sidecar files in installers.
+  - '!**/*.db'
+  - '!**/*.db-*'
+  - '!**/*.sqlite'
+  - '!**/*.sqlite3'
+  - '!**/*.sqlite-*'
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
@@ -12,11 +18,14 @@ files:
 asarUnpack:
   - resources/**
 win:
-  executableName: brother-hood-tech-solution
+  executableName: BrotherhoodMovieCenter
+  icon: build/icon.ico
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   createDesktopShortcut: always
 mac:
   entitlementsInherit: build/entitlements.mac.plist
@@ -33,11 +42,8 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: electronjs.org
+  maintainer: Brotherhood Tech Solution
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates

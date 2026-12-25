@@ -1,6 +1,56 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  getAuthStatus: () => ipcRenderer.invoke('auth:get-status'),
+  reportActivity: () => ipcRenderer.invoke('auth:activity'),
+  unlock: (password: string) => ipcRenderer.invoke('auth:unlock', { password }),
+  getAutoLockSettings: () => ipcRenderer.invoke('auth:get-lock-settings'),
+  saveAutoLockSettings: (data: { enabled: boolean; minutes: number }) => ipcRenderer.invoke('auth:save-lock-settings', data),
+  onSessionLocked: (callback: () => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('auth:locked', listener)
+    return () => ipcRenderer.removeListener('auth:locked', listener)
+  },
+  setupAdmin: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:setup-admin', data),
+  login: (data: { username: string; password: string }) => ipcRenderer.invoke('auth:login', data),
+  logout: () => ipcRenderer.invoke('auth:logout'),
+  changePassword: (data: { currentPassword: string; newPassword: string }) => ipcRenderer.invoke('auth:change-password', data),
+  getGoogleDriveSyncStatus: () => ipcRenderer.invoke('sync-google-drive:status'),
+  connectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:connect'),
+  disconnectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:disconnect'),
+  runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
+  getLanListenerStatus: () => ipcRenderer.invoke('sync-lan-listener:status'),
+  getLanListenerSettings: () => ipcRenderer.invoke('sync-lan-listener:settings'),
+  getLanPeerEndpoints: () => ipcRenderer.invoke('sync-lan-peer-endpoints:list'),
+  saveLanPeerEndpoint: (data: { peerDeviceId: string; address: string; port: number }) => ipcRenderer.invoke('sync-lan-peer-endpoints:save', data),
+  runLanDelivery: (data?: { maxChangesPerPeer?: number }) => ipcRenderer.invoke('sync-lan-delivery:run', data),
+  startLanListener: (data: { interfaceName: string; address: string; port: number }) => ipcRenderer.invoke('sync-lan-listener:start', data),
+  stopLanListener: () => ipcRenderer.invoke('sync-lan-listener:stop'),
+  getSyncDevices: () => ipcRenderer.invoke('sync-devices:list'),
+  approveSyncDevice: (credentialId: string) => ipcRenderer.invoke('sync-devices:approve', { credentialId }),
+  revokeSyncDevice: (data: { deviceId: string; reason: string }) => ipcRenderer.invoke('sync-devices:revoke', data),
+  createSyncPairingOffer: () => ipcRenderer.invoke('sync-pairing:create-offer'),
+  createSyncPairingResponse: (data: { offer: unknown; pairingCode: string }) => ipcRenderer.invoke('sync-pairing:create-response', data),
+  acceptSyncPairingResponse: (data: { offerId: string; response: unknown }) => ipcRenderer.invoke('sync-pairing:accept-response', data),
+  confirmSyncPairingPeerFingerprint: (data: { offerId: string; confirmedFingerprint: string }) => ipcRenderer.invoke('sync-pairing:confirm-peer-fingerprint', data),
+  verifySyncPairingConfirmation: (data: { offerId: string; confirmation: unknown; deviceName: string; confirmedFingerprint: string }) => ipcRenderer.invoke('sync-pairing:verify-confirmation', data),
+  completeSyncPairing: (data: { offerId: string; acknowledgement: unknown; deviceName: string; confirmedFingerprint: string }) => ipcRenderer.invoke('sync-pairing:complete-acknowledgement', data),
+  cancelSyncPairing: (offerId: string) => ipcRenderer.invoke('sync-pairing:cancel', { offerId }),
+  createLanKeyExchangeOffer: () => ipcRenderer.invoke('sync-lan-key-exchange:create-offer'),
+  createLanKeyExchangeResponse: (offer: unknown) => ipcRenderer.invoke('sync-lan-key-exchange:create-response', { offer }),
+  acceptLanKeyExchangeResponse: (data: { exchangeId: string; response: unknown }) => ipcRenderer.invoke('sync-lan-key-exchange:accept-response', data),
+  completeLanKeyExchangeResponse: (data: { exchangeId: string; confirmation: unknown }) => ipcRenderer.invoke('sync-lan-key-exchange:complete-response', data),
+  verifyLanKeyExchangeAcknowledgement: (data: { exchangeId: string; acknowledgement: unknown }) => ipcRenderer.invoke('sync-lan-key-exchange:verify-acknowledgement', data),
+  cancelLanKeyExchange: (exchangeId: string) => ipcRenderer.invoke('sync-lan-key-exchange:cancel', { exchangeId }),
+  getOrders: () => ipcRenderer.invoke('orders:list'),
+  createOrder: (data: { customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string }) => ipcRenderer.invoke('orders:create', data),
+  acceptOrder: (id: number) => ipcRenderer.invoke('orders:accept', id),
+  getUsers: () => ipcRenderer.invoke('users:list'),
+  createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => ipcRenderer.invoke('users:create', data),
+  updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => ipcRenderer.invoke('users:update', data),
+  resetUserPassword: (data: { id: number; password: string }) => ipcRenderer.invoke('users:reset-password', data),
+  getRecentActivity: () => ipcRenderer.invoke('dashboard:get-recent-activity'),
+
   getDashboardStats: (dateRange?: {
     from: { year: number; month: number; day: number }
     to: { year: number; month: number; day: number }
@@ -11,6 +61,8 @@ const api = {
   saveTransaction: (data: unknown) => ipcRenderer.invoke('transactions:save', data),
 
   deleteTransaction: (id) => ipcRenderer.invoke('transactions:delete', id),
+  getUnpaidBills: () => ipcRenderer.invoke('unpaid-bills:get-all'),
+  recordBillPayment: (id: number, amount: number) => ipcRenderer.invoke('unpaid-bills:record-payment', { id, amount }),
 
   getExpenses: () => ipcRenderer.invoke('expenses:get-all'),
 

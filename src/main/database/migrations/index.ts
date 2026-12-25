@@ -1,6 +1,21 @@
 
 import type Database from 'better-sqlite3'
 import { syncFoundationMigration } from './001_sync_foundation'
+import { unpaidBillsMigration } from './002_unpaid_bills'
+import { userRolesMigration } from './003_user_roles'
+import { localSyncJournalMigration } from './004_local_sync_journal'
+import { immutableBillPaymentsMigration } from './005_immutable_bill_payments'
+import { durableSyncTombstonesMigration } from './006_durable_sync_tombstones'
+import { syncApplyContextMigration } from './007_sync_apply_context'
+import { genericSyncConflictsMigration } from './008_generic_sync_conflicts'
+import { syncInboxFingerprintMigration } from './009_sync_inbox_fingerprint'
+import { openingPaidBalanceMigration } from './010_opening_paid_balance'
+import { syncBootstrapManifestMigration } from './011_sync_bootstrap_manifest'
+import { deviceCredentialsMigration } from './012_device_credentials'
+import { manualOrdersMigration } from './013_manual_orders'
+import { lanTlsCaTrustMigration } from './014_lan_tls_ca_trust'
+import { syncPeerDeliveryMigration } from './015_sync_peer_delivery'
+import { lanPeerEndpointMigration } from './016_lan_peer_endpoints'
 
 export interface Migration {
   version: number
@@ -9,7 +24,22 @@ export interface Migration {
 }
 
 const migrations: Migration[] = [
-  syncFoundationMigration
+  syncFoundationMigration,
+  unpaidBillsMigration,
+  userRolesMigration,
+  localSyncJournalMigration,
+  immutableBillPaymentsMigration,
+  durableSyncTombstonesMigration,
+  syncApplyContextMigration,
+  genericSyncConflictsMigration,
+  syncInboxFingerprintMigration,
+  openingPaidBalanceMigration,
+  syncBootstrapManifestMigration,
+  deviceCredentialsMigration,
+  manualOrdersMigration,
+  lanTlsCaTrustMigration,
+  syncPeerDeliveryMigration,
+  lanPeerEndpointMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

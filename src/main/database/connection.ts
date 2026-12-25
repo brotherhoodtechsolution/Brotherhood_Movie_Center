@@ -10,7 +10,11 @@ export function getDatabase(): Database.Database {
     return db
   }
 
-  const databaseDirectory = join(app.getPath('appData'), 'BrotherHoodMovieCenter', 'database')
+  const databaseDirectory = join(
+    app.getPath('appData'),
+    app.isPackaged ? 'BrotherHoodMovieCenter' : 'BrotherHoodMovieCenter-Development',
+    'database'
+  )
 
   mkdirSync(databaseDirectory, { recursive: true })
 
@@ -38,7 +42,7 @@ export function closeDatabase(): void {
 export function getDatabasePath(): string {
   return join(
     app.getPath('appData'),
-    'BrotherHoodMovieCenter',
+    app.isPackaged ? 'BrotherHoodMovieCenter' : 'BrotherHoodMovieCenter-Development',
     'database',
     'brotherhood.db'
   )

@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarDays, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 
@@ -12,6 +13,7 @@ interface IncomeItem {
 }
 
 interface ExpenseItem {
+  id?: number
   usedFor: string
   cost: number
 }
@@ -51,7 +53,7 @@ const ethiopianMonths = [
   'Pagume'
 ]
 
-function getTodayEthiopianDate() {
+function getTodayEthiopianDate(): { year: number; month: number; day: number } {
   const parts = new Intl.DateTimeFormat('en-u-ca-ethiopic-nu-latn', {
     year: 'numeric',
     month: 'numeric',
@@ -59,7 +61,7 @@ function getTodayEthiopianDate() {
     timeZone: 'Africa/Addis_Ababa'
   }).formatToParts(new Date())
 
-  const getPart = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+  const getPart = (type: string): number => Number(parts.find((part) => part.type === type)?.value)
 
   return {
     year: getPart('year'),
@@ -68,7 +70,7 @@ function getTodayEthiopianDate() {
   }
 }
 
-function formatMoney(value: number) {
+function formatMoney(value: number): string {
   return `${value.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
@@ -83,7 +85,7 @@ function createDefaultIncome(): IncomeItem[] {
   }))
 }
 
-export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
+export default function DailyAccounting({ onSaved }: DailyAccountingProps): React.JSX.Element {
   const today = getTodayEthiopianDate()
 
   const [year, setYear] = useState(today.year)
@@ -131,6 +133,7 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
       setExpenses(
         Array.isArray(result.expenses)
           ? result.expenses.map((item) => ({
+              id: item.id,
               usedFor: item.usedFor || '',
               cost: Number(item.cost) || 0
             }))
@@ -144,10 +147,10 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
   }, [year, month, day])
 
   useEffect(() => {
-    void loadDailyRecord()
+    void Promise.resolve().then(loadDailyRecord)
   }, [loadDailyRecord])
 
-  function updateIncome(index: number, field: 'unit' | 'price', value: string) {
+  function updateIncome(index: number, field: 'unit' | 'price', value: string): void {
     setIncome((previous) =>
       previous.map((item, itemIndex) =>
         itemIndex === index ? { ...item, [field]: Number(value) || 0 } : item
@@ -155,7 +158,7 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
     )
   }
 
-  function updateExpense(index: number, field: 'usedFor' | 'cost', value: string) {
+  function updateExpense(index: number, field: 'usedFor' | 'cost', value: string): void {
     setExpenses((previous) =>
       previous.map((item, itemIndex) =>
         itemIndex === index
@@ -168,15 +171,15 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
     )
   }
 
-  function addExpense() {
+  function addExpense(): void {
     setExpenses((previous) => [...previous, { usedFor: '', cost: 0 }])
   }
 
-  function removeExpense(index: number) {
+  function removeExpense(index: number): void {
     setExpenses((previous) => previous.filter((_, itemIndex) => itemIndex !== index))
   }
 
-  async function saveDailyRecord() {
+  async function saveDailyRecord(): Promise<void> {
     setSaving(true)
     setMessage('')
     setError('')
@@ -249,7 +252,7 @@ export default function DailyAccounting({ onSaved }: DailyAccountingProps) {
             <input
               type="number"
               min="1"
-              max={month === 13 ? 6 : 30}
+              max={getEthiopianDaysInMonth(year, month)}
               value={day}
               onChange={(event) => setDay(Number(event.target.value))}
             />

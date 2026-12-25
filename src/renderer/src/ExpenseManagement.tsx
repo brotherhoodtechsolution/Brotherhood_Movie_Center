@@ -1,3 +1,4 @@
+import { getEthiopianDaysInMonth, isValidEthiopianDate } from '../../shared/ethiopian-calendar'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
@@ -20,6 +21,7 @@ interface ExpenseTransaction {
 
 interface ExpenseManagementProps {
   onSaved: () => void
+  canDelete?: boolean
 }
 
 const ethiopianMonths = [
@@ -70,7 +72,7 @@ function getCurrentEthiopianDate(): {
   }
 }
 
-function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Element {
+function ExpenseManagement({ onSaved, canDelete = true }: ExpenseManagementProps): React.JSX.Element {
   const [initialDate] = useState(getCurrentEthiopianDate)
 
   const [year, setYear] = useState(String(initialDate.year))
@@ -169,11 +171,15 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
   }))
 
   async function handleDeleteExpense(id: number): Promise<void> {
-    const confirmed = window.confirm(
-      'Are you sure you want to delete this expense? This action cannot be undone.'
-    )
+    let confirmDelete = true
+    try {
+      const settings = await window.api.getGeneralSettings()
+      confirmDelete = settings.confirm_delete !== 'false'
+    } catch (error) {
+      console.warn('Could not read delete confirmation preference; confirmation remains enabled.', error)
+    }
 
-    if (!confirmed) return
+    if (confirmDelete && !window.confirm('Are you sure you want to delete this expense? This action cannot be undone.')) return
 
     setDeletingId(id)
     setMessage('')
@@ -220,16 +226,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
       return
     }
 
-    if (
-      !Number.isInteger(Number(year)) ||
-      !Number.isInteger(Number(month)) ||
-      !Number.isInteger(Number(day)) ||
-      Number(year) < 1 ||
-      Number(month) < 1 ||
-      Number(month) > 13 ||
-      Number(day) < 1 ||
-      Number(day) > 30
-    ) {
+    if (!isValidEthiopianDate(Number(year), Number(month), Number(day))) {
       setError(true)
       setMessage('Please enter a valid Ethiopian date.')
       return
@@ -344,7 +341,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
               <input
                 type="number"
                 min="1"
-                max="30"
+                max={getEthiopianDaysInMonth(Number(year), Number(month))}
                 required
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
@@ -564,7 +561,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
                             })}
                           </td>
                           <td>
-                            <button
+                            {canDelete && <button
                               type="button"
                               className="income-delete-button"
                               disabled={deletingId === expense.id}
@@ -572,7 +569,7 @@ function ExpenseManagement({ onSaved }: ExpenseManagementProps): React.JSX.Eleme
                             >
                               <Trash2 size={15} />
                               {deletingId === expense.id ? 'Deleting...' : 'Delete'}
-                            </button>
+                            </button>}
                           </td>
                         </tr>
                       ))}
