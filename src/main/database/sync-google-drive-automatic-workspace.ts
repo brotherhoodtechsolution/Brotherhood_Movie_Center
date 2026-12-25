@@ -1,0 +1,172 @@
+import { randomUUID } from 'node:crypto'
+
+const DRIVE_API = 'https://www.googleapis.com/drive/v3'
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3'
+const WORKSPACE_FILE_NAME = 'brotherhood-movie-center-workspace-v1.json'
+const WORKSPACE_MIME_TYPE = 'application/json'
+const PRODUCT_ID = 'brotherhood-movie-center'
+const MAX_RESPONSE_BYTES = 64 * 1024
+const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,256}$/
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+export interface GoogleDriveAutomaticWorkspace {
+  fileId: string
+  workspaceId: string
+  protocolVersion: 1
+  createdTime?: string
+}
+
+function assertToken(token: string): void {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 8192 || /[\r\n]/.test(token)) {
+    throw new Error('Google Drive access token is invalid.')
+  }
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  const declaredLength = response.headers.get('content-length')
+  if (declaredLength && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > MAX_RESPONSE_BYTES)) {
+    throw new Error('Google Drive workspace response exceeds the size limit.')
+  }
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (bytes.byteLength > MAX_RESPONSE_BYTES) {
+    bytes.fill(0)
+    throw new Error('Google Drive workspace response exceeds the size limit.')
+  }
+  try {
+    return JSON.parse(bytes.toString('utf8')) as T
+  } catch {
+    throw new Error('Google Drive returned invalid workspace metadata.')
+  } finally {
+    bytes.fill(0)
+  }
+}
+
+async function assertOk(response: Response, action: string): Promise<void> {
+  if (response.ok) return
+  const status = response.status
+  try { await response.body?.cancel() } catch { /* response cleanup is best effort */ }
+  if (status === 401) throw new Error('Google Drive authorization expired or was revoked. Reconnect the account.')
+  if (status === 403) throw new Error('Google Drive denied access to its private application data area.')
+  if (status === 429 || status >= 500) throw new Error('Google Drive is temporarily unavailable (HTTP ' + status + '). Retry later.')
+  throw new Error('Google Drive workspace ' + action + ' failed (HTTP ' + status + ').')
+}
+
+function parseWorkspace(value: unknown): GoogleDriveAutomaticWorkspace {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Google Drive workspace metadata is invalid.')
+  }
+  const file = value as Record<string, unknown>
+  const props = file.appProperties
+  if (!props || typeof props !== 'object' || Array.isArray(props)) {
+    throw new Error('Google Drive workspace properties are missing.')
+  }
+  const app = props as Record<string, unknown>
+  if (typeof file.id !== 'string' || !DRIVE_ID_PATTERN.test(file.id) ||
+      file.name !== WORKSPACE_FILE_NAME || file.mimeType !== WORKSPACE_MIME_TYPE ||
+      app.productId !== PRODUCT_ID || app.protocolVersion !== '1' ||
+      typeof app.workspaceId !== 'string' || !UUID_PATTERN.test(app.workspaceId) ||
+      (file.trashed !== undefined && file.trashed !== false) ||
+      (file.createdTime !== undefined &&
+        (typeof file.createdTime !== 'string' || !Number.isFinite(Date.parse(file.createdTime))))) {
+    throw new Error('Google Drive workspace metadata failed validation.')
+  }
+  return {
+    fileId: file.id,
+    workspaceId: app.workspaceId,
+    protocolVersion: 1,
+    ...(typeof file.createdTime === 'string' ? { createdTime: file.createdTime } : {})
+  }
+}
+
+async function listWorkspaces(accessToken: string, fetcher: typeof fetch): Promise<GoogleDriveAutomaticWorkspace[]> {
+  const url = new URL(DRIVE_API + '/files')
+  url.searchParams.set('spaces', 'appDataFolder')
+  url.searchParams.set('q', "name = '" + WORKSPACE_FILE_NAME + "' and 'appDataFolder' in parents and trashed = false and appProperties has { key='productId' and value='" + PRODUCT_ID + "' }")
+  url.searchParams.set('pageSize', '10')
+  url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,appProperties,createdTime,trashed)')
+  const response = await fetcher(url, {
+    headers: { authorization: 'Bearer ' + accessToken },
+    signal: AbortSignal.timeout(15_000)
+  })
+  await assertOk(response, 'discovery')
+  const data = await readJson<{ files?: unknown; nextPageToken?: unknown }>(response)
+  if (!Array.isArray(data.files) || data.files.length > 10 ||
+      (data.nextPageToken !== undefined && typeof data.nextPageToken !== 'string')) {
+    throw new Error('Google Drive workspace discovery returned an invalid or incomplete result.')
+  }
+  return data.files.map(parseWorkspace)
+}
+
+/**
+ * Finds the account's single hidden workspace, creating it only when none exists.
+ * Drive does not provide a uniqueness constraint: if concurrent first-time setup
+ * creates duplicates, this function stops and asks for recovery instead of choosing one.
+ */
+export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
+  accessToken: string
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveAutomaticWorkspace> {
+  assertToken(input.accessToken)
+  const fetcher = input.fetcher ?? fetch
+  const existing = await listWorkspaces(input.accessToken, fetcher)
+  if (existing.length > 1) {
+    throw new Error('More than one Brotherhood Movie Center cloud workspace exists in this Google account. Automatic sync is paused to protect your data.')
+  }
+  if (existing.length === 1) return existing[0]
+
+  const workspaceId = randomUUID()
+  const manifest = {
+    productId: PRODUCT_ID,
+    protocolVersion: 1,
+    workspaceId,
+    createdAt: new Date().toISOString()
+  }
+  const boundary = 'bmc_workspace_' + randomUUID().replace(/-/g, '')
+  const metadata = {
+    name: WORKSPACE_FILE_NAME,
+    mimeType: WORKSPACE_MIME_TYPE,
+    parents: ['appDataFolder'],
+    appProperties: {
+      productId: PRODUCT_ID,
+      protocolVersion: '1',
+      workspaceId
+    }
+  }
+  const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', 'utf8')
+  const payload = Buffer.from(JSON.stringify(manifest), 'utf8')
+  const tail = Buffer.from('\r\n--' + boundary + '--', 'utf8')
+  const body = Buffer.concat([head, payload, tail])
+  try {
+    const url = new URL(DRIVE_UPLOAD_API + '/files')
+    url.searchParams.set('uploadType', 'multipart')
+    url.searchParams.set('fields', 'id,name,mimeType,appProperties,createdTime,trashed')
+    const response = await fetcher(url, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + input.accessToken,
+        'content-type': 'multipart/related; boundary=' + boundary
+      },
+      body,
+      signal: AbortSignal.timeout(20_000)
+    })
+    await assertOk(response, 'creation')
+    const created = parseWorkspace(await readJson<unknown>(response))
+    if (created.workspaceId !== workspaceId) {
+      throw new Error('Google Drive created a workspace with an unexpected identity.')
+    }
+
+    // Re-list after creation to detect a concurrent first-time setup.
+    const confirmed = await listWorkspaces(input.accessToken, fetcher)
+    if (confirmed.length !== 1 || confirmed[0].fileId !== created.fileId ||
+        confirmed[0].workspaceId !== created.workspaceId) {
+      throw new Error('Google Drive workspace creation was concurrent or ambiguous. Automatic sync is paused; no workspace was selected.')
+    }
+    return created
+  } finally {
+    body.fill(0)
+    head.fill(0)
+    payload.fill(0)
+    tail.fill(0)
+  }
+}
