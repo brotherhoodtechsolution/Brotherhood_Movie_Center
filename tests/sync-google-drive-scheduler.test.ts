@@ -29,6 +29,15 @@ test('Google Drive background sync accepts either an account workspace or a lega
     assert.equal(isGoogleDriveSyncConfigured(db), true)
     db.prepare("UPDATE app_settings SET setting_value = '' WHERE setting_key = 'google_drive_sync_folder_id'").run()
     assert.equal(isGoogleDriveSyncConfigured(db), false)
+    db.prepare('DELETE FROM app_settings').run()
+    const insert = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+    insert.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+    insert.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+    assert.equal(isGoogleDriveSyncConfigured(db), false)
+    insert.run('google_drive_auto_sync_ready', 'false')
+    assert.equal(isGoogleDriveSyncConfigured(db), false)
+    db.prepare("UPDATE app_settings SET setting_value = 'true' WHERE setting_key = 'google_drive_auto_sync_ready'").run()
+    assert.equal(isGoogleDriveSyncConfigured(db), true)
   } finally {
     db.close()
   }
