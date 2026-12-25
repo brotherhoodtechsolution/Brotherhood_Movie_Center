@@ -152,6 +152,7 @@ const [bootstrapError, setBootstrapError] = useState('')
 const [bootstrapSummary, setBootstrapSummary] = useState<{
   snapshotId: string
   stage: string
+  reviewStatus?: 'pending' | 'receipt_created' | 'accepted'
   businessDays: number
   transactions: number
   expenses: number
@@ -231,6 +232,7 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
         }
         setBootstrapSummary({
           snapshotId: preview.snapshotId,
+          reviewStatus: preview.reviewStatus,
           stage: preview.reviewStatus === 'pending'
             ? 'Imported on this computer — administrator review required'
             : preview.reviewStatus === 'receipt_created'
@@ -644,6 +646,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       }
       setBootstrapSummary({
         snapshotId: result.snapshotId,
+        reviewStatus: 'pending',
         stage: 'Imported on this computer — administrator review required',
         businessDays: result.businessDays,
         transactions: result.transactions,
@@ -692,7 +695,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   }
 
   const handleBootstrapConfirmReview = async (): Promise<void> => {
-    if (!bootstrapPeerId || !bootstrapSummary || !bootstrapSummary.stage.startsWith('Imported')) return
+    if (!bootstrapPeerId || !bootstrapSummary || bootstrapSummary.reviewStatus !== 'pending') return
     const approved = window.confirm(
       'Review the imported records before continuing.\n\n' +
       'Business days: ' + bootstrapSummary.businessDays + '\n' +
@@ -708,7 +711,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setBootstrapMessage('')
     try {
       const result = await window.api.confirmGoogleDriveBootstrapReview(bootstrapPeerId, true)
-      setBootstrapSummary((current) => current ? { ...current, stage: 'Review approved — finalization in progress' } : current)
+      setBootstrapSummary((current) => current ? { ...current, reviewStatus: 'receipt_created', stage: 'Review approved — finalization in progress' } : current)
       setBootstrapMessage('Administrator review: ' + result.status + '. ' +
         (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'Waiting for the other computer to continue.'))
     } catch (error) {
@@ -1477,7 +1480,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleBootstrapAdvanceReceiver()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
           Continue receiver setup
         </button>
-        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleBootstrapConfirmReview()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId || !bootstrapSummary?.stage.startsWith('Imported')}>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleBootstrapConfirmReview()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId || bootstrapSummary?.reviewStatus !== 'pending'}>
           Review and approve imported data
         </button>
       </div>
