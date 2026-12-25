@@ -84,6 +84,7 @@ export function recordSyncBootstrapExportManifest(
   input: SyncBootstrapExportManifestInput
 ): void {
   validateContext(input)
+  if (!UUID.test(input.recipientCredentialId)) throw new Error('Bootstrap recipient credential identifier is invalid.')
   validateCounts(input.imported)
   if (!SHA256.test(input.transferSha256)) throw new Error('Bootstrap transfer digest is invalid.')
   if (localDeviceId(db) !== input.sourceDeviceId) {
