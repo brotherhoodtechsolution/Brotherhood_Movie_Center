@@ -9,6 +9,7 @@ import {
 const CONTEXT: SyncBootstrapKeyContext = {
   snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   sourceDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  sourceCredentialId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   recipientDeviceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   sourceLastSequence: 42,
   encryptedPackageSha256: 'd'.repeat(64)
@@ -55,6 +56,7 @@ test('bootstrap key envelope binds recipient, source, snapshot, sequence, and pa
   const pairingSecret = Buffer.alloc(32, 0x52)
   const envelope = createSyncBootstrapKeyEnvelope(snapshotKey, pairingSecret, CONTEXT)
   const mismatches: SyncBootstrapKeyContext[] = [
+    { ...CONTEXT, sourceCredentialId: '11111111-1111-4111-8111-111111111111' },
     { ...CONTEXT, recipientDeviceId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' },
     { ...CONTEXT, sourceDeviceId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' },
     { ...CONTEXT, snapshotId: '11111111-1111-4111-8111-111111111111' },
