@@ -74,7 +74,7 @@ export function createGoogleDriveSyncScheduler(input: {
       const automaticToken = automaticSettings.get('google_drive_auto_refresh_token_encrypted')
       const automaticWorkspaceId = automaticSettings.get('google_drive_auto_workspace_id')
       const automaticReady = automaticSettings.get('google_drive_auto_sync_ready') === 'true'
-      if (automaticToken && automaticWorkspaceId && !automaticReady) return
+      if (automaticToken && (!automaticWorkspaceId || !automaticReady)) return
       if (automaticToken && automaticWorkspaceId && automaticReady) {
         try {
           const accessToken = await (input.getAutomaticAccessToken ?? getGoogleDriveAutomaticAccessToken)(

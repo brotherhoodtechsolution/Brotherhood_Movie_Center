@@ -262,6 +262,7 @@ export async function downloadGoogleDriveCloudSnapshot(input: {
   fetcher?: typeof fetch
 }): Promise<SyncBootstrapSnapshot> {
   assertToken(input.accessToken)
+  if (!UUID.test(input.reference.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const ref = parseReference({
     id: input.reference.fileId,
     name: FILE_PREFIX + input.reference.workspaceId + '.json',

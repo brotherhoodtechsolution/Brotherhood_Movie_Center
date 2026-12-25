@@ -391,6 +391,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     `).all() as { key: string; value: string }[]
     const settings = new Map(automatic.map((item) => [item.key, item.value]))
     const automaticWorkspaceId = settings.get('google_drive_auto_workspace_id')
+    if (settings.get('google_drive_auto_refresh_token_encrypted') && !automaticWorkspaceId) {
+      throw new Error('The connected Google account has no verified automatic workspace. Reconnect the account to repair setup.')
+    }
     if (settings.get('google_drive_auto_refresh_token_encrypted') && automaticWorkspaceId) {
       if (settings.get('google_drive_auto_sync_ready') !== 'true') {
         throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')

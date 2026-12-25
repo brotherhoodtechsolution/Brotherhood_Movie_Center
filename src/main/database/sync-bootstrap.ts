@@ -141,7 +141,9 @@ function isEmptyReceiver(db: Database.Database): void {
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
       count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
       count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records') ||
-      (tableExists(db, 'sync_cloud_snapshot_imports') && count(db, 'sync_cloud_snapshot_imports'))) {
+      (tableExists(db, 'sync_cloud_snapshot_imports') && count(db, 'sync_cloud_snapshot_imports')) ||
+      (tableExists(db, 'sync_cloud_receive_cursors') && count(db, 'sync_cloud_receive_cursors')) ||
+      (tableExists(db, 'sync_cloud_snapshot_source_baselines') && count(db, 'sync_cloud_snapshot_source_baselines'))) {
     throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
   }
   const profile = db.prepare(`
