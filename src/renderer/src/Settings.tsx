@@ -22,7 +22,6 @@ const settingSections = [
   { name: 'Calendar & Regional', description: 'Ethiopian calendar, date and currency settings', icon: CalendarDays },
   { name: 'Security & Privacy', description: 'Password and security preferences', icon: ShieldCheck },
   { name: 'Internet Sync', description: 'Automatic cloud synchronization through your Google account', icon: Cloud },
-  { name: 'LAN Network', description: 'Administrator-controlled local network listener', icon: Network },
   { name: 'Excel & Documents', description: 'Configure import, export and documents', icon: FileSpreadsheet },
   { name: 'Backup & Storage', description: 'Manage database backups and storage', icon: Database },
   { name: 'Notifications', description: 'Manage system notifications', icon: Bell },
