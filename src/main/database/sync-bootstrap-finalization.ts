@@ -47,7 +47,7 @@ function assertDigest(value: string, label: string): void {
 }
 
 function assertCredentialId(value: string): void {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 128 || /[\\u0000-\\u001f\\u007f]/.test(value)) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 128 ||\n      Array.from(value).some((character) => {\n        const code = character.charCodeAt(0)\n        return code <= 31 || code === 127\n      })) {
     throw new Error('Bootstrap finalization signing credential is invalid.')
   }
 }
@@ -149,7 +149,7 @@ export async function createSyncBootstrapFinalizationMessage(input: {
     throw new Error('The active signing credential changed or is ambiguous; bootstrap recovery review is required.')
   }
   const createdAt = input.createdAt ?? new Date().toISOString()
-  if (createdAt.length > 64 || !Number.isFinite(Date.parse(createdAt))) {
+  if (typeof createdAt !== 'string' || createdAt.length > 64 || !Number.isFinite(Date.parse(createdAt))) {
     throw new Error('Bootstrap finalization timestamp is invalid.')
   }
   const payload: Omit<SyncBootstrapFinalizationMessage, 'signature'> = {
