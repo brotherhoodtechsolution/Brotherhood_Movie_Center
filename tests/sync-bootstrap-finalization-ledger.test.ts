@@ -34,6 +34,22 @@ function setup(localDeviceId: string): Database.Database {
       public_key_der_base64 TEXT NOT NULL, key_fingerprint_sha256 TEXT NOT NULL,
       status TEXT NOT NULL, last_authenticated_at TEXT
     );
+    CREATE TABLE sync_bootstrap_exports(
+      snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL, recipient_device_id TEXT NOT NULL,
+      source_last_sequence INTEGER NOT NULL, snapshot_content_sha256 TEXT NOT NULL,
+      encrypted_package_sha256 TEXT NOT NULL, status TEXT NOT NULL,
+      accepted_receipt_digest TEXT, recipient_credential_id TEXT NOT NULL
+    );
+    CREATE TABLE sync_bootstrap_review_receipts(
+      snapshot_id TEXT PRIMARY KEY, receipt_digest TEXT NOT NULL,
+      recipient_credential_id TEXT NOT NULL
+    );
+    CREATE TABLE sync_bootstrap_imports(
+      snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL, recipient_device_id TEXT,
+      source_last_sequence INTEGER NOT NULL, content_sha256 TEXT NOT NULL,
+      encrypted_package_sha256 TEXT, recipient_credential_id TEXT,
+      review_status TEXT NOT NULL, receipt_digest TEXT
+    );
   `)
   db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)').run('sync_device_id', localDeviceId)
   db.prepare('INSERT INTO devices(id, status) VALUES (?, ?), (?, ?)').run(
@@ -41,6 +57,34 @@ function setup(localDeviceId: string): Database.Database {
   )
   syncBootstrapFinalizationLedgerMigration.up(db)
   return db
+}
+
+function seedAcceptedExport(db: Database.Database): void {
+  db.prepare(`
+    INSERT INTO sync_bootstrap_exports(
+      snapshot_id, source_device_id, recipient_device_id, source_last_sequence,
+      snapshot_content_sha256, encrypted_package_sha256, status,
+      accepted_receipt_digest, recipient_credential_id
+    ) VALUES (?, ?, ?, ?, ?, ?, 'accepted', ?, ?)
+  `).run(context.snapshotId, context.sourceDeviceId, context.recipientDeviceId,
+    context.sourceLastSequence, context.snapshotContentSha256, context.encryptedPackageSha256,
+    receiptDigest, 'recipient-credential')
+  db.prepare(`
+    INSERT INTO sync_bootstrap_review_receipts(snapshot_id, receipt_digest, recipient_credential_id)
+    VALUES (?, ?, ?)
+  `).run(context.snapshotId, receiptDigest, 'recipient-credential')
+}
+
+function seedReviewedImport(db: Database.Database): void {
+  db.prepare(`
+    INSERT INTO sync_bootstrap_imports(
+      snapshot_id, source_device_id, recipient_device_id, source_last_sequence,
+      content_sha256, encrypted_package_sha256, recipient_credential_id,
+      review_status, receipt_digest
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'receipt_created', ?)
+  `).run(context.snapshotId, context.sourceDeviceId, context.recipientDeviceId,
+    context.sourceLastSequence, context.snapshotContentSha256, context.encryptedPackageSha256,
+    'recipient-credential', receiptDigest)
 }
 
 function unsignedMessage(
@@ -110,6 +154,7 @@ test('outbound bootstrap finalization messages verify local signatures before pe
   const pair = generateKeyPairSync('ed25519')
   const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
   registerCredential(db, context.sourceDeviceId, 'source-credential', publicKeyDerBase64)
+  seedAcceptedExport(db)
   try {
     const message = signMessage(
       unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
@@ -236,3 +281,52 @@ test('inbound finalization rejects malformed messages before consulting attacker
     db.close()
   }
 })
+
+test('outbound source messages reject a valid signature bound to a different or unreviewed export', () => {
+  const db = setup(context.sourceDeviceId)
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.sourceDeviceId, 'source-credential', publicKeyDerBase64)
+  seedAcceptedExport(db)
+  try {
+    const wrongSession = signMessage(unsignedMessage(
+      'source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest
+    ), pair.privateKey)
+    db.prepare('UPDATE sync_bootstrap_exports SET snapshot_content_sha256 = ? WHERE snapshot_id = ?')
+      .run('4'.repeat(64), context.snapshotId)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, wrongSession), /does not match the locally accepted export/)
+    db.prepare('UPDATE sync_bootstrap_exports SET snapshot_content_sha256 = ? WHERE snapshot_id = ?')
+      .run(context.snapshotContentSha256, context.snapshotId)
+    db.prepare('UPDATE sync_bootstrap_review_receipts SET receipt_digest = ? WHERE snapshot_id = ?')
+      .run('5'.repeat(64), context.snapshotId)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, wrongSession), /does not match the locally accepted export/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages').get() as {count:number}).count, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('outbound recipient messages require the exact imported snapshot and local review receipt', () => {
+  const db = setup(context.recipientDeviceId)
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.recipientDeviceId, 'recipient-credential', publicKeyDerBase64)
+  seedReviewedImport(db)
+  try {
+    const message = signMessage(unsignedMessage(
+      'recipient_acknowledgement', context.recipientDeviceId, 'recipient-credential', receiptDigest
+    ), pair.privateKey)
+    assert.equal(recordSyncBootstrapFinalizationMessage(db, message).alreadyRecorded, false)
+    const other = signMessage(unsignedMessage(
+      'recipient_final_acknowledgement', context.recipientDeviceId, 'recipient-credential',
+      getSyncBootstrapFinalizationMessageDigest(message)
+    ), pair.privateKey)
+    db.prepare('UPDATE sync_bootstrap_imports SET receipt_digest = ? WHERE snapshot_id = ?')
+      .run('6'.repeat(64), context.snapshotId)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, other), /does not match the locally imported snapshot/)
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE message_type = 'recipient_final_acknowledgement'").get() as {count:number}).count, 0)
+  } finally {
+    db.close()
+  }
+})
+
