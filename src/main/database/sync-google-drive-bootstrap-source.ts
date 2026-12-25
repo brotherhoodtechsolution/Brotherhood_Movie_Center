@@ -79,6 +79,15 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       !recipientCredential || !delivery || delivery.bootstrap_status !== 'pending') {
     throw new Error('Bootstrap recipient must be an active, approved peer awaiting its initial bootstrap.')
   }
+  const unfinishedExport = input.db.prepare(`
+    SELECT snapshot_id FROM sync_bootstrap_exports
+    WHERE recipient_device_id = ? AND status IN ('uploaded', 'accepted')
+      AND finalized_at IS NULL
+    LIMIT 1
+  `).get(input.recipientDeviceId)
+  if (unfinishedExport) {
+    throw new Error('This peer already has an unfinished bootstrap export. Continue its finalization before creating another snapshot.')
+  }
 
   const snapshot = createSyncBootstrapSnapshot(input.db)
   if (snapshot.sourceDeviceId !== sourceDeviceId) {
