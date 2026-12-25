@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
+import test from 'node:test'
+import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
+import {
+  ensureLocalDeviceSigningKey,
+  type SecureStorageAdapter
+} from '../src/main/database/sync-device-key-storage.ts'
+import { recordSyncBootstrapExportManifest, markSyncBootstrapExportUploaded } from '../src/main/database/sync-bootstrap-review-ledger.ts'
+import {
+  advanceGoogleDriveBootstrapReceiverFinalization,
+  advanceGoogleDriveBootstrapSourceFinalization,
+  confirmGoogleDriveBootstrapImportReview
+} from '../src/main/database/sync-google-drive-bootstrap-finalization.ts'
+
+const sourceDeviceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const recipientDeviceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const snapshotId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const folderId = 'folder_123456789'
+const sourceLastSequence = 17
+const snapshotContentSha256 = '1'.repeat(64)
+const encryptedPackageSha256 = '2'.repeat(64)
+const transferSha256 = '4'.repeat(64)
+const imported = { businessDays: 2, transactions: 7, expenses: 3, payments: 4, tombstones: 1 }
+const refreshToken = 'refresh_token_value_long_enough_for_google_oauth'
+const accessToken = 'new_google_access_token_value_long_enough'
+
+const safeStorage: SecureStorageAdapter = {
+  isAsyncEncryptionAvailable: async () => true,
+  getSelectedStorageBackend: () => 'win32_protected_data',
+  encryptStringAsync: async (value) => Buffer.from(value, 'utf8'),
+  decryptStringAsync: async (value) => ({ result: value.toString('utf8'), shouldReEncrypt: false })
+}
+
+function createDatabase(deviceId: string): Database.Database {
+  const db = new Database(':memory:')
+  initializeDatabase(db)
+  db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(deviceId)
+  runMigrations(db)
+  db.prepare("INSERT OR REPLACE INTO app_settings(setting_key, setting_value) VALUES ('google_drive_refresh_token_encrypted', ?)")
+    .run(Buffer.from(refreshToken, 'utf8').toString('base64'))
+  return db
+}
+
+function registerPeerCredential(
+  db: Database.Database,
+  deviceId: string,
+  credentialId: string,
+  publicKeyDerBase64: string
+): void {
+  const fingerprint = createHash('sha256')
+    .update(Buffer.from(publicKeyDerBase64, 'base64'))
+    .digest('hex')
+  db.prepare(`
+    INSERT INTO device_credentials(
+      credential_id, device_id, algorithm, public_key_der_base64,
+      key_fingerprint_sha256, status, activated_at
+    ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+  `).run(credentialId, deviceId, publicKeyDerBase64, fingerprint)
+}
+
+function createDriveTransport(): typeof fetch {
+  const files = new Map<string, {
+    metadata: Record<string, unknown>
+    bytes: Buffer
+  }>()
+  let nextId = 1
+
+  return async (input, init) => {
+    const url = new URL(String(input))
+    const method = init?.method ?? 'GET'
+
+    if (url.hostname === 'oauth2.googleapis.com' && url.pathname.endsWith('/token')) {
+      return new Response(JSON.stringify({
+        access_token: accessToken,
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: 'https://www.googleapis.com/auth/drive.file'
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+
+    if (url.hostname === 'www.googleapis.com' && url.pathname === '/drive/v3/files' && method === 'GET') {
+      const typeMatch = /key='packageType' and value='([^']+)'/.exec(url.searchParams.get('q') ?? '')
+      const packageType = typeMatch?.[1]
+      const matches = [...files.values()]
+        .map((item) => item.metadata)
+        .filter((metadata) => {
+          const properties = metadata.appProperties as Record<string, string>
+          return !packageType || properties.packageType === packageType
+        })
+      return new Response(JSON.stringify({ files: matches }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      })
+    }
+
+    if (url.hostname === 'www.googleapis.com' && url.pathname === '/upload/drive/v3/files' && method === 'POST') {
+      const body = Buffer.from(init?.body as Uint8Array)
+      const contentType = new Headers(init?.headers).get('content-type') ?? ''
+      const boundary = /boundary=([^;]+)/.exec(contentType)?.[1]
+      assert.ok(boundary, 'multipart upload must include a boundary')
+      const separator = Buffer.from('\r\n\r\n')
+      const firstHeadersEnd = body.indexOf(separator)
+      assert.ok(firstHeadersEnd >= 0)
+      const metadataEnd = body.indexOf(Buffer.from('\r\n--' + boundary), firstHeadersEnd + separator.length)
+      assert.ok(metadataEnd > firstHeadersEnd)
+      const metadata = JSON.parse(body.subarray(firstHeadersEnd + separator.length, metadataEnd).toString('utf8')) as Record<string, unknown>
+      const secondHeadersEnd = body.indexOf(separator, metadataEnd + boundary.length + 4)
+      assert.ok(secondHeadersEnd >= 0)
+      const bytesStart = secondHeadersEnd + separator.length
+      const closingBoundary = Buffer.from('\r\n--' + boundary + '--')
+      assert.deepEqual(body.subarray(body.length - closingBoundary.length), closingBoundary)
+      const bytes = Buffer.from(body.subarray(bytesStart, body.length - closingBoundary.length))
+      const id = 'drivefile_' + String(nextId++).padStart(8, '0')
+      const properties = metadata.appProperties as Record<string, string>
+      const storedMetadata = {
+        ...metadata,
+        id,
+        size: String(bytes.length),
+        createdTime: '2026-12-25T10:00:00.000Z',
+        appProperties: properties
+      }
+      files.set(id, { metadata: storedMetadata, bytes })
+      return new Response(JSON.stringify(storedMetadata), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      })
+    }
+
+    const mediaMatch = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname)
+    if (url.hostname === 'www.googleapis.com' && mediaMatch && url.searchParams.get('alt') === 'media') {
+      const item = files.get(decodeURIComponent(mediaMatch[1]))
+      if (!item) return new Response('not found', { status: 404 })
+      return new Response(item.bytes, {
+        status: 200,
+        headers: { 'content-length': String(item.bytes.length) }
+      })
+    }
+
+    throw new Error('Unexpected simulated Google Drive request: ' + method + ' ' + url.toString())
+  }
+}
+
+function getPeerReadiness(db: Database.Database, peerDeviceId: string): string {
+  return (db.prepare(
+    'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+  ).get(peerDeviceId) as { bootstrap_status: string }).bootstrap_status
+}
+
+test('two migrated devices complete the signed Google Drive bootstrap handshake without early readiness', async () => {
+  const sourceDb = createDatabase(sourceDeviceId)
+  const recipientDb = createDatabase(recipientDeviceId)
+  const sourceDirectory = mkdtempSync(join(tmpdir(), 'bmc-bootstrap-source-'))
+  const recipientDirectory = mkdtempSync(join(tmpdir(), 'bmc-bootstrap-recipient-'))
+  const fetcher = createDriveTransport()
+
+  try {
+    sourceDb.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved receiver', 'active')")
+      .run(recipientDeviceId)
+    recipientDb.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved source', 'active')")
+      .run(sourceDeviceId)
+
+    const sourceIdentity = await ensureLocalDeviceSigningKey(sourceDb, safeStorage, sourceDirectory, 'win32')
+    const recipientIdentity = await ensureLocalDeviceSigningKey(recipientDb, safeStorage, recipientDirectory, 'win32')
+    registerPeerCredential(sourceDb, recipientDeviceId, recipientIdentity.credentialId, recipientIdentity.publicKeyDerBase64)
+    registerPeerCredential(recipientDb, sourceDeviceId, sourceIdentity.credentialId, sourceIdentity.publicKeyDerBase64)
+
+    sourceDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
+      .run('idle', sourceDeviceId, recipientDeviceId)
+    recipientDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
+      .run('bootstrap_review_required', recipientDeviceId, sourceDeviceId)
+    sourceDb.prepare('UPDATE sync_device_counters SET next_sequence = ? WHERE device_id = ?')
+      .run(sourceLastSequence, sourceDeviceId)
+
+    recordSyncBootstrapExportManifest(sourceDb, {
+      snapshotId,
+      sourceDeviceId,
+      recipientDeviceId,
+      sourceLastSequence,
+      snapshotContentSha256,
+      encryptedPackageSha256,
+      recipientCredentialId: recipientIdentity.credentialId,
+      transferSha256,
+      imported
+    })
+    markSyncBootstrapExportUploaded(sourceDb, snapshotId, transferSha256)
+
+    recipientDb.prepare(`
+      INSERT INTO sync_bootstrap_imports(
+        snapshot_id, source_device_id, source_last_sequence, content_sha256,
+        imported_business_days, imported_transactions, imported_expenses,
+        imported_payments, imported_tombstones, recipient_device_id,
+        encrypted_package_sha256, transfer_sha256, recipient_credential_id,
+        source_credential_id, review_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+    `).run(
+      snapshotId, sourceDeviceId, sourceLastSequence, snapshotContentSha256,
+      imported.businessDays, imported.transactions, imported.expenses,
+      imported.payments, imported.tombstones, recipientDeviceId,
+      encryptedPackageSha256, transferSha256, recipientIdentity.credentialId,
+      sourceIdentity.credentialId
+    )
+
+    const base = {
+      safeStorage,
+      folderId,
+      platform: 'win32' as NodeJS.Platform,
+      fetcher
+    }
+    const receiverInput = {
+      ...base,
+      db: recipientDb,
+      storageDirectory: recipientDirectory,
+      sourceDeviceId
+    }
+    const sourceInput = {
+      ...base,
+      db: sourceDb,
+      storageDirectory: sourceDirectory,
+      recipientDeviceId
+    }
+
+    const reviewed = await confirmGoogleDriveBootstrapImportReview({
+      ...receiverInput,
+      adminConfirmed: true
+    })
+    assert.equal(reviewed.status, 'awaiting_peer')
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
+
+    const sourceConfirmation = await advanceGoogleDriveBootstrapSourceFinalization(sourceInput)
+    assert.equal(sourceConfirmation.status, 'awaiting_peer')
+    assert.deepEqual(sourceConfirmation.completedSteps, ['source_confirmation'])
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+
+    const recipientAcknowledgement = await advanceGoogleDriveBootstrapReceiverFinalization(receiverInput)
+    assert.equal(recipientAcknowledgement.status, 'awaiting_peer')
+    assert.deepEqual(recipientAcknowledgement.completedSteps, [
+      'review_receipt', 'recipient_acknowledgement'
+    ])
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+
+    const sourceFinalization = await advanceGoogleDriveBootstrapSourceFinalization(sourceInput)
+    assert.equal(sourceFinalization.status, 'awaiting_peer')
+    assert.deepEqual(sourceFinalization.completedSteps, [
+      'source_confirmation', 'source_finalization'
+    ])
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
+
+    const recipientFinalAcknowledgement = await advanceGoogleDriveBootstrapReceiverFinalization(receiverInput)
+    assert.equal(recipientFinalAcknowledgement.status, 'awaiting_peer')
+    assert.deepEqual(recipientFinalAcknowledgement.completedSteps, [
+      'review_receipt', 'recipient_acknowledgement', 'recipient_final_acknowledgement'
+    ])
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+
+    const sourceReady = await advanceGoogleDriveBootstrapSourceFinalization(sourceInput)
+    assert.equal(sourceReady.status, 'ready')
+    assert.deepEqual(sourceReady.completedSteps, [
+      'source_confirmation', 'source_finalization', 'source_ready_acknowledgement'
+    ])
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'ready')
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+
+    const receiverReady = await advanceGoogleDriveBootstrapReceiverFinalization(receiverInput)
+    assert.equal(receiverReady.status, 'ready')
+    assert.deepEqual(receiverReady.completedSteps, [
+      'review_receipt', 'recipient_acknowledgement',
+      'recipient_final_acknowledgement', 'source_ready_acknowledgement'
+    ])
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'ready')
+    assert.equal((recipientDb.prepare(
+      'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
+    ).get(snapshotId) as { review_status: string }).review_status, 'accepted')
+
+    const retriedSource = await advanceGoogleDriveBootstrapSourceFinalization(sourceInput)
+    const retriedReceiver = await advanceGoogleDriveBootstrapReceiverFinalization(receiverInput)
+    assert.equal(retriedSource.status, 'already_ready')
+    assert.equal(retriedReceiver.status, 'already_ready')
+    assert.equal((sourceDb.prepare(
+      'SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE snapshot_id = ?'
+    ).get(snapshotId) as { count: number }).count, 5)
+    assert.equal((recipientDb.prepare(
+      'SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE snapshot_id = ?'
+    ).get(snapshotId) as { count: number }).count, 5)
+  } finally {
+    sourceDb.close()
+    recipientDb.close()
+    rmSync(sourceDirectory, { recursive: true, force: true })
+    rmSync(recipientDirectory, { recursive: true, force: true })
+  }
+})
