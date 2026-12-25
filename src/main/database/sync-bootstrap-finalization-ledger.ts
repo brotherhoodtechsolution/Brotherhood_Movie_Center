@@ -136,6 +136,78 @@ function persistMessage(
 }
 
 /**
+ * Binds an outbound signed message to the local durable export/import record.
+ * A valid local key must never authorize a different bootstrap session.
+ */
+function verifyOutboundBootstrapRecord(
+  db: Database.Database,
+  message: SyncBootstrapFinalizationMessage
+): void {
+  if (message.messageType === 'source_confirmation' || message.messageType === 'source_finalization') {
+    const row = db.prepare(`
+      SELECT e.snapshot_id, e.source_device_id, e.recipient_device_id,
+        e.source_last_sequence, e.snapshot_content_sha256, e.encrypted_package_sha256,
+        e.status, e.accepted_receipt_digest, e.recipient_credential_id,
+        r.receipt_digest, r.recipient_credential_id AS receipt_credential_id
+      FROM sync_bootstrap_exports e
+      LEFT JOIN sync_bootstrap_review_receipts r ON r.snapshot_id = e.snapshot_id
+      WHERE e.snapshot_id = ?
+    `).get(message.snapshotId) as {
+      snapshot_id: string
+      source_device_id: string
+      recipient_device_id: string
+      source_last_sequence: number
+      snapshot_content_sha256: string
+      encrypted_package_sha256: string
+      status: string
+      accepted_receipt_digest: string | null
+      recipient_credential_id: string
+      receipt_digest: string | null
+      receipt_credential_id: string | null
+    } | undefined
+    if (!row || row.source_device_id !== message.sourceDeviceId ||
+        row.recipient_device_id !== message.recipientDeviceId ||
+        row.source_last_sequence !== message.sourceLastSequence ||
+        row.snapshot_content_sha256 !== message.snapshotContentSha256 ||
+        row.encrypted_package_sha256 !== message.encryptedPackageSha256 ||
+        row.status !== 'accepted' || row.accepted_receipt_digest !== message.receiptDigest ||
+        row.receipt_digest !== message.receiptDigest ||
+        row.receipt_credential_id !== row.recipient_credential_id) {
+      throw new Error('Outbound bootstrap finalization does not match the locally accepted export and review receipt.')
+    }
+    return
+  }
+
+  const row = db.prepare(`
+    SELECT snapshot_id, source_device_id, recipient_device_id, source_last_sequence,
+      content_sha256, encrypted_package_sha256, recipient_credential_id,
+      review_status, receipt_digest
+    FROM sync_bootstrap_imports
+    WHERE snapshot_id = ?
+  `).get(message.snapshotId) as {
+    snapshot_id: string
+    source_device_id: string
+    recipient_device_id: string | null
+    source_last_sequence: number
+    content_sha256: string
+    encrypted_package_sha256: string | null
+    recipient_credential_id: string | null
+    review_status: string
+    receipt_digest: string | null
+  } | undefined
+  if (!row || row.source_device_id !== message.sourceDeviceId ||
+      row.recipient_device_id !== message.recipientDeviceId ||
+      row.source_last_sequence !== message.sourceLastSequence ||
+      row.content_sha256 !== message.snapshotContentSha256 ||
+      row.encrypted_package_sha256 !== message.encryptedPackageSha256 ||
+      row.review_status !== 'receipt_created' ||
+      row.receipt_digest !== message.receiptDigest ||
+      row.recipient_credential_id !== message.signerCredentialId) {
+    throw new Error('Outbound bootstrap finalization does not match the locally imported snapshot and review receipt.')
+  }
+}
+
+/**
  * Stores a locally signed handshake message before it is uploaded. This makes
  * retries deterministic across app restarts and prevents a second message
  * from replacing an already-created link in the chain.
@@ -148,6 +220,7 @@ export function recordSyncBootstrapFinalizationMessage(
     if (localDeviceId(db) !== message.signerDeviceId) {
       throw new Error('Only the signing device can record an outbound bootstrap finalization message.')
     }
+    verifyOutboundBootstrapRecord(db, message)
     const expectedPrevious = expectedPreviousDigest(db, message)
     if (message.previousMessageDigest !== expectedPrevious) {
       throw new Error('Outbound bootstrap finalization message does not continue the persisted message chain.')
