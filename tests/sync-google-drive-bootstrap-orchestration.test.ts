@@ -168,6 +168,10 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
     registerPeerCredential(sourceDb, recipientDeviceId, recipientIdentity.credentialId, recipientIdentity.publicKeyDerBase64)
     registerPeerCredential(recipientDb, sourceDeviceId, sourceIdentity.credentialId, sourceIdentity.publicKeyDerBase64)
 
+    sourceDb.prepare("INSERT OR IGNORE INTO sync_state(device_id, sync_status) VALUES (?, 'idle')")
+      .run(recipientDeviceId)
+    recipientDb.prepare("INSERT OR IGNORE INTO sync_state(device_id, sync_status) VALUES (?, 'bootstrap_review_required')")
+      .run(sourceDeviceId)
     sourceDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
       .run('idle', sourceDeviceId, recipientDeviceId)
     recipientDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
