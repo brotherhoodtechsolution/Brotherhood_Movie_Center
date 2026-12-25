@@ -134,13 +134,18 @@ function createDriveTransport(): typeof fetch {
     }
 
     if (url.hostname === 'www.googleapis.com' && url.pathname === '/drive/v3/files' && method === 'GET') {
-      const typeMatch = /key='packageType' and value='([^']+)'/.exec(url.searchParams.get('q') ?? '')
-      const packageType = typeMatch?.[1]
+      const query = url.searchParams.get('q') ?? ''
+      const propertyFilters = [...query.matchAll(/appProperties has \\{ key='([^']+)' and value='([^']+)' \\}/g)]
+        .map((match) => [match[1], match[2]] as const)
+      const parentMatch = /'([^']+)' in parents/.exec(query)
+      const parentId = parentMatch?.[1]
       const matches = [...files.values()]
         .map((item) => item.metadata)
         .filter((metadata) => {
           const properties = metadata.appProperties as Record<string, string>
-          return !packageType || properties.packageType === packageType
+          const parents = metadata.parents as string[] | undefined
+          return (!parentId || parents?.includes(parentId) === true) &&
+            propertyFilters.every(([key, value]) => properties[key] === value)
         })
       return new Response(JSON.stringify({ files: matches }), {
         status: 200, headers: { 'content-type': 'application/json' }
