@@ -145,20 +145,6 @@ const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
 const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
 const [googleDriveMessage, setGoogleDriveMessage] = useState('')
 const [googleDriveError, setGoogleDriveError] = useState('')
-const [bootstrapPeerId, setBootstrapPeerId] = useState('')
-const [bootstrapBusy, setBootstrapBusy] = useState(false)
-const [bootstrapMessage, setBootstrapMessage] = useState('')
-const [bootstrapError, setBootstrapError] = useState('')
-const [bootstrapSummary, setBootstrapSummary] = useState<{
-  snapshotId: string
-  stage: string
-  reviewStatus?: 'pending' | 'receipt_created' | 'accepted'
-  businessDays: number
-  transactions: number
-  expenses: number
-  payments: number
-  tombstones: number
-} | null>(null)
 
 
   useEffect(() => {
@@ -193,71 +179,8 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
       })
       .finally(() => { if (active) setGoogleDriveLoading(false) })
-    window.api.getSyncDevices()
-      .then((devices) => {
-        if (!active) return
-        setLanPeers(devices.map((device) => ({
-          deviceId: device.deviceId,
-          deviceName: device.deviceName,
-          deviceStatus: device.deviceStatus,
-          isLocalDevice: device.isLocalDevice,
-          syncStatus: device.syncStatus,
-          credentialStatus: device.credentialStatus
-        })))
-        setBootstrapPeerId((current) => current || devices.find((device) =>
-          device.deviceStatus === 'active' && device.isLocalDevice === 0 &&
-          device.credentialStatus === 'active'
-        )?.deviceId || '')
-      })
-      .catch((error: unknown) => {
-        if (active) setBootstrapError(error instanceof Error ? error.message : 'Could not load approved synchronization devices.')
-      })
     return () => { active = false }
   }, [activeSection])
-
-  useEffect(() => {
-    if (activeSection !== 'Internet Sync' || !googleDriveConnected || !bootstrapPeerId) return
-    let active = true
-    let refreshing = false
-    const refreshReviewPreview = async (): Promise<void> => {
-      if (refreshing) return
-      refreshing = true
-      try {
-        const preview = await window.api.getGoogleDriveBootstrapReviewPreview(bootstrapPeerId)
-        if (!active) return
-        if (!preview) {
-          setBootstrapSummary(null)
-          setBootstrapError('')
-          return
-        }
-        setBootstrapSummary({
-          snapshotId: preview.snapshotId,
-          reviewStatus: preview.reviewStatus,
-          stage: preview.reviewStatus === 'pending'
-            ? 'Imported on this computer — administrator review required'
-            : preview.reviewStatus === 'receipt_created'
-              ? 'Imported on this computer — review receipt sent'
-              : 'Initial data approved — synchronization ready',
-          businessDays: preview.businessDays,
-          transactions: preview.transactions,
-          expenses: preview.expenses,
-          payments: preview.payments,
-          tombstones: preview.tombstones
-        })
-        setBootstrapError('')
-      } catch (error) {
-        if (active) setBootstrapError(error instanceof Error ? error.message : 'Could not load the imported bootstrap review summary.')
-      } finally {
-        refreshing = false
-      }
-    }
-    void refreshReviewPreview()
-    const refreshTimer = window.setInterval(() => { void refreshReviewPreview() }, 5000)
-    return () => {
-      active = false
-      window.clearInterval(refreshTimer)
-    }
-  }, [activeSection, googleDriveConnected, bootstrapPeerId])
 
   useEffect(() => {
     if (activeSection !== 'LAN Network') return
@@ -616,115 +539,6 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
     } finally {
       setGoogleDriveBusy(false)
-    }
-  }
-
-  const handleBootstrapExport = async (): Promise<void> => {
-    if (!bootstrapPeerId) return
-    setBootstrapBusy(true)
-    setBootstrapError('')
-    setBootstrapMessage('')
-    try {
-      const result = await window.api.exportGoogleDriveBootstrap(bootstrapPeerId)
-      setBootstrapSummary({
-        snapshotId: result.snapshotId,
-        stage: 'Encrypted snapshot uploaded from this computer',
-        ...result.imported
-      })
-      setBootstrapMessage('Initial data package uploaded. On the receiving computer, choose this device and select Receive initial data.')
-    } catch (error) {
-      setBootstrapError(error instanceof Error ? error.message : 'Could not upload the initial data package.')
-    } finally {
-      setBootstrapBusy(false)
-    }
-  }
-
-  const handleBootstrapImport = async (): Promise<void> => {
-    if (!bootstrapPeerId) return
-    setBootstrapBusy(true)
-    setBootstrapError('')
-    setBootstrapMessage('')
-    try {
-      const result = await window.api.importGoogleDriveBootstrap(bootstrapPeerId)
-      if (!result) {
-        setBootstrapSummary(null)
-        setBootstrapMessage('No initial data package is waiting for this device yet.')
-        return
-      }
-      setBootstrapSummary({
-        snapshotId: result.snapshotId,
-        reviewStatus: 'pending',
-        stage: 'Imported on this computer — administrator review required',
-        businessDays: result.businessDays,
-        transactions: result.transactions,
-        expenses: result.expenses,
-        payments: result.payments,
-        tombstones: result.tombstones
-      })
-      setBootstrapMessage('The initial data was imported into this empty computer. Normal synchronization remains paused until an administrator reviews and approves it.')
-    } catch (error) {
-      setBootstrapError(error instanceof Error ? error.message : 'Could not receive the initial data package.')
-    } finally {
-      setBootstrapBusy(false)
-    }
-  }
-
-  const handleBootstrapAdvanceSource = async (): Promise<void> => {
-    if (!bootstrapPeerId) return
-    setBootstrapBusy(true)
-    setBootstrapError('')
-    setBootstrapMessage('')
-    try {
-      const result = await window.api.advanceGoogleDriveBootstrapSource(bootstrapPeerId)
-      setBootstrapMessage('Source handshake: ' + result.status + '. ' +
-        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'No new handshake steps were available yet.'))
-    } catch (error) {
-      setBootstrapError(error instanceof Error ? error.message : 'Could not advance source bootstrap finalization.')
-    } finally {
-      setBootstrapBusy(false)
-    }
-  }
-
-  const handleBootstrapAdvanceReceiver = async (): Promise<void> => {
-    if (!bootstrapPeerId) return
-    setBootstrapBusy(true)
-    setBootstrapError('')
-    setBootstrapMessage('')
-    try {
-      const result = await window.api.advanceGoogleDriveBootstrapReceiver(bootstrapPeerId)
-      setBootstrapMessage('Receiver handshake: ' + result.status + '. ' +
-        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'No new handshake steps were available yet.'))
-    } catch (error) {
-      setBootstrapError(error instanceof Error ? error.message : 'Could not advance receiver bootstrap finalization.')
-    } finally {
-      setBootstrapBusy(false)
-    }
-  }
-
-  const handleBootstrapConfirmReview = async (): Promise<void> => {
-    if (!bootstrapPeerId || !bootstrapSummary || bootstrapSummary.reviewStatus !== 'pending') return
-    const approved = window.confirm(
-      'Review the imported records before continuing.\n\n' +
-      'Business days: ' + bootstrapSummary.businessDays + '\n' +
-      'Transactions: ' + bootstrapSummary.transactions + '\n' +
-      'Expenses: ' + bootstrapSummary.expenses + '\n' +
-      'Payments: ' + bootstrapSummary.payments + '\n' +
-      'Tombstones: ' + bootstrapSummary.tombstones + '\n\n' +
-      'Approve this imported snapshot and allow the secure finalization process to continue?'
-    )
-    if (!approved) return
-    setBootstrapBusy(true)
-    setBootstrapError('')
-    setBootstrapMessage('')
-    try {
-      const result = await window.api.confirmGoogleDriveBootstrapReview(bootstrapPeerId, true)
-      setBootstrapSummary((current) => current ? { ...current, reviewStatus: 'receipt_created', stage: 'Review approved — finalization in progress' } : current)
-      setBootstrapMessage('Administrator review: ' + result.status + '. ' +
-        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'Waiting for the other computer to continue.'))
-    } catch (error) {
-      setBootstrapError(error instanceof Error ? error.message : 'Could not approve the imported bootstrap records.')
-    } finally {
-      setBootstrapBusy(false)
     }
   }
 

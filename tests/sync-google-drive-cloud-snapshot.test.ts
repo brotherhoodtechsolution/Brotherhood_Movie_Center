@@ -29,7 +29,8 @@ function canonical(value: unknown): unknown {
   }
   return value
 }
-const { contentSha256: _ignored, ...body } = snapshot
+const body = { ...snapshot }
+delete (body as { contentSha256?: string }).contentSha256
 snapshot.contentSha256 = createHash('sha256').update(JSON.stringify(canonical(body))).digest('hex')
 function response(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
@@ -85,7 +86,8 @@ test('download verifies the full file digest and snapshot identity before return
 })
 
 test('refuses to overwrite a different initial snapshot already in the workspace', async () => {
-  const { contentSha256: _oldDigest, ...changedBody } = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
+  const changedBody = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
+delete (changedBody as { contentSha256?: string }).contentSha256
   const changed = { ...changedBody, contentSha256: createHash('sha256').update(JSON.stringify(canonical(changedBody))).digest('hex') }
   await assert.rejects(publishGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, snapshot: changed, fetcher: makeFetcher() }), /already has a different initial snapshot/)
 })
