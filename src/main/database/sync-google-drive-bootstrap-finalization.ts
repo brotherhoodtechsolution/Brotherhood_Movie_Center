@@ -32,7 +32,6 @@ import {
   downloadGoogleDriveBootstrapControlMessage,
   listGoogleDriveBootstrapControlMessages,
   uploadGoogleDriveBootstrapControlMessage,
-  type GoogleDriveBootstrapControlFile
 } from './sync-google-drive-bootstrap-control-api.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -297,7 +296,7 @@ export async function advanceGoogleDriveBootstrapSourceFinalization(input: {
   const sourceCredentialId = activeCredentialId(input.db, sourceDeviceId)
   let previousDigest = receiptDigest
 
-  previousDigest = await deliverOutbound({
+  await deliverOutbound({
     ...input, accessToken, context, receiptDigest,
     messageType: 'source_confirmation',
     previousMessageDigest: previousDigest,
