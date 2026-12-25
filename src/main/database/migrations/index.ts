@@ -21,6 +21,7 @@ import { syncBootstrapReceiverReviewMigration } from './018_sync_bootstrap_recei
 import { syncBootstrapSourceCredentialMigration } from './019_sync_bootstrap_source_credential'
 import { syncBootstrapFinalizationLedgerMigration } from './020_sync_bootstrap_finalization_ledger'
 import { syncBootstrapFinalizationReadyAckMigration } from './021_sync_bootstrap_finalization_ready_ack'
+import { syncBootstrapExportRecoveryMigration } from './022_sync_bootstrap_export_recovery'
 
 export interface Migration {
   version: number
@@ -49,7 +50,8 @@ const migrations: Migration[] = [
   syncBootstrapReceiverReviewMigration,
   syncBootstrapSourceCredentialMigration,
   syncBootstrapFinalizationLedgerMigration,
-  syncBootstrapFinalizationReadyAckMigration
+  syncBootstrapFinalizationReadyAckMigration,
+  syncBootstrapExportRecoveryMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

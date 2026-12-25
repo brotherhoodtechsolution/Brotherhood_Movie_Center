@@ -10,11 +10,15 @@ import { createSyncBootstrapKeyEnvelope } from './sync-bootstrap-key-handoff.ts'
 import { createSyncBootstrapSnapshot } from './sync-bootstrap.ts'
 import { createSyncBootstrapTransfer } from './sync-bootstrap-transfer.ts'
 import {
+  cancelPreparedSyncBootstrapExport,
+  getActiveSyncBootstrapExportForRecipient,
   getSyncBootstrapTransferDigest,
+  markSyncBootstrapExportUploaded,
   recordSyncBootstrapExportManifest
 } from './sync-bootstrap-review-ledger.ts'
 import { getGoogleDriveAccessToken } from './sync-google-drive-token-provider.ts'
 import {
+  listGoogleDriveBootstrapPackages,
   uploadGoogleDriveBootstrapPackage,
   type GoogleDriveBootstrapFile
 } from './sync-google-drive-bootstrap-api.ts'
@@ -33,8 +37,9 @@ function localDeviceId(db: Database.Database): string {
 
 /**
  * Creates and uploads one encrypted, recipient-bound initial snapshot. The
- * durable export manifest is committed only after Drive confirms the complete
- * object. The peer remains pending until its signed review receipt is verified.
+ * durable prepared manifest is committed before upload, then promoted only
+ * after Drive confirms the complete object. The peer remains pending until its
+ * signed review receipt and finalization handshake are verified.
  */
 export async function createAndUploadGoogleDriveBootstrapPackage(input: {
   db: Database.Database
@@ -69,6 +74,39 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
   if (!peer || peer.status !== 'active' || !peerSync || peerSync.sync_status !== 'idle' ||
       !recipientCredential || !delivery || delivery.bootstrap_status !== 'pending') {
     throw new Error('Bootstrap recipient must be an active, approved peer awaiting its initial bootstrap.')
+  }
+
+  const accessToken = await getGoogleDriveAccessToken(
+    input.db, input.safeStorage, input.platform, input.fetcher
+  )
+  const existingExport = getActiveSyncBootstrapExportForRecipient(input.db, input.recipientDeviceId)
+  if (existingExport) {
+    if (existingExport.status === 'accepted') {
+      throw new Error('This bootstrap export has already been reviewed; resume its finalization instead of creating another snapshot.')
+    }
+    const driveFiles = await listGoogleDriveBootstrapPackages({
+      accessToken, folderId: input.folderId,
+      recipientDeviceId: input.recipientDeviceId, sourceDeviceId,
+      fetcher: input.fetcher
+    })
+    const matches = driveFiles.filter((file) => file.snapshotId === existingExport.snapshotId)
+    if (matches.length > 1) throw new Error('Multiple Google Drive files exist for the same bootstrap snapshot; manual review is required.')
+    if (matches.length === 1) {
+      const file = matches[0]
+      if (file.sourceLastSequence !== existingExport.sourceLastSequence ||
+          file.contentSha256 !== existingExport.transferSha256) {
+        throw new Error('The existing Google Drive bootstrap file conflicts with its prepared local export.')
+      }
+      if (existingExport.uploadState === 'prepared') {
+        markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)
+      }
+      return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
+    }
+    if (existingExport.uploadState === 'prepared') {
+      cancelPreparedSyncBootstrapExport(input.db, existingExport.snapshotId, existingExport.transferSha256)
+    } else {
+      throw new Error('The previously confirmed Google Drive bootstrap file is missing; refusing to create a replacement snapshot automatically.')
+    }
   }
 
   const snapshot = createSyncBootstrapSnapshot(input.db)
@@ -106,22 +144,6 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       keyEnvelope
     })
     const transferSha256 = getSyncBootstrapTransferDigest(transfer)
-    const accessToken = await getGoogleDriveAccessToken(
-      input.db, input.safeStorage, input.platform, input.fetcher
-    )
-    const file = await uploadGoogleDriveBootstrapPackage({
-      accessToken,
-      folderId: input.folderId,
-      descriptor: {
-        snapshotId: snapshot.snapshotId,
-        sourceDeviceId,
-        recipientDeviceId: input.recipientDeviceId,
-        sourceLastSequence: snapshot.sourceLastSequence
-      },
-      encryptedPackage: transfer,
-      fetcher: input.fetcher
-    })
-
     recordSyncBootstrapExportManifest(input.db, {
       snapshotId: snapshot.snapshotId,
       sourceDeviceId,
@@ -140,6 +162,20 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       },
       createdAt: snapshot.createdAt
     })
+    const file = await uploadGoogleDriveBootstrapPackage({
+      accessToken,
+      folderId: input.folderId,
+      descriptor: {
+        snapshotId: snapshot.snapshotId,
+        sourceDeviceId,
+        recipientDeviceId: input.recipientDeviceId,
+        sourceLastSequence: snapshot.sourceLastSequence
+      },
+      encryptedPackage: transfer,
+      fetcher: input.fetcher
+    })
+
+    markSyncBootstrapExportUploaded(input.db, snapshot.snapshotId, transferSha256)
     return {
       file,
       snapshotId: snapshot.snapshotId,

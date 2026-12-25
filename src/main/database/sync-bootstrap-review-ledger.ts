@@ -31,6 +31,7 @@ interface ExportRow {
   payments: number
   tombstones: number
   status: string
+  upload_state: 'prepared' | 'uploaded' | 'cancelled'
   accepted_receipt_digest: string | null
 }
 
@@ -68,15 +69,15 @@ function readExport(db: Database.Database, snapshotId: string): ExportRow | unde
     SELECT source_device_id, recipient_device_id, recipient_credential_id,
       source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
       transfer_sha256, business_days, transactions, expenses, payments, tombstones,
-      status, accepted_receipt_digest
+      status, upload_state, accepted_receipt_digest
     FROM sync_bootstrap_exports WHERE snapshot_id = ?
   `).get(snapshotId) as ExportRow | undefined
 }
 
 /**
- * Persists the exact peer, credential, snapshot and package digests only after
- * the combined transfer has been uploaded successfully to the dedicated Drive
- * bootstrap transport. The transfer bytes and pairing secret are never stored.
+ * Persists the exact peer, credential, snapshot and package digests before the
+ * dedicated Drive upload. The upload_state remains prepared until Drive confirms
+ * the complete object. Transfer bytes and pairing secrets are never stored.
  */
 export function recordSyncBootstrapExportManifest(
   db: Database.Database,
@@ -136,7 +137,8 @@ export function recordSyncBootstrapExportManifest(
         existing.expenses === input.imported.expenses &&
         existing.payments === input.imported.payments &&
         existing.tombstones === input.imported.tombstones &&
-        existing.status === 'uploaded'
+        existing.status === 'uploaded' &&
+        (existing.upload_state === 'prepared' || existing.upload_state === 'uploaded')
       if (!same) throw new Error('Bootstrap snapshot identifier is already bound to a different export.')
       return
     }
@@ -146,8 +148,8 @@ export function recordSyncBootstrapExportManifest(
         snapshot_id, source_device_id, recipient_device_id, recipient_credential_id,
         source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
         transfer_sha256, business_days, transactions, expenses, payments, tombstones,
-        created_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded')
+        created_at, status, upload_state
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded', 'prepared')
     `).run(
       input.snapshotId, input.sourceDeviceId, input.recipientDeviceId, input.recipientCredentialId,
       input.sourceLastSequence, input.snapshotContentSha256, input.encryptedPackageSha256,
@@ -156,6 +158,97 @@ export function recordSyncBootstrapExportManifest(
     )
   })
   write()
+}
+
+
+export interface SyncBootstrapExportRecord {
+  snapshotId: string
+  sourceDeviceId: string
+  recipientDeviceId: string
+  recipientCredentialId: string
+  sourceLastSequence: number
+  snapshotContentSha256: string
+  encryptedPackageSha256: string
+  transferSha256: string
+  imported: SyncBootstrapReviewReceipt['imported']
+  status: 'uploaded' | 'accepted' | 'cancelled'
+  uploadState: 'prepared' | 'uploaded' | 'cancelled'
+}
+
+/** Returns the single non-cancelled export for a recipient; ambiguity fails closed. */
+export function getActiveSyncBootstrapExportForRecipient(
+  db: Database.Database, recipientDeviceId: string
+): SyncBootstrapExportRecord | null {
+  if (!UUID.test(recipientDeviceId)) throw new Error('Bootstrap recipient identity is invalid.')
+  const rows = db.prepare(`
+    SELECT snapshot_id, source_device_id, recipient_device_id, recipient_credential_id,
+      source_last_sequence, snapshot_content_sha256, encrypted_package_sha256, transfer_sha256,
+      business_days, transactions, expenses, payments, tombstones, status, upload_state
+    FROM sync_bootstrap_exports
+    WHERE recipient_device_id = ? AND status <> 'cancelled'
+    ORDER BY created_at DESC, snapshot_id DESC LIMIT 2
+  `).all(recipientDeviceId) as Array<{
+    snapshot_id: string; source_device_id: string; recipient_device_id: string
+    recipient_credential_id: string; source_last_sequence: number
+    snapshot_content_sha256: string; encrypted_package_sha256: string; transfer_sha256: string
+    business_days: number; transactions: number; expenses: number; payments: number
+    tombstones: number; status: 'uploaded' | 'accepted' | 'cancelled'
+    upload_state: 'prepared' | 'uploaded' | 'cancelled'
+  }>
+  if (rows.length > 1) throw new Error('Multiple active bootstrap exports exist for this recipient; manual review is required.')
+  const row = rows[0]
+  if (!row) return null
+  return {
+    snapshotId: row.snapshot_id, sourceDeviceId: row.source_device_id,
+    recipientDeviceId: row.recipient_device_id, recipientCredentialId: row.recipient_credential_id,
+    sourceLastSequence: row.source_last_sequence, snapshotContentSha256: row.snapshot_content_sha256,
+    encryptedPackageSha256: row.encrypted_package_sha256, transferSha256: row.transfer_sha256,
+    imported: {
+      businessDays: row.business_days, transactions: row.transactions,
+      expenses: row.expenses, payments: row.payments, tombstones: row.tombstones
+    },
+    status: row.status, uploadState: row.upload_state
+  }
+}
+
+/** Promotes a prepared manifest only after Drive confirms its exact file and digest. */
+export function markSyncBootstrapExportUploaded(
+  db: Database.Database, snapshotId: string, transferSha256: string
+): void {
+  if (!UUID.test(snapshotId) || !SHA256.test(transferSha256)) throw new Error('Bootstrap uploaded-export identity or digest is invalid.')
+  const update = db.transaction(() => {
+    const row = readExport(db, snapshotId)
+    if (!row || localDeviceId(db) !== row.source_device_id || row.transfer_sha256 !== transferSha256) {
+      throw new Error('Bootstrap uploaded object does not match its prepared local export.')
+    }
+    if (row.upload_state === 'uploaded') return
+    if (row.upload_state !== 'prepared' || row.status !== 'uploaded') throw new Error('Bootstrap export is not in a prepared upload state.')
+    db.prepare(`
+      UPDATE sync_bootstrap_exports SET upload_state = 'uploaded'
+      WHERE snapshot_id = ? AND status = 'uploaded' AND upload_state = 'prepared' AND transfer_sha256 = ?
+    `).run(snapshotId, transferSha256)
+  })
+  update()
+}
+
+/** Cancels a prepared export only after recovery confirms no complete Drive object exists. */
+export function cancelPreparedSyncBootstrapExport(
+  db: Database.Database, snapshotId: string, transferSha256: string
+): void {
+  if (!UUID.test(snapshotId) || !SHA256.test(transferSha256)) throw new Error('Bootstrap prepared-export identity or digest is invalid.')
+  const update = db.transaction(() => {
+    const row = readExport(db, snapshotId)
+    if (!row || localDeviceId(db) !== row.source_device_id || row.transfer_sha256 !== transferSha256) {
+      throw new Error('Bootstrap cancellation does not match the prepared local export.')
+    }
+    if (row.upload_state === 'cancelled' && row.status === 'cancelled') return
+    if (row.upload_state !== 'prepared' || row.status !== 'uploaded') throw new Error('Only a prepared, unaccepted export can be cancelled.')
+    db.prepare(`
+      UPDATE sync_bootstrap_exports SET upload_state = 'cancelled', status = 'cancelled'
+      WHERE snapshot_id = ? AND status = 'uploaded' AND upload_state = 'prepared'
+    `).run(snapshotId)
+  })
+  update()
 }
 
 /**
@@ -179,7 +272,9 @@ export function acceptSyncBootstrapReviewReceipt(
   const accept = db.transaction(() => {
     const manifest = readExport(db, snapshotId)
     if (!manifest) throw new Error('No matching uploaded bootstrap export was found.')
-    if (manifest.status === 'cancelled') throw new Error('This bootstrap export was cancelled.')
+    if (manifest.status === 'cancelled' || manifest.upload_state !== 'uploaded') {
+      throw new Error('Bootstrap export has not been confirmed as uploaded to Google Drive.')
+    }
     if (localDeviceId(db) !== manifest.source_device_id) {
       throw new Error('Bootstrap review receipt was delivered to the wrong source device.')
     }
