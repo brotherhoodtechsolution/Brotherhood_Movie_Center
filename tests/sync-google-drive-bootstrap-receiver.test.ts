@@ -4,6 +4,7 @@ import test from 'node:test'
 import { importNextGoogleDriveBootstrapPackage } from '../src/main/database/sync-google-drive-bootstrap-receiver.ts'
 import { createAndUploadGoogleDriveBootstrapPackage } from '../src/main/database/sync-google-drive-bootstrap-source.ts'
 import { advanceGoogleDriveBootstrapReceiverFinalization } from '../src/main/database/sync-google-drive-bootstrap-finalization.ts'
+import { confirmGoogleDriveBootstrapImportReview } from '../src/main/database/sync-google-drive-bootstrap-finalization.ts'
 
 const sourceDeviceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const recipientDeviceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -135,6 +136,33 @@ test('bootstrap receiver never creates or publishes a review receipt before expl
     assert.equal((db.prepare(
       'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
     ).get(snapshotId) as { review_status: string }).review_status, 'pending')
+  } finally {
+    db.close()
+  }
+})
+
+
+test('bootstrap receiver rejects an unconfirmed administrator decision before reading or publishing review data', async () => {
+  const db = setup()
+  let networkCalls = 0
+  try {
+    await assert.rejects(
+      confirmGoogleDriveBootstrapImportReview({
+        db,
+        safeStorage: {} as never,
+        storageDirectory: '/test-only',
+        folderId: 'folder_123456789',
+        sourceDeviceId,
+        adminConfirmed: false,
+        fetcher: async () => {
+          networkCalls += 1
+          throw new Error('Drive must not be contacted for an unconfirmed review')
+        }
+      }),
+      /administrator must explicitly confirm/
+    )
+    assert.equal(networkCalls, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_imports').get() as { count: number }).count, 0)
   } finally {
     db.close()
   }
