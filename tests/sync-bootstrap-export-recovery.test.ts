@@ -44,7 +44,17 @@ function createDatabase(): Database.Database {
   return db
 }
 
-function manifest(snapshotId: string, transferSha256: string) {
+function manifest(snapshotId: string, transferSha256: string): {
+  snapshotId: string
+  sourceDeviceId: string
+  recipientDeviceId: string
+  recipientCredentialId: string
+  sourceLastSequence: number
+  snapshotContentSha256: string
+  encryptedPackageSha256: string
+  transferSha256: string
+  imported: { businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number }
+} {
   return {
     snapshotId, sourceDeviceId: source, recipientDeviceId: recipient,
     recipientCredentialId: credential, sourceLastSequence: 17,
