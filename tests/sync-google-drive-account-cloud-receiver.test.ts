@@ -109,7 +109,7 @@ function validCloudChange(sequence: number): Record<string, unknown> {
 }
 
 function cloudReference(change: Record<string, unknown>): Record<string, unknown> {
-  const digest = createHash('sha256').update(JSON.stringify(canonical(change))).digest('hex')
+  const digest = createHash('sha256').update((JSON.stringify(canonical(change)) ?? '')).digest('hex')
   const sequence = Number(change.deviceSequence)
   return {
     id: 'drive_file_' + String(sequence).padStart(10, '0'),
