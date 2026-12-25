@@ -199,6 +199,9 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
   folderId: string
   descriptor: GoogleDriveBootstrapDescriptor
   encryptedPackage: Uint8Array
+  resumeSessionUrl?: string
+  onSessionCreated?: (sessionUrl: string) => Promise<void> | void
+  onSessionCompleted?: () => Promise<void> | void
   fetcher?: typeof fetch
 }): Promise<GoogleDriveBootstrapFile> {
   assertDriveId(input.folderId, 'folder ID')
@@ -234,27 +237,54 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
       contentSha256: digest
     }
   }
-    const startUrl = new URL(DRIVE_UPLOAD_API + '/files')
-    startUrl.searchParams.set('uploadType', 'resumable')
-    startUrl.searchParams.set('fields', 'id,name,mimeType,size,appProperties,createdTime')
-    const start = await fetcher(startUrl, {
-      method: 'POST',
-      headers: {
-        ...headers(input.accessToken),
-        'content-type': 'application/json; charset=UTF-8',
-        'x-upload-content-type': MIME_TYPE,
-        'x-upload-content-length': String(bytes.length)
-      },
-      body: JSON.stringify(metadata),
-      signal: AbortSignal.timeout(20_000)
-    })
-    if (!start.ok) await checkResponse(start, 'resumable session creation')
-    const location = start.headers.get('location')
-    if (!location) throw new Error('Google Drive did not return a resumable upload session.')
-    const sessionUrl = validateSessionUrl(location)
-
+    let sessionUrl: URL | null = input.resumeSessionUrl
+      ? validateSessionUrl(input.resumeSessionUrl)
+      : null
     let offset = 0
     let completed: GoogleDriveBootstrapFile | null = null
+
+    // A persisted session must be probed before sending any bytes. This recovers
+    // Drive's authoritative offset after a process restart and avoids replaying
+    // already accepted chunks.
+    if (sessionUrl) {
+      const probe = await fetcher(sessionUrl, {
+        method: 'PUT',
+        headers: { 'content-length': '0', 'content-range': 'bytes */' + bytes.length },
+        signal: AbortSignal.timeout(20_000)
+      })
+      if (probe.status === 308) {
+        offset = confirmedOffset(probe, bytes.length)
+      } else if (probe.ok) {
+        completed = parseFile(await readJson(probe))
+        offset = bytes.length
+      } else if (probe.status === 404 || probe.status === 410) {
+        sessionUrl = null
+      } else {
+        await checkResponse(probe, 'resumable upload recovery check')
+      }
+    }
+
+    if (!sessionUrl) {
+      const startUrl = new URL(DRIVE_UPLOAD_API + '/files')
+      startUrl.searchParams.set('uploadType', 'resumable')
+      startUrl.searchParams.set('fields', 'id,name,mimeType,size,appProperties,createdTime')
+      const start = await fetcher(startUrl, {
+        method: 'POST',
+        headers: {
+          ...headers(input.accessToken),
+          'content-type': 'application/json; charset=UTF-8',
+          'x-upload-content-type': MIME_TYPE,
+          'x-upload-content-length': String(bytes.length)
+        },
+        body: JSON.stringify(metadata),
+        signal: AbortSignal.timeout(20_000)
+      })
+      if (!start.ok) await checkResponse(start, 'resumable session creation')
+      const location = start.headers.get('location')
+      if (!location) throw new Error('Google Drive did not return a resumable upload session.')
+      sessionUrl = validateSessionUrl(location)
+      await input.onSessionCreated?.(sessionUrl.toString())
+    }
     let attempts = 0
     while (offset < bytes.length && attempts < 4) {
       const end = Math.min(offset + CHUNK_BYTES, bytes.length)
@@ -312,6 +342,7 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
         completed.size !== bytes.length || completed.contentSha256 !== digest) {
       throw new Error('Google Drive upload response does not match the submitted bootstrap snapshot.')
     }
+    await input.onSessionCompleted?.()
     return completed
   } finally {
     bytes.fill(0)
