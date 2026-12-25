@@ -43,6 +43,7 @@ interface ExportRow {
   encrypted_package_sha256: string
   status: string
   accepted_receipt_digest: string | null
+  finalized_at: string | null
 }
 
 interface ImportRow {
@@ -56,6 +57,7 @@ interface ImportRow {
   recipient_credential_id: string | null
   review_status: string
   receipt_digest: string | null
+  finalized_at: string | null
 }
 
 function readSetting(db: Database.Database, key: string): string {
@@ -78,7 +80,7 @@ function readExport(db: Database.Database, snapshotId: string): ExportRow {
   const row = db.prepare(`
     SELECT snapshot_id, source_device_id, source_credential_id, recipient_device_id, recipient_credential_id,
       source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
-      status, accepted_receipt_digest
+      status, accepted_receipt_digest, finalized_at
     FROM sync_bootstrap_exports WHERE snapshot_id = ?
   `).get(snapshotId) as ExportRow | undefined
   if (!row) throw new Error('The source bootstrap export manifest was not found.')
@@ -95,7 +97,7 @@ function readImport(db: Database.Database, snapshotId: string): ImportRow {
   const row = db.prepare(`
     SELECT snapshot_id, source_device_id, source_credential_id, source_last_sequence,
       content_sha256, recipient_device_id, encrypted_package_sha256,
-      recipient_credential_id, review_status, receipt_digest
+      recipient_credential_id, review_status, receipt_digest, finalized_at
     FROM sync_bootstrap_imports WHERE snapshot_id = ?
   `).get(snapshotId) as ImportRow | undefined
   if (!row) throw new Error('The receiver bootstrap import manifest was not found.')
@@ -392,6 +394,11 @@ export async function advanceGoogleDriveBootstrapSourceFinalization(input: {
       receiptDigest
     })
     markPeerReadyIdempotently(input.db, context.recipientDeviceId, context.sourceLastSequence)
+    input.db.prepare(`
+      UPDATE sync_bootstrap_exports SET finalized_at = CURRENT_TIMESTAMP
+      WHERE snapshot_id = ? AND status = 'accepted'
+        AND accepted_receipt_digest = ? AND finalized_at IS NULL
+    `).run(input.snapshotId, receiptDigest)
   })
   finalize()
   void confirmation
@@ -459,6 +466,10 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
     `).get(context.sourceDeviceId) as { bootstrap_status: string; baseline_sequence: number | null } | undefined
     if (statuses.get(localId) === 'idle' && statuses.get(context.sourceDeviceId) === 'idle' &&
         delivery?.bootstrap_status === 'ready' && delivery.baseline_sequence === 0) {
+      input.db.prepare(`
+        UPDATE sync_bootstrap_imports SET finalized_at = COALESCE(finalized_at, CURRENT_TIMESTAMP)
+        WHERE snapshot_id = ?
+      `).run(input.snapshotId)
       return
     }
     if (statuses.get(localId) !== 'bootstrap_review_required' ||
@@ -471,6 +482,10 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
     `).run(localId, context.sourceDeviceId)
     if (!input.db.inTransaction) throw new Error('Bootstrap finalization must remain inside its database transaction.')
     markPeerReadyIdempotently(input.db, context.sourceDeviceId, 0)
+    input.db.prepare(`
+      UPDATE sync_bootstrap_imports SET finalized_at = CURRENT_TIMESTAMP
+      WHERE snapshot_id = ? AND finalized_at IS NULL
+    `).run(input.snapshotId)
   })
   finalize()
 
