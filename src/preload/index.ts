@@ -21,6 +21,7 @@ const api = {
   runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
   exportGoogleDriveBootstrap: (recipientDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-export', { recipientDeviceId }),
   importGoogleDriveBootstrap: (sourceDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-import', { sourceDeviceId }),
+  getGoogleDriveBootstrapReviewPreview: (sourceDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-review-preview', { sourceDeviceId }),
   advanceGoogleDriveBootstrapSource: (recipientDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-advance-source', { recipientDeviceId }),
   advanceGoogleDriveBootstrapReceiver: (sourceDeviceId: string) => ipcRenderer.invoke('sync-google-drive:bootstrap-advance-receiver', { sourceDeviceId }),
   confirmGoogleDriveBootstrapReview: (sourceDeviceId: string, confirmed: boolean) => ipcRenderer.invoke('sync-google-drive:bootstrap-confirm-review', { sourceDeviceId, confirmed }),
