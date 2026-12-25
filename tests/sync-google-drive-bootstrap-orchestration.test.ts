@@ -79,7 +79,8 @@ const accessToken = 'new_google_access_token_value_long_enough'
 
 const safeStorage: SecureStorageAdapter = {
   isAsyncEncryptionAvailable: async () => true,
-  getSelectedStorageBackend: () => 'win32_protected_data',
+  // The CI runner is Linux, so exercise the same protected keyring policy as its runtime.
+  getSelectedStorageBackend: () => 'gnome_libsecret',
   encryptStringAsync: async (value) => Buffer.from(value, 'utf8'),
   decryptStringAsync: async (value) => ({ result: value.toString('utf8'), shouldReEncrypt: false })
 }
