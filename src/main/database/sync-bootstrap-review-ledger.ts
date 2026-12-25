@@ -34,6 +34,7 @@ interface ExportRow {
   tombstones: number
   status: string
   accepted_receipt_digest: string | null
+  finalized_at: string | null
 }
 
 function localDeviceId(db: Database.Database): string {
@@ -70,7 +71,7 @@ function readExport(db: Database.Database, snapshotId: string): ExportRow | unde
     SELECT source_device_id, source_credential_id, recipient_device_id, recipient_credential_id,
       source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
       transfer_sha256, business_days, transactions, expenses, payments, tombstones,
-      status, accepted_receipt_digest
+      status, accepted_receipt_digest, finalized_at
     FROM sync_bootstrap_exports WHERE snapshot_id = ?
   `).get(snapshotId) as ExportRow | undefined
 }
@@ -128,6 +129,16 @@ export function recordSyncBootstrapExportManifest(
     ).get(input.sourceDeviceId) as { next_sequence: number } | undefined
     if (!counter || input.sourceLastSequence > counter.next_sequence) {
       throw new Error('Bootstrap baseline is ahead of the source change history.')
+    }
+
+    const pendingExport = db.prepare(`
+      SELECT snapshot_id FROM sync_bootstrap_exports
+      WHERE recipient_device_id = ? AND status IN ('uploaded', 'accepted')
+        AND finalized_at IS NULL
+      LIMIT 1
+    `).get(input.recipientDeviceId) as { snapshot_id: string } | undefined
+    if (pendingExport && pendingExport.snapshot_id !== input.snapshotId) {
+      throw new Error('This peer already has an unfinished bootstrap export. Complete or cancel it before creating another snapshot.')
     }
 
     const existing = readExport(db, input.snapshotId)
