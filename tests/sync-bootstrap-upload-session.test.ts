@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import test from 'node:test'
+import type { SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 import {
   clearBootstrapUploadSession,
   getBootstrapUploadSession,
@@ -20,7 +21,7 @@ const binding: BootstrapUploadSessionBinding = {
   totalBytes: 4096
 }
 
-function fixture() {
+function fixture(): { db: Database.Database; safeStorage: SecureStorageAdapter } {
   const db = new Database(':memory:')
   db.exec(`
     CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TEXT);
