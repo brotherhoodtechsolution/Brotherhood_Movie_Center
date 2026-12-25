@@ -147,7 +147,7 @@ test('bootstrap upload resets retry budget after Drive confirms forward progress
         }
         const range = new Headers(init.headers).get('content-range') ?? ''
         if (range.startsWith('bytes */')) {
-          const match = /^bytes (\\d+)-(\\d+)\\/(\\d+)$/.exec(currentRange)
+          const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(currentRange)
           assert.ok(match)
           interruptedChunks += 1
           return new Response(null, {
