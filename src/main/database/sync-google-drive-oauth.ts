@@ -133,7 +133,7 @@ function parseTokenResponse(value: unknown): GoogleDriveOAuthTokens {
       data.access_token.length > 8192 || data.token_type !== 'Bearer' ||
       !Number.isSafeInteger(data.expires_in) || Number(data.expires_in) < 60 ||
       typeof data.scope !== 'string' ||
-      !GOOGLE_DRIVE_REQUIRED_SCOPES.every((requiredScope) => data.scope!.split(/\\s+/).includes(requiredScope)) ||
+      !GOOGLE_DRIVE_REQUIRED_SCOPES.every((requiredScope) => data.scope!.split(/\s+/).includes(requiredScope)) ||
       (data.refresh_token !== undefined &&
         (typeof data.refresh_token !== 'string' || data.refresh_token.length > 8192))) {
     throw new Error('Google OAuth token response is missing required Drive authorization fields.')
