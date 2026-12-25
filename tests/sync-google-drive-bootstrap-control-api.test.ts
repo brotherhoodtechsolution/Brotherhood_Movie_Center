@@ -94,7 +94,7 @@ test('bootstrap control upload uses bounded multipart JSON and exact peer metada
     }
   })
   assert.equal(uploaded.messageDigest, getSyncBootstrapFinalizationMessageDigest(message))
-  assert.match(uploadBody, JSON.stringify(message))
+  assert.ok(uploadBody.includes(JSON.stringify(message)))
   bytes.fill(0)
 })
 
