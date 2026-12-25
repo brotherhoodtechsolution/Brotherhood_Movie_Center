@@ -555,8 +555,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               <div className="dashboard-search-results">
                 {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((item) => (
                   <button key={item.name} type="button" onClick={() => {
-                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : undefined)
-                    setActivePage(item.name === 'Backup & Restore' ? 'Settings' : item.name)
+                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : item.name === 'Internet Sync' ? 'Internet Sync' : undefined)
+                    setActivePage(item.name === 'Backup & Restore' || item.name === 'Internet Sync' ? 'Settings' : item.name)
                     setSearchOpen(false)
                   }}>
                     <span>{item.name}</span>
