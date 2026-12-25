@@ -11,7 +11,8 @@ const MESSAGE_ORDER: readonly SyncBootstrapFinalizationMessageType[] = [
   'source_confirmation',
   'recipient_acknowledgement',
   'source_finalization',
-  'recipient_final_acknowledgement'
+  'recipient_final_acknowledgement',
+  'source_ready_acknowledgement'
 ]
 
 interface LedgerRow {
@@ -143,7 +144,8 @@ function verifyOutboundBootstrapRecord(
   db: Database.Database,
   message: SyncBootstrapFinalizationMessage
 ): void {
-  if (message.messageType === 'source_confirmation' || message.messageType === 'source_finalization') {
+  if (message.messageType === 'source_confirmation' || message.messageType === 'source_finalization' ||
+      message.messageType === 'source_ready_acknowledgement') {
     const row = db.prepare(`
       SELECT e.snapshot_id, e.source_device_id, e.recipient_device_id,
         e.source_last_sequence, e.snapshot_content_sha256, e.encrypted_package_sha256,

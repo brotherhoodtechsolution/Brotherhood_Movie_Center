@@ -14,7 +14,8 @@ const MESSAGE_TYPES = [
   'source_confirmation',
   'recipient_acknowledgement',
   'source_finalization',
-  'recipient_final_acknowledgement'
+  'recipient_final_acknowledgement',
+  'source_ready_acknowledgement'
 ] as const
 
 export type SyncBootstrapFinalizationMessageType = typeof MESSAGE_TYPES[number]
@@ -57,7 +58,7 @@ function assertCredentialId(value: string): void {
 }
 
 function signerForType(type: SyncBootstrapFinalizationMessageType, context: SyncBootstrapReviewContext): string {
-  return type === 'source_confirmation' || type === 'source_finalization'
+  return type === 'source_confirmation' || type === 'source_finalization' || type === 'source_ready_acknowledgement'
     ? context.sourceDeviceId
     : context.recipientDeviceId
 }
@@ -119,7 +120,7 @@ function parseMessage(value: unknown): SyncBootstrapFinalizationMessage {
   return message
 }
 
-/** Signs one link in the four-message, two-device finalization chain. */
+/** Signs one link in the five-message, two-device finalization chain. */
 export async function createSyncBootstrapFinalizationMessage(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter

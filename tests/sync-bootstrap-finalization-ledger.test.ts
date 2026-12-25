@@ -13,6 +13,7 @@ import {
 } from '../src/main/database/sync-bootstrap-finalization.ts'
 import type { SyncBootstrapReviewContext } from '../src/main/database/sync-bootstrap-review.ts'
 import { syncBootstrapFinalizationLedgerMigration } from '../src/main/database/migrations/020_sync_bootstrap_finalization_ledger.ts'
+import { syncBootstrapFinalizationReadyAckMigration } from '../src/main/database/migrations/021_sync_bootstrap_finalization_ready_ack.ts'
 
 const context: SyncBootstrapReviewContext = {
   snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -56,6 +57,7 @@ function setup(localDeviceId: string): Database.Database {
     context.sourceDeviceId, 'active', context.recipientDeviceId, 'active'
   )
   syncBootstrapFinalizationLedgerMigration.up(db)
+  syncBootstrapFinalizationReadyAckMigration.up(db)
   return db
 }
 
@@ -342,4 +344,47 @@ test('outbound recipient messages require the exact imported snapshot and local 
   } finally {
     db.close()
   }
+})
+
+
+test('finalization ledger migration preserves prior records and admits the terminal source acknowledgement', () => {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE sync_bootstrap_finalization_messages (
+      snapshot_id TEXT NOT NULL,
+      message_type TEXT NOT NULL CHECK (message_type IN (
+        'source_confirmation', 'recipient_acknowledgement',
+        'source_finalization', 'recipient_final_acknowledgement'
+      )),
+      message_digest TEXT NOT NULL CHECK (length(message_digest) = 64),
+      previous_message_digest TEXT NOT NULL CHECK (length(previous_message_digest) = 64),
+      signer_device_id TEXT NOT NULL,
+      signer_credential_id TEXT NOT NULL,
+      message_json TEXT NOT NULL CHECK (length(message_json) <= 16384),
+      direction TEXT NOT NULL CHECK (direction IN ('sent', 'received')),
+      recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (snapshot_id, message_type),
+      UNIQUE (snapshot_id, message_digest)
+    );
+    CREATE INDEX idx_sync_bootstrap_finalization_signer
+      ON sync_bootstrap_finalization_messages(signer_device_id, signer_credential_id, recorded_at);
+  `)
+  try {
+    db.prepare(`INSERT INTO sync_bootstrap_finalization_messages(
+      snapshot_id, message_type, message_digest, previous_message_digest,
+      signer_device_id, signer_credential_id, message_json, direction
+    ) VALUES (?, 'source_confirmation', ?, ?, ?, ?, ?, 'sent')`).run(
+      context.snapshotId, '4'.repeat(64), '5'.repeat(64), context.sourceDeviceId, 'source-credential', '{}'
+    )
+    syncBootstrapFinalizationReadyAckMigration.up(db)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages').get() as {count:number}).count, 1)
+    db.prepare(`INSERT INTO sync_bootstrap_finalization_messages(
+      snapshot_id, message_type, message_digest, previous_message_digest,
+      signer_device_id, signer_credential_id, message_json, direction
+    ) VALUES (?, 'source_ready_acknowledgement', ?, ?, ?, ?, ?, 'sent')`).run(
+      'dddddddd-dddd-4ddd-8ddd-dddddddddddd', '6'.repeat(64), '7'.repeat(64),
+      context.sourceDeviceId, 'source-credential', '{}'
+    )
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE message_type = 'source_ready_acknowledgement'").get() as {count:number}).count, 1)
+  } finally { db.close() }
 })
