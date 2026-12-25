@@ -120,6 +120,31 @@ test('bootstrap control upload reuses an exact duplicate and rejects conflicting
   bytes.fill(0)
 })
 
+test('bootstrap control upload recovers when Drive accepts the message but the response is lost', async () => {
+  const bytes = Buffer.from(JSON.stringify(message))
+  let driveAccepted = false
+  let uploadAttempts = 0
+  const recovered = await uploadGoogleDriveBootstrapControlMessage({
+    accessToken, folderId, message,
+    fetcher: async (_input, init) => {
+      if (init?.method === 'POST') {
+        uploadAttempts += 1
+        assert.equal(uploadAttempts, 1, 'retry must find the accepted object instead of uploading a duplicate')
+        assert.ok((new Headers(init.headers).get('content-type') ?? '').includes('multipart/related'))
+        const body = Buffer.from(init.body as ArrayBuffer)
+        assert.ok(body.includes(bytes))
+        driveAccepted = true
+        throw new TypeError('simulated lost response after Drive accepted the control message')
+      }
+      return jsonResponse({ files: driveAccepted ? [metadata(bytes)] : [] })
+    }
+  })
+  assert.equal(recovered.id, fileId)
+  assert.equal(recovered.messageDigest, getSyncBootstrapFinalizationMessageDigest(message))
+  assert.equal(uploadAttempts, 1)
+  bytes.fill(0)
+})
+
 test('bootstrap control listing filters to exact source, recipient, and optional snapshot', async () => {
   const bytes = Buffer.from(JSON.stringify(message))
   let requested = ''
