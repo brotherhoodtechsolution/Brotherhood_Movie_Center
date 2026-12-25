@@ -36,7 +36,7 @@ function assertDriveId(value: string, label: string): void {
   if (typeof value !== 'string' || !DRIVE_ID.test(value)) throw new Error('Google Drive ' + label + ' is invalid.')
 }
 function assertToken(value: string): void {
-  if (typeof value !== 'string' || value.length < 20 || value.length > 8192 || /[\\r\\n]/.test(value)) {
+  if (typeof value !== 'string' || value.length < 20 || value.length > 8192 || /[\r\n]/.test(value)) {
     throw new Error('Google Drive access token is invalid.')
   }
 }
@@ -92,7 +92,7 @@ function parseFile(value: unknown): GoogleDriveBootstrapFile {
 }
 async function readBounded(response: Response, limit: number): Promise<Buffer> {
   const length = response.headers.get('content-length')
-  if (length && (!/^\\d+$/.test(length) || Number(length) > limit)) {
+  if (length && (!/^\d+$/.test(length) || Number(length) > limit)) {
     throw new Error('Google Drive response exceeds its configured size limit.')
   }
   const reader = response.body?.getReader()
@@ -135,7 +135,7 @@ async function checkResponse(response: Response, action: string): Promise<void> 
 function validateSessionUrl(value: string): URL {
   let url: URL
   try { url = new URL(value) } catch { throw new Error('Google Drive returned an invalid resumable upload session.') }
-  if (url.protocol !== 'https:' || !/(^|\\.)googleapis\\.com$/i.test(url.hostname) ||
+  if (url.protocol !== 'https:' || !/(^|\.)googleapis\.com$/i.test(url.hostname) ||
       url.username || url.password || url.hash) {
     throw new Error('Google Drive returned an unsafe resumable upload session.')
   }
@@ -144,7 +144,7 @@ function validateSessionUrl(value: string): URL {
 function confirmedOffset(response: Response, total: number): number {
   const range = response.headers.get('range')
   if (!range) throw new Error('Google Drive omitted the confirmed resumable upload range.')
-  const match = /^bytes=0-(\\d+)$/.exec(range)
+  const match = /^bytes=0-(\d+)$/.exec(range)
   if (!match) throw new Error('Google Drive returned an invalid resumable upload range.')
   const offset = Number(match[1]) + 1
   if (!Number.isSafeInteger(offset) || offset < 1 || offset > total ||
@@ -388,7 +388,7 @@ export async function downloadGoogleDriveBootstrapPackage(input: {
   })
   await checkResponse(response, 'bootstrap download')
   const declared = response.headers.get('content-length')
-  if (declared && (!/^\\d+$/.test(declared) || Number(declared) !== file.size)) {
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) !== file.size)) {
     throw new Error('Downloaded bootstrap package length differs from Drive metadata.')
   }
   const bytes = await readBounded(response, Math.min(file.size, MAX_BOOTSTRAP_BYTES))
