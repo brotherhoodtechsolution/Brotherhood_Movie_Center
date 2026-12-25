@@ -22,6 +22,9 @@ import { syncPeerDeliveryMigration } from '../src/main/database/migrations/015_s
 import { syncBootstrapReviewLedgerMigration } from '../src/main/database/migrations/017_sync_bootstrap_review_ledger.ts'
 import { syncBootstrapReceiverReviewMigration } from '../src/main/database/migrations/018_sync_bootstrap_receiver_review.ts'
 import { syncBootstrapSourceCredentialMigration } from '../src/main/database/migrations/019_sync_bootstrap_source_credential.ts'
+import { syncBootstrapFinalizationLedgerMigration } from '../src/main/database/migrations/020_sync_bootstrap_finalization_ledger.ts'
+import { syncBootstrapSourceCredentialManifestMigration } from '../src/main/database/migrations/021_sync_bootstrap_source_credential_manifest.ts'
+import { syncBootstrapFinalizedAtMigration } from '../src/main/database/migrations/022_sync_bootstrap_finalized_at.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { acknowledgeSyncDelivery, claimNextSyncDelivery, failSyncDelivery, markSyncPeerBootstrapReady } from '../src/main/database/sync-delivery.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
@@ -58,7 +61,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration, syncBootstrapReviewLedgerMigration, syncBootstrapReceiverReviewMigration, syncBootstrapSourceCredentialMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration, syncBootstrapReviewLedgerMigration, syncBootstrapReceiverReviewMigration, syncBootstrapSourceCredentialMigration, syncBootstrapFinalizationLedgerMigration, syncBootstrapSourceCredentialManifestMigration, syncBootstrapFinalizedAtMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
