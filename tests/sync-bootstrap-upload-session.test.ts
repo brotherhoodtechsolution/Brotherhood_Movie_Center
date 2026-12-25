@@ -77,6 +77,51 @@ test('expired upload session is cleared and requires a fresh Drive session', asy
   } finally { db.close() }
 })
 
+test('upload session re-encryption validates and replaces ciphertext safely', async () => {
+  const { db, safeStorage } = fixture()
+  try {
+    await saveBootstrapUploadSession({ db, safeStorage, binding, sessionUrl })
+    const before = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key LIKE ?')
+      .get('sync_bootstrap_upload_session:%') as { setting_value: string }
+    const rotatingStorage: SecureStorageAdapter = {
+      ...safeStorage,
+      decryptStringAsync: async (value) => {
+        const decrypted = await safeStorage.decryptStringAsync(value)
+        return { ...decrypted, shouldReEncrypt: true }
+      }
+    }
+    assert.equal(await getBootstrapUploadSession({ db, safeStorage: rotatingStorage, binding }), sessionUrl)
+    const after = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key LIKE ?')
+      .get('sync_bootstrap_upload_session:%') as { setting_value: string }
+    assert.notEqual(after.setting_value, before.setting_value)
+    assert.equal(await getBootstrapUploadSession({ db, safeStorage, binding }), sessionUrl)
+  } finally { db.close() }
+})
+
+test('upload session refuses oversized ciphertext during key rotation without replacing stored data', async () => {
+  const { db, safeStorage } = fixture()
+  try {
+    await saveBootstrapUploadSession({ db, safeStorage, binding, sessionUrl })
+    const before = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key LIKE ?')
+      .get('sync_bootstrap_upload_session:%') as { setting_value: string }
+    const invalidRotatingStorage: SecureStorageAdapter = {
+      ...safeStorage,
+      decryptStringAsync: async (value) => {
+        const decrypted = await safeStorage.decryptStringAsync(value)
+        return { ...decrypted, shouldReEncrypt: true }
+      },
+      encryptStringAsync: async () => Buffer.alloc(16 * 1024 + 1)
+    }
+    await assert.rejects(
+      getBootstrapUploadSession({ db, safeStorage: invalidRotatingStorage, binding }),
+      /valid rotated upload-session data/
+    )
+    const after = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key LIKE ?')
+      .get('sync_bootstrap_upload_session:%') as { setting_value: string }
+    assert.equal(after.setting_value, before.setting_value)
+  } finally { db.close() }
+})
+
 test('upload session rejects unsafe URLs and can be explicitly cleared', async () => {
   const { db, safeStorage } = fixture()
   try {
