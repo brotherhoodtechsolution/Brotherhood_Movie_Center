@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 const FORMAT = 'BMC-BOOTSTRAP-TRANSFER'
-const VERSION = 1
+const VERSION = 2
 const MAX_TRANSFER_BYTES = 352 * 1024 * 1024
 const MAX_HEADER_BYTES = 32 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -10,6 +10,7 @@ const SHA256 = /^[0-9a-f]{64}$/
 export interface SyncBootstrapTransferContext {
   snapshotId: string
   sourceDeviceId: string
+  sourceCredentialId: string
   recipientDeviceId: string
   sourceLastSequence: number
 }
@@ -31,7 +32,7 @@ interface TransferHeader extends SyncBootstrapTransferContext {
 function validateContext(value: SyncBootstrapTransferContext): void {
   if (!value || typeof value !== 'object' ||
       !UUID.test(value.snapshotId) || !UUID.test(value.sourceDeviceId) ||
-      !UUID.test(value.recipientDeviceId) || value.sourceDeviceId === value.recipientDeviceId ||
+      !UUID.test(value.sourceCredentialId) || !UUID.test(value.recipientDeviceId) || value.sourceDeviceId === value.recipientDeviceId ||
       !Number.isSafeInteger(value.sourceLastSequence) || value.sourceLastSequence < 0) {
     throw new Error('Bootstrap transfer context is invalid.')
   }
@@ -114,7 +115,7 @@ export function openSyncBootstrapTransfer(
     }
     const value = parsed as Record<string, unknown>
     const expectedKeys = [
-      'format', 'version', 'snapshotId', 'sourceDeviceId', 'recipientDeviceId',
+      'format', 'version', 'snapshotId', 'sourceDeviceId', 'sourceCredentialId', 'recipientDeviceId',
       'sourceLastSequence', 'encryptedPackageSha256', 'encryptedPackageLength',
       'keyEnvelopeBase64'
     ].sort()
@@ -122,6 +123,7 @@ export function openSyncBootstrapTransfer(
         value.format !== FORMAT || value.version !== VERSION ||
         value.snapshotId !== expected.snapshotId ||
         value.sourceDeviceId !== expected.sourceDeviceId ||
+        value.sourceCredentialId !== expected.sourceCredentialId ||
         value.recipientDeviceId !== expected.recipientDeviceId ||
         value.sourceLastSequence !== expected.sourceLastSequence ||
         typeof value.encryptedPackageSha256 !== 'string' ||
