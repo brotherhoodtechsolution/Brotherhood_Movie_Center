@@ -21,19 +21,10 @@ interface BrotherHoodAPI {
         } }
   }>
   disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
-  runGoogleDriveSync: () => Promise<
-    | { mode: 'automatic'; publishedCount: number; receivedCount: number; conflictCount: number; waitingForSequence: number }
-    | {
-        mode: 'legacy'; peerCount: number; uploadedCount: number; acknowledgedCount: number;
-        failedCount: number; incomingProcessedCount: number;
-        results: Array<
-          | { status: 'idle'; peerDeviceId: string; incomingProcessed: number }
-          | { status: 'uploaded'; peerDeviceId: string; changeId: string; incomingProcessed: number }
-          | { status: 'acknowledged'; peerDeviceId: string; changeId: string; acknowledgement: 'applied' | 'duplicate' | 'conflict'; incomingProcessed: number }
-          | { status: 'failed'; peerDeviceId: string; changeId: string | null; error: string; incomingProcessed: number }
-        >
-      }
-  >
+  runGoogleDriveSync: () => Promise<{
+    mode: 'automatic'; publishedCount: number; receivedCount: number;
+    conflictCount: number; waitingForSequence: number
+  }>
   getOrders: () => Promise<{ id: number; customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string; status: 'pending' | 'accepted' | 'cancelled'; createdByName: string; createdAt: string; acceptedByName: string | null; acceptedAt: string | null }[]>
   createOrder: (data: { customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string }) => Promise<{ success: boolean; id: number }>
   acceptOrder: (id: number) => Promise<{ order: { id: number; customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string; status: 'pending' | 'accepted' | 'cancelled'; createdByName: string; createdAt: string; acceptedByName: string | null; acceptedAt: string | null }; acceptedBy: string }>
