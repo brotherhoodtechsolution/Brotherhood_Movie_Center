@@ -4,6 +4,9 @@ export const GOOGLE_DRIVE_DESKTOP_CLIENT_ID =
   '387652633630-8s24ni8n9b2b6bufhecli5rnur6o8938.apps.googleusercontent.com'
 export const GOOGLE_DRIVE_PROJECT_NUMBER = '387652633630'
 export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
+export const GOOGLE_DRIVE_REQUIRED_SCOPES = [GOOGLE_DRIVE_FILE_SCOPE, GOOGLE_DRIVE_APPDATA_SCOPE] as const
+export const GOOGLE_DRIVE_OAUTH_SCOPE = GOOGLE_DRIVE_REQUIRED_SCOPES.join(' ')
 
 const AUTHORIZATION_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
@@ -70,7 +73,7 @@ export function createGoogleDriveOAuthRequest(
     client_id: clientId,
     redirect_uri: redirect.toString(),
     response_type: 'code',
-    scope: GOOGLE_DRIVE_FILE_SCOPE,
+    scope: GOOGLE_DRIVE_OAUTH_SCOPE,
     access_type: 'offline',
     prompt: 'consent',
     trigger_onepick: 'true',
@@ -129,7 +132,8 @@ function parseTokenResponse(value: unknown): GoogleDriveOAuthTokens {
   if (typeof data.access_token !== 'string' || data.access_token.length < 20 ||
       data.access_token.length > 8192 || data.token_type !== 'Bearer' ||
       !Number.isSafeInteger(data.expires_in) || Number(data.expires_in) < 60 ||
-      typeof data.scope !== 'string' || data.scope.trim() !== GOOGLE_DRIVE_FILE_SCOPE ||
+      typeof data.scope !== 'string' ||
+      !GOOGLE_DRIVE_REQUIRED_SCOPES.every((requiredScope) => data.scope!.split(/\\s+/).includes(requiredScope)) ||
       (data.refresh_token !== undefined &&
         (typeof data.refresh_token !== 'string' || data.refresh_token.length > 8192))) {
     throw new Error('Google OAuth token response is missing required Drive authorization fields.')
