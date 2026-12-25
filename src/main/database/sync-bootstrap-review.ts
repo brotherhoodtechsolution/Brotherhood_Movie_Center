@@ -109,7 +109,8 @@ export async function createSyncBootstrapReviewReceipt(input: {
   const manifest = db.prepare(`
     SELECT source_device_id, source_last_sequence, content_sha256,
       imported_business_days, imported_transactions, imported_expenses,
-      imported_payments, imported_tombstones
+      imported_payments, imported_tombstones, recipient_device_id,
+      encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status, receipt_digest
     FROM sync_bootstrap_imports WHERE snapshot_id = ?
   `).get(context.snapshotId) as {
     source_device_id: string
@@ -120,10 +121,20 @@ export async function createSyncBootstrapReviewReceipt(input: {
     imported_expenses: number
     imported_payments: number
     imported_tombstones: number
+    recipient_device_id: string | null
+    encrypted_package_sha256: string | null
+    transfer_sha256: string | null
+    recipient_credential_id: string | null
+    review_status: string
+    receipt_digest: string | null
   } | undefined
   if (!manifest || manifest.source_device_id !== context.sourceDeviceId ||
       manifest.source_last_sequence !== context.sourceLastSequence ||
-      manifest.content_sha256 !== context.snapshotContentSha256) {
+      manifest.content_sha256 !== context.snapshotContentSha256 ||
+      manifest.recipient_device_id !== context.recipientDeviceId ||
+      manifest.encrypted_package_sha256 !== context.encryptedPackageSha256 ||
+      !manifest.transfer_sha256 || !/^[0-9a-f]{64}$/.test(manifest.transfer_sha256) ||
+      !manifest.recipient_credential_id || manifest.review_status !== 'pending') {
     throw new Error('The imported bootstrap manifest does not match the review receipt context.')
   }
   const reviewState = db.prepare(
@@ -138,7 +149,9 @@ export async function createSyncBootstrapReviewReceipt(input: {
     INNER JOIN devices d ON d.id = c.device_id
     WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
   `).get(context.recipientDeviceId) as { credential_id: string } | undefined
-  if (!credential) throw new Error('The recipient signing credential is not active.')
+  if (!credential || credential.credential_id !== manifest.recipient_credential_id) {
+    throw new Error('The recipient signing credential changed after bootstrap import; recovery review is required.')
+  }
   const reviewedAt = input.reviewedAt ?? new Date().toISOString()
   if (typeof reviewedAt !== 'string' || reviewedAt.length > 64 || !Number.isFinite(Date.parse(reviewedAt))) {
     throw new Error('Bootstrap review timestamp is invalid.')
@@ -162,7 +175,17 @@ export async function createSyncBootstrapReviewReceipt(input: {
     const signature = await signLocalDeviceMessage(
       db, input.safeStorage, input.storageDirectory, message, input.platform
     )
-    return { ...payload, signature }
+    const receipt = { ...payload, signature }
+    const receiptDigest = getSyncBootstrapReviewReceiptDigest(receipt)
+    const update = db.prepare(`
+      UPDATE sync_bootstrap_imports
+      SET review_status = 'receipt_created', receipt_digest = ?, reviewed_at = ?
+      WHERE snapshot_id = ? AND review_status = 'pending' AND recipient_credential_id = ?
+    `).run(receiptDigest, reviewedAt, context.snapshotId, credential.credential_id)
+    if (update.changes !== 1) {
+      throw new Error('Bootstrap review state changed while the acknowledgement was being created.')
+    }
+    return receipt
   } finally {
     message.fill(0)
   }
