@@ -54,7 +54,7 @@ test('bootstrap finalization message rejects unknown fields and wrong signer rol
   )
   assert.throws(
     () => getSyncBootstrapFinalizationMessageDigest({
-      ...message, signerCredentialId: 'credential\\u0000injection'
+      ...message, signerCredentialId: 'credential' + String.fromCharCode(0) + 'injection'
     }),
     /credential is invalid/
   )
