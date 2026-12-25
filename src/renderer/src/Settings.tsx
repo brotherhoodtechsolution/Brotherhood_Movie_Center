@@ -215,6 +215,34 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
   }, [activeSection])
 
   useEffect(() => {
+    if (activeSection !== 'Internet Sync' || !googleDriveConnected || !bootstrapPeerId) return
+    let active = true
+    window.api.getGoogleDriveBootstrapReviewPreview(bootstrapPeerId)
+      .then((preview) => {
+        if (!active) return
+        if (!preview) {
+          setBootstrapSummary(null)
+          return
+        }
+        setBootstrapSummary({
+          snapshotId: preview.snapshotId,
+          stage: preview.reviewStatus === 'pending'
+            ? 'Imported on this computer — administrator review required'
+            : 'Imported on this computer — review receipt sent',
+          businessDays: preview.businessDays,
+          transactions: preview.transactions,
+          expenses: preview.expenses,
+          payments: preview.payments,
+          tombstones: preview.tombstones
+        })
+      })
+      .catch((error: unknown) => {
+        if (active) setBootstrapError(error instanceof Error ? error.message : 'Could not load the imported bootstrap review summary.')
+      })
+    return () => { active = false }
+  }, [activeSection, googleDriveConnected, bootstrapPeerId])
+
+  useEffect(() => {
     if (activeSection !== 'LAN Network') return
     let active = true
     Promise.all([
@@ -665,6 +693,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setBootstrapMessage('')
     try {
       const result = await window.api.confirmGoogleDriveBootstrapReview(bootstrapPeerId, true)
+      setBootstrapSummary((current) => current ? { ...current, stage: 'Review approved — finalization in progress' } : current)
       setBootstrapMessage('Administrator review: ' + result.status + '. ' +
         (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'Waiting for the other computer to continue.'))
     } catch (error) {
