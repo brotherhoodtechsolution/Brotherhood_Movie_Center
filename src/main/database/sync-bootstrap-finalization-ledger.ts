@@ -159,6 +159,22 @@ export function recordSyncBootstrapFinalizationMessage(
         AND c.status = 'active' AND d.status = 'active'
     `).get(message.signerDeviceId, message.signerCredentialId)
     if (!credential) throw new Error('Outbound bootstrap finalization credential is not active.')
+    verifySyncBootstrapFinalizationMessage({
+      db,
+      message,
+      expectedContext: {
+        snapshotId: message.snapshotId,
+        sourceDeviceId: message.sourceDeviceId,
+        recipientDeviceId: message.recipientDeviceId,
+        sourceLastSequence: message.sourceLastSequence,
+        snapshotContentSha256: message.snapshotContentSha256,
+        encryptedPackageSha256: message.encryptedPackageSha256
+      },
+      expectedMessageType: message.messageType,
+      expectedSignerCredentialId: message.signerCredentialId,
+      expectedReceiptDigest: message.receiptDigest,
+      expectedPreviousMessageDigest: expectedPrevious
+    })
     return persistMessage(db, message, 'sent')
   })
   return record()
