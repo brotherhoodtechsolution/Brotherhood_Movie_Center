@@ -1,69 +1,86 @@
-# Internet-only automatic synchronization redesign
-
-## Status
-
-Proposed implementation plan. This document does not change runtime behavior.
+# Internet-only automatic synchronization
 
 ## Product decision
 
-Brotherhood Movie Center synchronization will use Google Drive as its only transport. Local-network listeners, LAN key exchange, endpoint configuration, and manual QR/fingerprint pairing are not part of the target user experience.
+The user experience must be account-only and automatic. Google Drive is the sole synchronization transport. There is no QR pairing, manual fingerprint comparison, peer selection, source/receiver choice, or per-computer owner approval.
 
-A computer should need only to:
-1. Install the application.
-2. Sign in to the authorized Google account and select the shared synchronization folder once.
-3. Remain connected to the Internet when synchronization is expected.
+### Expected user experience
 
-After enrollment, synchronization runs automatically in the background and resumes after offline periods.
+1. On the first computer, the user connects the Google account they want to use. The app creates or discovers the Brotherhood Movie Center cloud workspace automatically.
+2. On any additional computer, the user connects the same Google account. The app verifies that it is the same Google account, discovers the existing workspace, and automatically restores the latest cloud data if the local business database is empty.
+3. After initial setup, every connected computer automatically synchronizes changes in the background whenever internet is available.
+4. Offline changes remain safely queued locally and synchronize after reconnection.
+5. The app shows a simple status: Connecting, Downloading latest data, Synced, Waiting for internet, or Attention needed.
 
-## Trust and enrollment boundary
+The only setup action should be connecting the correct Google account. No manual pairing workflow.
 
-The Google account and access permissions to the selected synchronization folder form the enrollment boundary. Devices publish bounded, versioned, signed registration records into that folder. A device is not trusted merely because it can list a file: the application must validate the record format, folder identity, signing proof, device identity, freshness, and revocation state.
+## Trust boundary and security trade-off
 
-The product must make clear that anyone with write access to the synchronization folder may be able to enroll a device. The folder must therefore be treated as sensitive business infrastructure. If a stronger owner-only approval control is required, it must be an explicit, simple one-time authorization—not the current multi-screen QR pairing workflow.
+The Google account is the authorization boundary. A computer that successfully authenticates to the exact same Google account and can access the app's dedicated sync workspace is eligible to join automatically. The app must compare Google's stable account subject/ID, not rely on a display name or email string alone. Workspace identity and ownership markers must also be validated.
 
-## Cryptographic requirements
+This means anyone who can sign in to that Google account and complete Google's authentication can add a computer and access the business sync workspace. The UI must state this plainly and recommend a strong Google password and two-step verification. Revoking Google account access or changing the account password should be documented as the way to stop access, subject to Google token revocation.
 
-- Do not remove encryption or signature verification to simplify setup.
-- Do not reuse Google OAuth access/refresh tokens as encryption keys.
-- Do not embed a shared plaintext master key in the installer or Drive.
-- Introduce a versioned device key-agreement protocol with per-device private keys protected by OS secure storage.
-- Authenticate public-key registration records and bind every derived peer key to both device IDs, both key fingerprints, the selected folder identity, and the protocol version.
-- Keep local database credential IDs local; cross-device identity comparisons use cryptographic public-key fingerprints.
-- Preserve replay protection, revocation, idempotency, bounded payloads, and fail-closed behavior.
+Do not add a separate approval step that recreates the pairing experience. Do not mistake a random file in Drive or an email address supplied by the renderer for proof of account identity.
 
-## Automatic bootstrap and ongoing sync
+## Encryption decision
 
-- A newly enrolled device with an empty business database may automatically discover an authorized source and receive a bootstrap snapshot.
+Google OAuth tokens are credentials for accessing Drive; they are not encryption keys and must never be used as such. Do not embed a shared plaintext master key in the installer.
+
+The product requirement of "same Google account only, no extra secret or approval" makes that Google account the recovery authority. If end-to-end encryption against Google or other holders of the Drive account is required, a separate recovery secret or a trusted key-recovery service is unavoidable; OAuth alone cannot provide a secret encryption key to a new computer. Do not claim end-to-end encryption unless a separately reviewed key-recovery design is implemented.
+
+Regardless of the selected at-rest protection model:
+- Use HTTPS for all Google API traffic.
+- Protect local OAuth refresh tokens and private keys with OS secure storage.
+- Authenticate and integrity-check every downloaded package before applying it.
+- Use versioned, canonical, signed records and anti-replay/idempotency controls where device credentials remain in use.
+- Never accept a renderer-supplied account identity as authoritative.
+
+## Automatic first-time restore
+
+- A genuinely empty local business database automatically discovers the account's workspace and restores the newest valid snapshot.
+- Determine "empty" using business tables and sync history, not merely whether a database file exists.
 - Never bootstrap over a non-empty database.
-- Never replace local records with an empty snapshot.
-- If more than one possible source exists, pause and present a clear source choice rather than guessing.
-- After bootstrap, both devices automatically exchange journal changes and acknowledgements through Drive.
-- Offline edits remain in the durable local outbox and retry with backoff when Internet access returns.
-- Conflicts and invalid signatures stop the affected stream and remain visible; they are never silently discarded.
-- Keep the current local SQLite database authoritative for immediate app use. Google Drive is a relay, not the live database.
+- Never replace newer local records with an older cloud snapshot.
+- If cloud state is missing, malformed, inconsistent, or has ambiguous competing histories, stop safely and explain the issue. Do not silently initialize a second empty workspace.
+- Verify package integrity, schema compatibility, account/workspace identity, sequence baseline, and all records before committing the import transaction.
+- Make restore idempotent and recoverable after a crash.
+
+## Automatic ongoing synchronization
+
+- Keep the local SQLite database authoritative for immediate application use. Google Drive is a relay, not the live database.
+- Record every eligible local change in the durable sync journal/outbox.
+- Discover and exchange updates automatically across every computer connected to the same authorized Google account/workspace.
+- Use bounded exponential backoff with jitter for transient network/provider failures. Resume after app restart and internet reconnection.
+- Acknowledge only after the receiving computer has durably committed the change. Retries must be idempotent.
+- Preserve ordering and detect sequence gaps; request missing records instead of skipping them.
+- Conflicts must be visible and safely retained. Never silently discard or overwrite a user's change.
+- No computer should need to remain permanently online as a central host.
 
 ## Migration and compatibility
 
-- Add new protocol tables and versioned records using additive SQLite migrations.
-- Preserve existing business records, sync journals, device identities, and backup data.
-- Do not automatically delete old pairing, LAN, or bootstrap metadata during upgrade.
-- Keep the existing protocol available only as a compatibility path until the new protocol is proven on two devices; then retire it in a later reviewed change.
-- Never reset a device identity as a workaround for enrollment or receipt errors.
+- Implement with additive SQLite migrations and versioned Drive records.
+- Preserve existing business records, sync journals, device identities, credentials, pending transfers, and backups.
+- Do not automatically delete legacy pairing, LAN, or bootstrap metadata during upgrade.
+- Keep the current protocol available as a compatibility/recovery path until account-based sync is proven on two real computers.
+- Retire old pairing and LAN UI/runtime only after migration, compatibility, and real-device tests pass.
+- Never reset an identity or delete a database as a workaround.
 
-## Delivery phases
+## Implementation phases
 
-1. **Protocol foundation:** account/folder-bound device registry, key agreement, signatures, revocation, replay protection, and unit tests.
-2. **Drive transport:** registry discovery, automatic peer state, and resilient control-message delivery.
-3. **Automatic bootstrap:** empty-receiver-only snapshot transfer with integrity checks and recovery.
-4. **Automatic journal sync:** bidirectional background sync, retry/backoff, acknowledgements, and conflict visibility.
-5. **UI simplification:** replace pairing/LAN controls with one Google Drive connection status, enrolled-computer list, and automatic sync status.
-6. **Retirement:** remove legacy pairing and LAN UI/runtime only after compatibility, migration, and real-device tests pass.
+1. **Account/workspace identity:** verify stable Google account identity; define deterministic workspace discovery and ownership marker.
+2. **Automatic enrollment:** make any computer authenticated to that same account eligible without owner approval or manual pairing.
+3. **Safe automatic restore:** latest snapshot on genuinely empty computers only, with integrity checks and crash recovery.
+4. **Automatic journal sync:** bidirectional background exchange, retry/backoff, acknowledgements, and conflict handling.
+5. **Simple UI:** one Connect Google Drive action and clear automatic sync status; remove peer/source/receiver controls.
+6. **Retirement:** remove legacy pairing and LAN runtime only after compatibility and real-device acceptance tests pass.
 
 ## Required verification before release
 
-- Unit tests for key agreement, signed registry validation, tampering, replay, revocation, and unauthorized folder/device records.
-- Integration tests with two independent databases and a simulated Drive transport.
-- Upgrade tests proving existing business data and pending outbox work are preserved.
-- Windows packaged-build tests.
-- Real Main PC to clean Sandbox bootstrap, then bidirectional changes, offline/reconnect, duplicate delivery, restart recovery, and conflict tests.
-- No release until every required check passes.
+- Same Google account on two independent computers discovers one workspace automatically.
+- A different Google account cannot read, join, or write to that workspace.
+- A new empty computer restores the latest data automatically and only once.
+- A non-empty computer is never overwritten by bootstrap.
+- Concurrent changes, duplicate delivery, offline/reconnect, app restart, missing sequence, and conflicts are tested.
+- Upgrade tests prove existing business data and pending outbox work are preserved.
+- Windows packaged-build tests and real Main PC ↔ clean Sandbox tests pass in both directions.
+- No merge or release until every required check passes.
