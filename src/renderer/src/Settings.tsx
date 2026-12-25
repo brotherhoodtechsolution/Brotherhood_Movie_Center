@@ -1268,7 +1268,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
           Disconnect
         </button>
-        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected || !googleDriveWorkspaceReady}>
           {googleDriveBusy ? 'Syncing...' : 'Sync now'}
         </button>
       </div>
