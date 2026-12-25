@@ -308,25 +308,38 @@ test('outbound source messages reject a valid signature bound to a different or 
 
 test('outbound recipient messages require the exact imported snapshot and local review receipt', () => {
   const db = setup(context.recipientDeviceId)
-  const pair = generateKeyPairSync('ed25519')
-  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-  registerCredential(db, context.recipientDeviceId, 'recipient-credential', publicKeyDerBase64)
+  const recipientPair = generateKeyPairSync('ed25519')
+  const recipientPublicKey = recipientPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const sourcePair = generateKeyPairSync('ed25519')
+  const sourcePublicKey = sourcePair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.recipientDeviceId, 'recipient-credential', recipientPublicKey)
+  registerCredential(db, context.sourceDeviceId, 'source-credential', sourcePublicKey)
   seedReviewedImport(db)
   try {
+    const sourceConfirmation = signMessage(unsignedMessage(
+      'source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest
+    ), sourcePair.privateKey)
+    acceptSyncBootstrapFinalizationMessage({
+      db, message: sourceConfirmation, expectedContext: context,
+      expectedMessageType: 'source_confirmation',
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    })
+    const confirmationDigest = getSyncBootstrapFinalizationMessageDigest(sourceConfirmation)
     const message = signMessage(unsignedMessage(
-      'recipient_acknowledgement', context.recipientDeviceId, 'recipient-credential', receiptDigest
-    ), pair.privateKey)
+      'recipient_acknowledgement', context.recipientDeviceId, 'recipient-credential', confirmationDigest
+    ), recipientPair.privateKey)
     assert.equal(recordSyncBootstrapFinalizationMessage(db, message).alreadyRecorded, false)
-    const other = signMessage(unsignedMessage(
-      'recipient_final_acknowledgement', context.recipientDeviceId, 'recipient-credential',
-      getSyncBootstrapFinalizationMessageDigest(message)
-    ), pair.privateKey)
     db.prepare('UPDATE sync_bootstrap_imports SET receipt_digest = ? WHERE snapshot_id = ?')
       .run('6'.repeat(64), context.snapshotId)
-    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, other), /does not match the locally imported snapshot/)
+    const finalAck = signMessage(unsignedMessage(
+      'recipient_final_acknowledgement', context.recipientDeviceId, 'recipient-credential',
+      getSyncBootstrapFinalizationMessageDigest(message)
+    ), recipientPair.privateKey)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, finalAck),
+      /does not match the locally imported snapshot/)
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages WHERE message_type = 'recipient_final_acknowledgement'").get() as {count:number}).count, 0)
   } finally {
     db.close()
   }
 })
-
