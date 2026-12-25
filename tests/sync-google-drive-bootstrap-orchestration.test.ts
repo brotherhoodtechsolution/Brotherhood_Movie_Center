@@ -159,7 +159,7 @@ function createDriveTransport(): typeof fetch {
       return new Response(null, { status: 200, headers: { location: 'https://www.googleapis.com/upload/' + sessionId } })
     }
 
-    const sessionMatch = /^\\/upload\\/(session_[A-Za-z0-9_-]+)$/.exec(url.pathname)
+    const sessionMatch = /^\/upload\/(session_[A-Za-z0-9_-]+)$/.exec(url.pathname)
     if (url.hostname === 'www.googleapis.com' && sessionMatch && method === 'PUT') {
       const session = sessions.get(sessionMatch[1])
       if (!session) return new Response('expired', { status: 410 })
@@ -167,7 +167,7 @@ function createDriveTransport(): typeof fetch {
       if (range.startsWith('bytes */')) {
         return new Response(null, { status: 308, headers: session.bytes.length ? { range: 'bytes=0-' + (session.bytes.length - 1) } : {} })
       }
-      const match = /^bytes (\\d+)-(\\d+)\\/(\\d+)$/.exec(range)
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range)
       assert.ok(match, 'resumable upload must include a valid content range')
       const start = Number(match[1]), end = Number(match[2]), total = Number(match[3])
       assert.equal(start, session.bytes.length)
