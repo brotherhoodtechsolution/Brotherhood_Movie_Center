@@ -89,7 +89,7 @@ const safeStorage: SecureStorageAdapter = {
 function createDatabase(deviceId: string): Database.Database {
   const db = new Database(':memory:')
   initializeDatabase(db)
-  db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(deviceId)
+  db.prepare("INSERT OR REPLACE INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?)").run(deviceId)
   for (const migration of migrations) migration.up(db)
   db.prepare("INSERT OR REPLACE INTO app_settings(setting_key, setting_value) VALUES ('google_drive_refresh_token_encrypted', ?)")
     .run(Buffer.from(refreshToken, 'utf8').toString('base64'))
