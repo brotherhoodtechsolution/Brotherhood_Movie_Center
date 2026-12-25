@@ -171,7 +171,7 @@ interface AppProps {
 
 function App({ session, onLogout }: AppProps): React.JSX.Element {
   const [activePage, setActivePage] = useState(session.role === 'cashier' ? 'Income Management' : 'Dashboard')
-  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined)
+  const [settingsSection, setSettingsSection] = useState<string | undefined>('General Settings')
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
 
   const [theme, setTheme] = useState<AppTheme>(() => {
@@ -443,6 +443,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                       } else if (item.name === 'Internet Sync') {
                         setSettingsSection('Internet Sync')
                         setActivePage('Settings')
+                      } else if (item.name === 'Settings') {
+                        setSettingsSection('General Settings')
+                        setActivePage('Settings')
                       } else if (item.name === 'User Management') {
                         setSettingsSection(undefined)
                         setActivePage('User Management')
@@ -555,7 +558,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               <div className="dashboard-search-results">
                 {navigation.flatMap((group) => group.items).filter((item) => canAccessPage(item.name, session.role) && item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((item) => (
                   <button key={item.name} type="button" onClick={() => {
-                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : item.name === 'Internet Sync' ? 'Internet Sync' : undefined)
+                    setSettingsSection(item.name === 'Backup & Restore' ? 'Backup & Storage' : item.name === 'Internet Sync' ? 'Internet Sync' : item.name === 'Settings' ? 'General Settings' : undefined)
                     setActivePage(item.name === 'Backup & Restore' || item.name === 'Internet Sync' ? 'Settings' : item.name)
                     setSearchOpen(false)
                   }}>
