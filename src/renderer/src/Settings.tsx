@@ -46,9 +46,10 @@ interface SettingsProps {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
   initialSection?: string
+  onSectionChange: (section: string) => void
 }
 
-function Settings({ theme, onThemeChange, initialSection }: SettingsProps): React.JSX.Element {
+function Settings({ theme, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
     const [activeSection, setActiveSection] = useState(
       () => settingSections.some((section) => section.name === initialSection)
         ? initialSection!
@@ -481,6 +482,20 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     finally { setPasswordSaving(false) }
   }
 
+  const handleRefreshGoogleDriveStatus = async (): Promise<void> => {
+    setGoogleDriveLoading(true)
+    setGoogleDriveError('')
+    try {
+      const status = await window.api.getGoogleDriveSyncStatus()
+      setGoogleDriveConnected(status.connected)
+      setGoogleDriveMessage('Google Drive connection status refreshed.')
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not refresh Google Drive connection status.')
+    } finally {
+      setGoogleDriveLoading(false)
+    }
+  }
+
   const handleConnectGoogleDrive = async (): Promise<void> => {
     setGoogleDriveBusy(true)
     setGoogleDriveError('')
@@ -633,7 +648,10 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                 className={`settings-nav-item ${
                   activeSection === section.name ? 'active' : ''
                 }`}
-                onClick={() => setActiveSection(section.name)}
+                onClick={() => {
+                  setActiveSection(section.name)
+                  onSectionChange(section.name)
+                }}
               >
                 <Icon size={19} />
                 <span>{section.name}</span>
@@ -1239,6 +1257,9 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <p>Both computers must be connected, paired and approved. The first-time data setup (initial bootstrap) must also be completed. After that, automatic sync checks run while the app is open.</p>
       </div>
       <div className="sync-actions">
+        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
+          {googleDriveLoading ? 'Checking...' : 'Refresh status'}
+        </button>
         <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
           {googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}
         </button>
