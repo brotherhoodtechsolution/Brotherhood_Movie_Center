@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { receiveGoogleDriveAccountCloudChanges } from '../src/main/database/sync-google-drive-account-cloud-receiver.ts'
@@ -78,5 +79,114 @@ test('pauses an account origin after a conflict instead of applying later change
     assert.equal(result.conflicts, 1)
     assert.equal(result.applied, 0)
     assert.equal(downloadAttempted, false)
+  } finally { db.close() }
+})
+
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value !== null && typeof value === 'object') {
+    const item = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, canonical(item[key])]))
+  }
+  return value
+}
+
+function validCloudChange(sequence: number): Record<string, unknown> {
+  return {
+    protocolVersion: 1,
+    workspaceId,
+    changeId: sequence.toString(16).padStart(32, '0'),
+    originDeviceId: remoteId,
+    deviceSequence: sequence,
+    entityType: 'business_profile',
+    entitySyncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    operation: 'UPDATE',
+    entityVersion: sequence,
+    payload: {},
+    createdAt: '2026-12-26T12:00:00.000Z'
+  }
+}
+
+function cloudReference(change: Record<string, unknown>): Record<string, unknown> {
+  const digest = createHash('sha256').update(JSON.stringify(canonical(change))).digest('hex')
+  const sequence = Number(change.deviceSequence)
+  return {
+    id: 'drive_file_' + String(sequence).padStart(10, '0'),
+    name: 'bmc-change-v1-' + remoteId + '-' + sequence + '.json',
+    mimeType: 'application/json',
+    trashed: false,
+    appProperties: {
+      productId: 'brotherhood-movie-center', workspaceId, recordType: 'change',
+      changeId: change.changeId, originDeviceId: remoteId,
+      deviceSequence: String(sequence), digest
+    }
+  }
+}
+
+test('applies out-of-order cloud references in numeric sequence and advances the durable origin cursor', async () => {
+  const db = dbFixture()
+  const changes = [validCloudChange(2), validCloudChange(1)]
+  const references = changes.map(cloudReference)
+  const appliedSequences: number[] = []
+  try {
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
+        const fileId = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.id === fileId)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        appliedSequences.push(change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, remoteId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.deepEqual(appliedSequences, [1, 2])
+    assert.equal(result.discovered, 2)
+    assert.equal(result.applied, 2)
+    assert.equal(result.waitingForSequence, 0)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 2)
+  } finally { db.close() }
+})
+
+test('applies only the contiguous prefix and waits safely when a cloud sequence is missing', async () => {
+  const db = dbFixture()
+  const changes = [validCloudChange(1), validCloudChange(3)]
+  const references = changes.map(cloudReference)
+  const appliedSequences: number[] = []
+  try {
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
+        const fileId = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.id === fileId)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        appliedSequences.push(change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, remoteId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.deepEqual(appliedSequences, [1])
+    assert.equal(result.applied, 1)
+    assert.equal(result.waitingForSequence, 1)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 1)
   } finally { db.close() }
 })
