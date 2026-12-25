@@ -2,11 +2,11 @@ import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import {
   createSyncBootstrapReviewReceipt,
+  getSyncBootstrapReviewReceiptDigest,
   type SyncBootstrapReviewContext
 } from './sync-bootstrap-review.ts'
 import {
   acceptSyncBootstrapReviewReceipt,
-  type SyncBootstrapExportManifestInput
 } from './sync-bootstrap-review-ledger.ts'
 import {
   createSyncBootstrapFinalizationMessage,
@@ -212,18 +212,20 @@ async function ensureOutboundMessage(input: {
     })
     recordSyncBootstrapFinalizationMessage(input.db, message)
   }
+  const expectedSignerDeviceId =
+    input.messageType === 'source_confirmation' || input.messageType === 'source_finalization'
+      ? input.context.sourceDeviceId
+      : input.context.recipientDeviceId
   if (message.receiptDigest !== input.receiptDigest ||
       message.previousMessageDigest !== input.previousMessageDigest ||
       message.messageType !== input.messageType ||
       message.sourceDeviceId !== input.context.sourceDeviceId ||
       message.recipientDeviceId !== input.context.recipientDeviceId ||
-      getSyncBootstrapFinalizationMessageDigest(message) !==
-        getSyncBootstrapFinalizationMessageDigest({
-          ...message,
-          signature: message.signature
-        })) {
+      message.signerDeviceId !== expectedSignerDeviceId ||
+      message.signerCredentialId !== input.signerCredentialId) {
     throw new Error('Persisted bootstrap finalization message does not match the expected retry context.')
   }
+  getSyncBootstrapFinalizationMessageDigest(message)
   await uploadGoogleDriveBootstrapControlMessage({
     accessToken: input.token,
     folderId: input.folderId,
@@ -306,26 +308,9 @@ export async function confirmAndUploadGoogleDriveBootstrapReview(input: {
     receipt,
     fetcher: input.fetcher
   })
-  const { signature: _signature, ...payload } = receipt
-  void _signature
   return {
     snapshotId: input.snapshotId,
-    receiptDigest: getSyncBootstrapFinalizationMessageDigest({
-      protocolVersion: 1,
-      messageType: 'source_confirmation',
-      ...context,
-      receiptDigest: receipt.signature.length > 0
-        ? input.db.prepare('SELECT receipt_digest FROM sync_bootstrap_imports WHERE snapshot_id = ?')
-          .get(input.snapshotId) && (input.db.prepare(
-            'SELECT receipt_digest FROM sync_bootstrap_imports WHERE snapshot_id = ?'
-          ).get(input.snapshotId) as { receipt_digest: string }).receipt_digest
-        : '',
-      previousMessageDigest: '0'.repeat(64),
-      signerDeviceId: context.sourceDeviceId,
-      signerCredentialId: manifest.source_credential_id,
-      createdAt: receipt.reviewedAt,
-      signature: 'A'.repeat(86)
-    }),
+    receiptDigest: getSyncBootstrapReviewReceiptDigest(receipt),
     uploaded: true
   }
 }
