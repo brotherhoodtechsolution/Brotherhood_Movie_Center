@@ -207,7 +207,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const recipientDeviceId = assertBootstrapPeerId(data.recipientDeviceId, 'recipient')
     const result = await createAndUploadGoogleDriveBootstrapPackage({
       db, safeStorage: options.safeStorage, folderId: getGoogleDriveBootstrapFolderId(),
-      recipientDeviceId, storageDirectory: options.syncStorageDirectory
+      recipientDeviceId
     })
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'bootstrap-export-uploaded', 'sync', ?)")
       .run(actor.id, JSON.stringify({ snapshotId: result.snapshotId, recipientDeviceId, imported: result.imported }))
