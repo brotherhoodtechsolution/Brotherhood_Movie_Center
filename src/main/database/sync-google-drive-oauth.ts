@@ -171,7 +171,10 @@ async function requestToken(
       ? details.error
       : 'unknown_error'
     const description = typeof details.error_description === 'string'
-      ? details.error_description.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)
+      ? Array.from(details.error_description, (character) => {
+        const code = character.charCodeAt(0)
+        return code < 32 || code === 127 ? ' ' : character
+      }).join('').replace(/\s+/g, ' ').trim().slice(0, 240)
       : ''
     throw new Error(
       'Google OAuth token request failed (HTTP ' + response.status + ', ' + errorCode + ').' +
