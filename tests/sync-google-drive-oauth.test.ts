@@ -118,7 +118,7 @@ test('Google OAuth rejects missing Drive scope and preserves refresh token on re
       access_token: 'new_access_token_value_that_is_long_enough',
       expires_in: 3600,
       token_type: 'Bearer',
-      scope: GOOGLE_DRIVE_FILE_SCOPE
+      scope: GOOGLE_DRIVE_OAUTH_SCOPE
     }), { status: 200 })
   )
   assert.equal(refreshed.refreshToken, 'refresh_token_value_that_is_long_enough')
