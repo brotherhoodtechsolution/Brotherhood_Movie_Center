@@ -218,7 +218,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       ORDER BY rowid DESC LIMIT 2
     `).all(sourceDeviceId, local.setting_value) as Array<{
       snapshot_id: string
-      review_status: 'pending' | 'receipt_created'
+      review_status: 'pending' | 'receipt_created' | 'accepted'
       imported_business_days: number
       imported_transactions: number
       imported_expenses: number
