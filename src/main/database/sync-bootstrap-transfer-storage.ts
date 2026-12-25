@@ -5,7 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  renameSync,
+  linkSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -60,7 +60,7 @@ export function persistEncryptedBootstrapTransfer(input: {
     }
     const stored = readFileSync(paths.file)
     try {
-      if (digest(stored) !== input.expectedSha256 || !stored.equals(Buffer.from(input.bytes))) {
+      if (digest(stored) !== input.expectedSha256 || !stored.equals(input.bytes)) {
         throw new Error('An existing bootstrap transfer file does not match the prepared export.')
       }
     } finally {
@@ -73,7 +73,9 @@ export function persistEncryptedBootstrapTransfer(input: {
   try {
     writeFileSync(temporary, input.bytes, { flag: 'wx', mode: 0o600 })
     if (process.platform !== 'win32') chmodSync(temporary, 0o600)
-    renameSync(temporary, paths.file)
+    // Hard-link publication is atomic and fails if another writer already created the destination.
+    linkSync(temporary, paths.file)
+    unlinkSync(temporary)
   } catch (error) {
     try { if (existsSync(temporary)) unlinkSync(temporary) } catch { /* preserve original error */ }
     throw error
