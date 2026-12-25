@@ -700,6 +700,7 @@ test('database restore is blocked while local outgoing sync work is pending', ()
 function registerSyncPeer(db: Database.Database, peerId: string): void {
   db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Test peer', 'active')").run(peerId)
   db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(peerId)
+  db.prepare("UPDATE sync_peer_delivery_state SET bootstrap_status = 'ready' WHERE peer_device_id = ?").run(peerId)
 }
 
 function incomingDayChange(overrides: Partial<IncomingSyncChange> = {}): IncomingSyncChange {
@@ -724,6 +725,21 @@ function incomingDayChange(overrides: Partial<IncomingSyncChange> = {}): Incomin
     ...overrides
   }
 }
+
+test('incoming sync rejects active peers whose initial bootstrap is still pending', () => {
+  const db = createDatabase()
+  try {
+    const change = incomingDayChange()
+    registerSyncPeer(db, change.originDeviceId)
+    db.prepare("UPDATE sync_peer_delivery_state SET bootstrap_status = 'pending' WHERE peer_device_id = ?")
+      .run(change.originDeviceId)
+    assert.throws(() => applyIncomingSyncChange(db, change),
+      /paused until this peer completes its approved initial bootstrap/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_inbox').get() as { count: number }).count, 0)
+  } finally {
+    db.close()
+  }
+})
 
 test('incoming sync processor applies a validated change once and deduplicates retries', () => {
   const db = createDatabase()
@@ -1323,8 +1339,13 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     assert.equal(sourcePeer.status, 'active')
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
 
-    // After administrator approval/pairing activates the source peer, its first
-    // post-snapshot change must be exactly the next sequence after the baseline.
+    // Simulate the completed authenticated finalization handshake before
+    // allowing ordinary catch-up changes in this low-level snapshot test.
+    receiver.prepare("UPDATE sync_state SET sync_status = 'idle' WHERE device_id IN (?, ?)")
+      .run(localDevice.setting_value, snapshot.sourceDeviceId)
+    markSyncPeerBootstrapReady(receiver, snapshot.sourceDeviceId, 0)
+    // After bootstrap finalization, the first post-snapshot change must be
+    // exactly the next sequence after the source baseline.
     receiver.prepare("UPDATE devices SET status = 'active' WHERE id = ?").run(snapshot.sourceDeviceId)
     source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 3, 'Added after bootstrap', 12)").run(day.id)
     const outgoing = source.prepare(`
