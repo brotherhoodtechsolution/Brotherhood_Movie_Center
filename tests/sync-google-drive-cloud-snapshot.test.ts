@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { publishGoogleDriveCloudSnapshot, downloadGoogleDriveCloudSnapshot } from '../src/main/database/sync-google-drive-cloud-snapshot.ts'
+import { discoverGoogleDriveCloudSnapshot, publishGoogleDriveCloudSnapshot, downloadGoogleDriveCloudSnapshot } from '../src/main/database/sync-google-drive-cloud-snapshot.ts'
 import type { SyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
@@ -85,7 +85,7 @@ test('download verifies the full file digest and snapshot identity before return
 })
 
 test('refuses to overwrite a different initial snapshot already in the workspace', async () => {
-  const changed = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
+  const { contentSha256: _oldDigest, ...changedBody } = { ...snapshot, snapshotId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }\n  const changed = { ...changedBody, contentSha256: createHash('sha256').update(JSON.stringify(canonical(changedBody))).digest('hex') }
   await assert.rejects(publishGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, snapshot: changed, fetcher: makeFetcher() }), /already has a different initial snapshot/)
 })
 
@@ -93,4 +93,16 @@ test('rejects corrupted downloaded snapshot bytes', async () => {
   const reference = await publishGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, snapshot, fetcher: makeFetcher() })
   bytes[bytes.length - 2] ^= 1
   await assert.rejects(downloadGoogleDriveCloudSnapshot({ accessToken: token, reference, fetcher: makeFetcher() }), /integrity check/)
+})
+
+test('discovers the existing snapshot for a newly connected computer without creating another', async () => {
+  const reference = await discoverGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, fetcher: makeFetcher() })
+  assert.equal(reference?.snapshotId, snapshot.snapshotId)
+})
+
+test('refuses ambiguous duplicate initial snapshots', async () => {
+  const current = file
+  file = current ? [current, { ...current, id: 'drive_snapshot_987654321' }] as unknown as Record<string, unknown> : null
+  await assert.rejects(discoverGoogleDriveCloudSnapshot({ accessToken: token, workspaceId, fetcher: async () => response({ files: file as unknown[] }) }), /Multiple initial snapshots/)
+  file = current
 })

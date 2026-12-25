@@ -124,6 +124,25 @@ async function listSnapshots(input: {
   } finally { bytes.fill(0) }
 }
 
+/** Discovers the single immutable initial snapshot without creating or changing it. */
+export async function discoverGoogleDriveCloudSnapshot(input: {
+  accessToken: string
+  workspaceId: string
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveCloudSnapshotReference | null> {
+  assertToken(input.accessToken)
+  if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
+  const snapshots = await listSnapshots({
+    accessToken: input.accessToken,
+    workspaceId: input.workspaceId,
+    fetcher: input.fetcher ?? fetch
+  })
+  if (snapshots.length > 1) {
+    throw new Error('Multiple initial snapshots exist in this cloud workspace. Automatic sync is paused.')
+  }
+  return snapshots[0] ?? null
+}
+
 /**
  * Publishes one immutable initial snapshot for a workspace. Concurrent creation
  * is detected after upload and fails closed; it never chooses one snapshot.
