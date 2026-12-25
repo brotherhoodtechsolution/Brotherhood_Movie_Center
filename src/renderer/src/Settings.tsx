@@ -217,11 +217,16 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
   useEffect(() => {
     if (activeSection !== 'Internet Sync' || !googleDriveConnected || !bootstrapPeerId) return
     let active = true
-    window.api.getGoogleDriveBootstrapReviewPreview(bootstrapPeerId)
-      .then((preview) => {
+    let refreshing = false
+    const refreshReviewPreview = async (): Promise<void> => {
+      if (refreshing) return
+      refreshing = true
+      try {
+        const preview = await window.api.getGoogleDriveBootstrapReviewPreview(bootstrapPeerId)
         if (!active) return
         if (!preview) {
           setBootstrapSummary(null)
+          setBootstrapError('')
           return
         }
         setBootstrapSummary({
@@ -235,11 +240,19 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
           payments: preview.payments,
           tombstones: preview.tombstones
         })
-      })
-      .catch((error: unknown) => {
+        setBootstrapError('')
+      } catch (error) {
         if (active) setBootstrapError(error instanceof Error ? error.message : 'Could not load the imported bootstrap review summary.')
-      })
-    return () => { active = false }
+      } finally {
+        refreshing = false
+      }
+    }
+    void refreshReviewPreview()
+    const refreshTimer = window.setInterval(() => { void refreshReviewPreview() }, 5000)
+    return () => {
+      active = false
+      window.clearInterval(refreshTimer)
+    }
   }, [activeSection, googleDriveConnected, bootstrapPeerId])
 
   useEffect(() => {
