@@ -352,16 +352,34 @@ function applyDelete(db: Database.Database, change: IncomingSyncChange, existing
 
 export function applyIncomingSyncChange(
   db: Database.Database,
-  change: IncomingSyncChange
+  change: IncomingSyncChange,
+  accountWorkspaceId?: string
 ): SyncApplyResult {
   validateChange(change)
+  if (accountWorkspaceId !== undefined && !uuidPattern.test(accountWorkspaceId)) {
+    throw new Error('Account workspace identity is invalid.')
+  }
 
   return withSyncApplyContext(db, () => {
     const localDevice = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
     if (change.originDeviceId === localDevice.setting_value) throw new Error('A device cannot receive its own sync change.')
 
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(change.originDeviceId) as { status: string } | undefined
-    if (!peer || peer.status !== 'active') throw new Error('Incoming change is from an unknown or inactive device.')
+    if (!peer || (peer.status !== 'active' &&
+        !(accountWorkspaceId && peer.status === 'cloud'))) {
+      throw new Error('Incoming change is from an unknown or inactive device.')
+    }
+    if (accountWorkspaceId) {
+      const cursor = db.prepare(`
+        SELECT last_applied_sequence FROM sync_cloud_receive_cursors
+        WHERE workspace_id = ? AND origin_device_id = ?
+      `).get(accountWorkspaceId, change.originDeviceId) as { last_applied_sequence: number } | undefined
+      const state = db.prepare('SELECT last_server_sequence FROM sync_state WHERE device_id = ?')
+        .get(change.originDeviceId) as { last_server_sequence: number } | undefined
+      if (!cursor || !state || cursor.last_applied_sequence !== state.last_server_sequence) {
+        throw new Error('Account cloud receive cursor is missing or inconsistent. Sync is paused for recovery.')
+      }
+    }
 
     const previous = db.prepare('SELECT apply_status, origin_device_id, device_sequence, payload_fingerprint FROM sync_inbox WHERE change_id = ?').get(change.changeId) as { apply_status: string; origin_device_id: string; device_sequence: number; payload_fingerprint: string | null } | undefined
     if (previous) {

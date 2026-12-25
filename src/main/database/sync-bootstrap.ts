@@ -127,6 +127,11 @@ function assertText(value: unknown, label: string): void {
 function assertNonNegative(value: number, label: string): void {
   if (!Number.isFinite(value) || value < 0) throw new Error('Invalid bootstrap amount: ' + label)
 }
+function tableExists(db: Database.Database, table: string): boolean {
+  return Boolean(db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+  ).get(table))
+}
 function count(db: Database.Database, table: string): number {
   const row = db.prepare('SELECT COUNT(*) AS count FROM "' + table + '"').get() as { count: number }
   return row.count
@@ -136,7 +141,7 @@ function isEmptyReceiver(db: Database.Database): void {
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
       count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
       count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records') ||
-      count(db, 'sync_cloud_snapshot_imports')) {
+      (tableExists(db, 'sync_cloud_snapshot_imports') && count(db, 'sync_cloud_snapshot_imports'))) {
     throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
   }
   const profile = db.prepare(`
