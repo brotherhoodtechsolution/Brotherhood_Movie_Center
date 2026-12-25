@@ -61,7 +61,8 @@ function assertClientId(clientId: string): void {
 
 export function createGoogleDriveOAuthRequest(
   redirectUri: string,
-  clientId = GOOGLE_DRIVE_DESKTOP_CLIENT_ID
+  clientId = GOOGLE_DRIVE_DESKTOP_CLIENT_ID,
+  options: { picker?: boolean } = {}
 ): GoogleDriveOAuthRequest {
   assertClientId(clientId)
   const redirect = assertLoopbackRedirectUri(redirectUri)
@@ -76,8 +77,10 @@ export function createGoogleDriveOAuthRequest(
     scope: GOOGLE_DRIVE_OAUTH_SCOPE,
     access_type: 'offline',
     prompt: 'consent',
-    trigger_onepick: 'true',
-    allow_folder_selection: 'true',
+    ...(options.picker === false ? {} : {
+      trigger_onepick: 'true',
+      allow_folder_selection: 'true'
+    }),
     state,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256'
