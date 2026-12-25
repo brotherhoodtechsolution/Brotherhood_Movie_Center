@@ -159,6 +159,7 @@ test('automatic account workspace scheduler publishes queued changes and receive
     setting.run('sync_device_id', localId)
     setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
     setting.run('google_drive_auto_workspace_id', workspaceId)
+    setting.run('google_drive_auto_sync_ready', 'true')
     const published: string[] = []
     const received: string[] = []
     const errors: unknown[] = []

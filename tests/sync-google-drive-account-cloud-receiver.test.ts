@@ -58,3 +58,25 @@ test('skips this computer own published changes and leaves account cursors uncha
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM sync_cloud_receive_cursors').get() as { n: number }).n, 0)
   } finally { db.close() }
 })
+
+test('pauses an account origin after a conflict instead of applying later changes', async () => {
+  const db = dbFixture()
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'conflict')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    let downloadAttempted = false
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: [ref(remoteId, 1)] })
+        downloadAttempted = true
+        throw new Error('A conflicted origin must not be downloaded')
+      }
+    })
+    assert.equal(result.conflicts, 1)
+    assert.equal(result.applied, 0)
+    assert.equal(downloadAttempted, false)
+  } finally { db.close() }
+})
