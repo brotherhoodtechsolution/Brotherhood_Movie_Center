@@ -10,16 +10,16 @@ Google Drive is a relay and recovery store, not the live database. Each computer
 
 ## Required user flow
 
-1. First computer connects Google Drive using the intended Google account. The app creates one app-owned workspace and initializes its metadata.
-2. A new computer connects using that same Google account. The app verifies the stable Google account subject/ID, discovers the existing workspace, and automatically restores the newest valid snapshot if its local business database is genuinely empty.
+1. First computer connects Google Drive using the intended Google account. The app creates one app-owned workspace in that account's hidden `appDataFolder` and initializes its metadata.
+2. A new computer connects using that same Google account. The app discovers the same account-scoped `appDataFolder` workspace and automatically restores the newest valid snapshot if its local business database is genuinely empty.
 3. Once initialized, both computers automatically exchange journal changes whenever internet is available.
 4. Offline changes stay in the durable local outbox and retry automatically after reconnection.
 5. The UI exposes only Google Drive connection and sync status, last successful sync, and actionable errors—not peer pairing or source/receiver workflows.
 
 ## Account identity and trust
 
-- Obtain the Google account identity from a trusted Google-authenticated endpoint/token claim and validate issuer, audience, expiry, and signature as applicable. Never trust an email or account ID passed from the renderer.
-- Use Google's stable account subject/ID as the account identity. Email/display name may change and is for display only.
+- Use the Google OAuth session and the account-scoped `appDataFolder` to bind access to the selected account. If adding an explicit account subject, obtain it from a trusted Google-authenticated endpoint/token claim and validate issuer, audience, expiry, and signature. Never trust an email or account ID passed from the renderer.
+- Use the account-scoped `appDataFolder` as the primary workspace boundary. If verified Google account identity is available, use Google's stable subject/ID; email/display name is for display only.
 - Bind the workspace metadata and all cloud records to that account subject and a stable workspace ID.
 - A different Google account must not be able to discover, join, read, or write the workspace merely by guessing its folder ID.
 - Do not treat a Drive filename, folder ID supplied by the renderer, or arbitrary file contents as proof of account ownership.
@@ -37,7 +37,7 @@ Google Drive is a relay and recovery store, not the live database. Each computer
 
 ## Workspace and cloud record model
 
-Create one deterministic app-owned workspace for each verified Google account subject. Use an ownership marker containing protocol version, account subject binding, workspace ID, creation time, and integrity metadata. Treat every downloaded object as untrusted until validated.
+Create one deterministic app-owned workspace inside the Google Drive `appDataFolder`, which is scoped to the authenticated Google account and OAuth application. This avoids folder selection and prevents another Google account from seeing the same app workspace. Add an ownership marker containing protocol version, workspace ID, creation time, and integrity metadata. If the app also requests verified Google account identity, bind that identity to the marker. Treat every downloaded object as untrusted until validated.
 
 Use bounded, versioned records for:
 - workspace metadata and latest snapshot manifest
@@ -79,7 +79,7 @@ Use immutable message IDs, digests, monotonic sequence numbers, and idempotent a
 
 ## Implementation order
 
-1. Inspect current Google OAuth scopes, token validation, Drive file permissions, and folder discovery.
+1. Inspect current Google OAuth scopes, token validation, and Drive file permissions; migrate from user-selected folders to the account-scoped `appDataFolder`.
 2. Add trusted stable account-subject retrieval and account/workspace binding.
 3. Add automatic workspace discovery and safe empty-database restore.
 4. Add account-wide journal discovery/delivery, acknowledgements, retry, and conflict handling.
