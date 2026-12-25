@@ -9,10 +9,10 @@ const DEFAULT_INTERVAL_MS = 60_000
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
     SELECT
-      SUM(CASE WHEN (setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+      COALESCE(SUM(CASE WHEN (setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
         AND length(setting_value) > 0) OR
         (setting_key = 'google_drive_auto_sync_ready' AND setting_value = 'true')
-        THEN 1 ELSE 0 END) AS automatic
+        THEN 1 ELSE 0 END), 0) AS automatic
     FROM app_settings
   `).get() as { automatic: number } | undefined
   return configured?.automatic === 3
