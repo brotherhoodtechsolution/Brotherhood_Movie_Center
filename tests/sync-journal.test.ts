@@ -19,6 +19,8 @@ import { syncBootstrapManifestMigration } from '../src/main/database/migrations/
 import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
 import { manualOrdersMigration } from '../src/main/database/migrations/013_manual_orders.ts'
 import { syncPeerDeliveryMigration } from '../src/main/database/migrations/015_sync_peer_delivery.ts'
+import { syncBootstrapReviewLedgerMigration } from '../src/main/database/migrations/017_sync_bootstrap_review_ledger.ts'
+import { syncBootstrapReceiverReviewMigration } from '../src/main/database/migrations/018_sync_bootstrap_receiver_review.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 import { acknowledgeSyncDelivery, claimNextSyncDelivery, failSyncDelivery, markSyncPeerBootstrapReady } from '../src/main/database/sync-delivery.ts'
 import { withSyncApplyContext } from '../src/main/database/sync-apply-context.ts'
@@ -55,7 +57,7 @@ function createDatabase(): Database.Database {
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration]) {
+  for (const migration of [syncFoundationMigration, unpaidBillsMigration, userRolesMigration, localSyncJournalMigration, immutableBillPaymentsMigration, durableSyncTombstonesMigration, syncApplyContextMigration, genericSyncConflictsMigration, syncInboxFingerprintMigration, openingPaidBalanceMigration, syncBootstrapManifestMigration, deviceCredentialsMigration, manualOrdersMigration, syncPeerDeliveryMigration, syncBootstrapReviewLedgerMigration, syncBootstrapReceiverReviewMigration]) {
     const apply = db.transaction(() => {
       migration.up(db)
       db.prepare('INSERT INTO schema_migrations(version, name) VALUES (?, ?)').run(migration.version, migration.name)
@@ -1280,6 +1282,15 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     assert.equal(snapshot.sourceLastSequence, sourceSequence.next_sequence)
     const localDevice = receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
     const localSequence = receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }
+    receiver.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved source', 'active')").run(snapshot.sourceDeviceId)
+    receiver.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(snapshot.sourceDeviceId)
+    const sourceCredentialKeys = generateKeyPairSync('ed25519')
+    const sourceCredential = registerDeviceCredential(
+      receiver,
+      snapshot.sourceDeviceId,
+      sourceCredentialKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    )
+    activateDeviceCredential(receiver, sourceCredential.credentialId)
     const result = importSyncBootstrapSnapshot(receiver, snapshot)
 
     assert.deepEqual(result, {
@@ -1304,7 +1315,7 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     const sourcePeer = receiver.prepare('SELECT status FROM devices WHERE id = ?').get(snapshot.sourceDeviceId) as { status: string }
     assert.equal(sourceBaseline.last_server_sequence, snapshot.sourceLastSequence)
     assert.equal(sourceBaseline.sync_status, 'bootstrap_review_required')
-    assert.equal(sourcePeer.status, 'bootstrap_pending')
+    assert.equal(sourcePeer.status, 'active')
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
 
     // After administrator approval/pairing activates the source peer, its first
