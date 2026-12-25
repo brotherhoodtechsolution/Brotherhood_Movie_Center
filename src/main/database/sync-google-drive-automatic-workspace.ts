@@ -50,7 +50,6 @@ async function readJson<T>(response: Response): Promise<T> {
     for (const chunk of chunks) chunk.fill(0)
     reader.releaseLock()
   }
-  // Parsing and zeroization are handled inside the bounded stream reader.
 }
 
 async function assertOk(response: Response, action: string): Promise<void> {
