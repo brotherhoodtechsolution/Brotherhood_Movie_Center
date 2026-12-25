@@ -62,6 +62,46 @@ function expectedPreviousDigest(
   return previous.message_digest
 }
 
+function expectedInboundPreviousDigest(
+  db: Database.Database,
+  context: SyncBootstrapReviewContext,
+  messageType: SyncBootstrapFinalizationMessageType,
+  receiptDigest: string
+): string {
+  const index = MESSAGE_ORDER.indexOf(messageType)
+  if (index < 0) throw new Error('Bootstrap finalization message type is unsupported.')
+  if (index === 0) return receiptDigest
+
+  const previousType = MESSAGE_ORDER[index - 1]
+  const previous = db.prepare(`
+    SELECT message_digest, message_json
+    FROM sync_bootstrap_finalization_messages
+    WHERE snapshot_id = ? AND message_type = ?
+  `).get(context.snapshotId, previousType) as LedgerRow | undefined
+  if (!previous) {
+    throw new Error('Bootstrap finalization message arrived before its required preceding step.')
+  }
+  let previousMessage: unknown
+  try { previousMessage = JSON.parse(previous.message_json) } catch {
+    throw new Error('Stored bootstrap finalization history is corrupt.')
+  }
+  if (!previousMessage || typeof previousMessage !== 'object' || Array.isArray(previousMessage)) {
+    throw new Error('Stored bootstrap finalization history is corrupt.')
+  }
+  const previousRecord = previousMessage as Record<string, unknown>
+  if (previousRecord.snapshotId !== context.snapshotId ||
+      previousRecord.sourceDeviceId !== context.sourceDeviceId ||
+      previousRecord.recipientDeviceId !== context.recipientDeviceId ||
+      previousRecord.sourceLastSequence !== context.sourceLastSequence ||
+      previousRecord.snapshotContentSha256 !== context.snapshotContentSha256 ||
+      previousRecord.encryptedPackageSha256 !== context.encryptedPackageSha256 ||
+      previousRecord.receiptDigest !== receiptDigest ||
+      getSyncBootstrapFinalizationMessageDigest(previousMessage) !== previous.message_digest) {
+    throw new Error('Stored bootstrap finalization chain does not match this snapshot context.')
+  }
+  return previous.message_digest
+}
+
 function persistMessage(
   db: Database.Database,
   message: SyncBootstrapFinalizationMessage,
@@ -138,8 +178,9 @@ export function acceptSyncBootstrapFinalizationMessage(input: {
   expectedReceiptDigest: string
 }): { message: SyncBootstrapFinalizationMessage; messageDigest: string; alreadyAccepted: boolean } {
   const accept = input.db.transaction(() => {
-    const candidate = input.message as SyncBootstrapFinalizationMessage
-    const expectedPrevious = expectedPreviousDigest(input.db, candidate)
+    const expectedPrevious = expectedInboundPreviousDigest(
+      input.db, input.expectedContext, input.expectedMessageType, input.expectedReceiptDigest
+    )
     const message = verifySyncBootstrapFinalizationMessage({
       db: input.db,
       message: input.message,
