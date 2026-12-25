@@ -145,6 +145,19 @@ const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
 const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
 const [googleDriveMessage, setGoogleDriveMessage] = useState('')
 const [googleDriveError, setGoogleDriveError] = useState('')
+const [bootstrapPeerId, setBootstrapPeerId] = useState('')
+const [bootstrapBusy, setBootstrapBusy] = useState(false)
+const [bootstrapMessage, setBootstrapMessage] = useState('')
+const [bootstrapError, setBootstrapError] = useState('')
+const [bootstrapSummary, setBootstrapSummary] = useState<{
+  snapshotId: string
+  stage: string
+  businessDays: number
+  transactions: number
+  expenses: number
+  payments: number
+  tombstones: number
+} | null>(null)
 
 
   useEffect(() => {
@@ -179,6 +192,25 @@ const [googleDriveError, setGoogleDriveError] = useState('')
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
       })
       .finally(() => { if (active) setGoogleDriveLoading(false) })
+    window.api.getSyncDevices()
+      .then((devices) => {
+        if (!active) return
+        setLanPeers(devices.map((device) => ({
+          deviceId: device.deviceId,
+          deviceName: device.deviceName,
+          deviceStatus: device.deviceStatus,
+          isLocalDevice: device.isLocalDevice,
+          syncStatus: device.syncStatus,
+          credentialStatus: device.credentialStatus
+        })))
+        setBootstrapPeerId((current) => current || devices.find((device) =>
+          device.deviceStatus === 'active' && device.isLocalDevice === 0 &&
+          device.credentialStatus === 'active'
+        )?.deviceId || '')
+      })
+      .catch((error: unknown) => {
+        if (active) setBootstrapError(error instanceof Error ? error.message : 'Could not load approved synchronization devices.')
+      })
     return () => { active = false }
   }, [activeSection])
 
@@ -532,6 +564,113 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
     } finally {
       setGoogleDriveBusy(false)
+    }
+  }
+
+  const handleBootstrapExport = async (): Promise<void> => {
+    if (!bootstrapPeerId) return
+    setBootstrapBusy(true)
+    setBootstrapError('')
+    setBootstrapMessage('')
+    try {
+      const result = await window.api.exportGoogleDriveBootstrap(bootstrapPeerId)
+      setBootstrapSummary({
+        snapshotId: result.snapshotId,
+        stage: 'Encrypted snapshot uploaded from this computer',
+        ...result.imported
+      })
+      setBootstrapMessage('Initial data package uploaded. On the receiving computer, choose this device and select Receive initial data.')
+    } catch (error) {
+      setBootstrapError(error instanceof Error ? error.message : 'Could not upload the initial data package.')
+    } finally {
+      setBootstrapBusy(false)
+    }
+  }
+
+  const handleBootstrapImport = async (): Promise<void> => {
+    if (!bootstrapPeerId) return
+    setBootstrapBusy(true)
+    setBootstrapError('')
+    setBootstrapMessage('')
+    try {
+      const result = await window.api.importGoogleDriveBootstrap(bootstrapPeerId)
+      if (!result) {
+        setBootstrapSummary(null)
+        setBootstrapMessage('No initial data package is waiting for this device yet.')
+        return
+      }
+      setBootstrapSummary({
+        snapshotId: result.snapshotId,
+        stage: 'Imported on this computer — administrator review required',
+        businessDays: result.businessDays,
+        transactions: result.transactions,
+        expenses: result.expenses,
+        payments: result.payments,
+        tombstones: result.tombstones
+      })
+      setBootstrapMessage('The initial data was imported into this empty computer. Normal synchronization remains paused until an administrator reviews and approves it.')
+    } catch (error) {
+      setBootstrapError(error instanceof Error ? error.message : 'Could not receive the initial data package.')
+    } finally {
+      setBootstrapBusy(false)
+    }
+  }
+
+  const handleBootstrapAdvanceSource = async (): Promise<void> => {
+    if (!bootstrapPeerId) return
+    setBootstrapBusy(true)
+    setBootstrapError('')
+    setBootstrapMessage('')
+    try {
+      const result = await window.api.advanceGoogleDriveBootstrapSource(bootstrapPeerId)
+      setBootstrapMessage('Source handshake: ' + result.status + '. ' +
+        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'No new handshake steps were available yet.'))
+    } catch (error) {
+      setBootstrapError(error instanceof Error ? error.message : 'Could not advance source bootstrap finalization.')
+    } finally {
+      setBootstrapBusy(false)
+    }
+  }
+
+  const handleBootstrapAdvanceReceiver = async (): Promise<void> => {
+    if (!bootstrapPeerId) return
+    setBootstrapBusy(true)
+    setBootstrapError('')
+    setBootstrapMessage('')
+    try {
+      const result = await window.api.advanceGoogleDriveBootstrapReceiver(bootstrapPeerId)
+      setBootstrapMessage('Receiver handshake: ' + result.status + '. ' +
+        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'No new handshake steps were available yet.'))
+    } catch (error) {
+      setBootstrapError(error instanceof Error ? error.message : 'Could not advance receiver bootstrap finalization.')
+    } finally {
+      setBootstrapBusy(false)
+    }
+  }
+
+  const handleBootstrapConfirmReview = async (): Promise<void> => {
+    if (!bootstrapPeerId || !bootstrapSummary || !bootstrapSummary.stage.startsWith('Imported')) return
+    const approved = window.confirm(
+      'Review the imported records before continuing.\n\n' +
+      'Business days: ' + bootstrapSummary.businessDays + '\n' +
+      'Transactions: ' + bootstrapSummary.transactions + '\n' +
+      'Expenses: ' + bootstrapSummary.expenses + '\n' +
+      'Payments: ' + bootstrapSummary.payments + '\n' +
+      'Tombstones: ' + bootstrapSummary.tombstones + '\n\n' +
+      'Approve this imported snapshot and allow the secure finalization process to continue?'
+    )
+    if (!approved) return
+    setBootstrapBusy(true)
+    setBootstrapError('')
+    setBootstrapMessage('')
+    try {
+      const result = await window.api.confirmGoogleDriveBootstrapReview(bootstrapPeerId, true)
+      setBootstrapMessage('Administrator review: ' + result.status + '. ' +
+        (result.completedSteps.length ? 'Completed: ' + result.completedSteps.join(', ') : 'Waiting for the other computer to continue.'))
+    } catch (error) {
+      setBootstrapError(error instanceof Error ? error.message : 'Could not approve the imported bootstrap records.')
+    } finally {
+      setBootstrapBusy(false)
     }
   }
 
@@ -1261,6 +1400,52 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       </div>
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
+    </div>
+    <div className="documents-setting-card">
+      <h4>Initial device setup</h4>
+      <p>Use this only when adding a newly installed, empty computer. The first transfer copies the existing records from the source computer; it does not merge two databases.</p>
+      <label htmlFor="bootstrap-peer-select">Approved computer</label>
+      <select
+        id="bootstrap-peer-select"
+        value={bootstrapPeerId}
+        onChange={(event) => setBootstrapPeerId(event.target.value)}
+        disabled={bootstrapBusy || googleDriveBusy || !googleDriveConnected}
+      >
+        <option value="">Choose an approved computer</option>
+        {lanPeers.filter((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active').map((peer) => (
+          <option key={peer.deviceId} value={peer.deviceId}>{peer.deviceName}</option>
+        ))}
+      </select>
+      <div className="sync-readiness-note">
+        <strong>Choose the correct direction</strong>
+        <p>On the computer that already has the business records, use Send initial data. On the new empty computer, use Receive initial data. Never receive the empty computer&apos;s data on the source computer.</p>
+      </div>
+      <div className="sync-actions">
+        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleBootstrapExport()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
+          Send initial data
+        </button>
+        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleBootstrapImport()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
+          Receive initial data
+        </button>
+        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleBootstrapAdvanceSource()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
+          Continue source setup
+        </button>
+        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleBootstrapAdvanceReceiver()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
+          Continue receiver setup
+        </button>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleBootstrapConfirmReview()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId || !bootstrapSummary?.stage.startsWith('Imported')}>
+          Review and approve imported data
+        </button>
+      </div>
+      {bootstrapSummary && (
+        <div className="sync-readiness-note">
+          <strong>{bootstrapSummary.stage}</strong>
+          <p>Snapshot: {bootstrapSummary.snapshotId}</p>
+          <p>Business days: {bootstrapSummary.businessDays} · Transactions: {bootstrapSummary.transactions} · Expenses: {bootstrapSummary.expenses} · Payments: {bootstrapSummary.payments} · Tombstones: {bootstrapSummary.tombstones}</p>
+        </div>
+      )}
+      {bootstrapMessage && <p className="user-success-message" role="status">{bootstrapMessage}</p>}
+      {bootstrapError && <p className="database-error" role="alert">{bootstrapError}</p>}
     </div>
   </div>
  ) : activeSection === 'LAN Network' ? (
