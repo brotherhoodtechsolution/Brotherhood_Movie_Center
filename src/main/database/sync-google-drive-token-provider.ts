@@ -3,13 +3,14 @@ import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { refreshGoogleDriveAccessToken } from './sync-google-drive-oauth.ts'
 
 const TOKEN_SETTING = 'google_drive_refresh_token_encrypted'
+const AUTOMATIC_TOKEN_SETTING = 'google_drive_auto_refresh_token_encrypted'
 
-/** Decrypts the OS-protected refresh token and obtains a short-lived Drive access token. */
-export async function getGoogleDriveAccessToken(
+async function getAccessTokenForSetting(
   db: Database.Database,
   safeStorage: SecureStorageAdapter,
-  platform: NodeJS.Platform = process.platform,
-  fetcher: typeof fetch = fetch
+  settingName: string,
+  platform: NodeJS.Platform,
+  fetcher: typeof fetch
 ): Promise<string> {
   if (!['win32', 'darwin', 'linux'].includes(platform) ||
       !await safeStorage.isAsyncEncryptionAvailable()) {
@@ -17,9 +18,9 @@ export async function getGoogleDriveAccessToken(
   }
   if (platform === 'linux' &&
       !['gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(safeStorage.getSelectedStorageBackend())) {
-    throw new Error('The selected secure-storage backend is not sufficiently protected.')
+    throw new Error('The selected Linux keyring is not sufficiently protected.')
   }
-  const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get(TOKEN_SETTING) as { setting_value: string } | undefined
+  const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get(settingName) as { setting_value: string } | undefined
   if (!row?.setting_value || row.setting_value.length > 32768 ||
       !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(row.setting_value)) {
     throw new Error('Google Drive is not connected on this computer.')
@@ -37,7 +38,7 @@ export async function getGoogleDriveAccessToken(
       const replacement = await safeStorage.encryptStringAsync(refreshToken)
       try {
         db.prepare('UPDATE app_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE setting_key = ?')
-          .run(replacement.toString('base64'), TOKEN_SETTING)
+          .run(replacement.toString('base64'), settingName)
       } finally {
         replacement.fill(0)
       }
@@ -45,6 +46,30 @@ export async function getGoogleDriveAccessToken(
   } finally {
     encrypted.fill(0)
   }
-  const tokens = await refreshGoogleDriveAccessToken(refreshToken, undefined, fetcher)
-  return tokens.accessToken
+  try {
+    const tokens = await refreshGoogleDriveAccessToken(refreshToken, undefined, fetcher)
+    return tokens.accessToken
+  } finally {
+    refreshToken = ''
+  }
+}
+
+/** Uses the legacy user-selected-folder credential while that workflow remains supported. */
+export function getGoogleDriveAccessToken(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  platform: NodeJS.Platform = process.platform,
+  fetcher: typeof fetch = fetch
+): Promise<string> {
+  return getAccessTokenForSetting(db, safeStorage, TOKEN_SETTING, platform, fetcher)
+}
+
+/** Refreshes the account-only OAuth credential used by the hidden automatic workspace. */
+export function getGoogleDriveAutomaticAccessToken(
+  db: Database.Database,
+  safeStorage: SecureStorageAdapter,
+  platform: NodeJS.Platform = process.platform,
+  fetcher: typeof fetch = fetch
+): Promise<string> {
+  return getAccessTokenForSetting(db, safeStorage, AUTOMATIC_TOKEN_SETTING, platform, fetcher)
 }

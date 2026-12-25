@@ -1,24 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getGoogleDriveAccessToken } from '../src/main/database/sync-google-drive-token-provider.ts'
+import { getGoogleDriveAccessToken, getGoogleDriveAutomaticAccessToken } from '../src/main/database/sync-google-drive-token-provider.ts'
 import type { SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
 
 const encrypted = Buffer.from('encrypted-refresh-token')
 const refreshToken = 'refresh_token_value_long_enough_for_google_oauth'
 
 function setup(
-  options: { backend?: string; platform?: NodeJS.Platform; shouldReEncrypt?: boolean } = {}
+  options: { backend?: string; platform?: NodeJS.Platform; shouldReEncrypt?: boolean; settingName?: string } = {}
 ): {
   db: import('better-sqlite3').Database
   safeStorage: SecureStorageAdapter
   getUpdated: () => string
 } {
-  const settings = new Map<string, string>([['google_drive_refresh_token_encrypted', encrypted.toString('base64')]])
+  const settingName = options.settingName ?? 'google_drive_refresh_token_encrypted'
+  const settings = new Map<string, string>([[settingName, encrypted.toString('base64')]])
   let updated = ''
   const db = {
     prepare: () => ({
-      get: () => ({ setting_value: settings.get('google_drive_refresh_token_encrypted') }),
-      run: (value: string) => { updated = value; settings.set('google_drive_refresh_token_encrypted', value) }
+      get: (key: string) => ({ setting_value: settings.get(key) }),
+      run: (value: string, key: string) => { updated = value; settings.set(key, value) }
     })
   } as unknown as import('better-sqlite3').Database
   const safeStorage: SecureStorageAdapter = {
@@ -67,4 +68,26 @@ test('token provider fails closed on weak Linux keyring and missing credentials'
   const missing = setup()
   const db = { prepare: () => ({ get: () => undefined }) } as unknown as import('better-sqlite3').Database
   await assert.rejects(getGoogleDriveAccessToken(db, missing.safeStorage, 'linux'), /not connected/)
+})
+
+test('automatic token provider reads the hidden-workspace account credential', async () => {
+  const fixture = setup({ settingName: 'google_drive_auto_refresh_token_encrypted' })
+  const token = await getGoogleDriveAutomaticAccessToken(fixture.db, fixture.safeStorage, 'linux', async (_url, init) => {
+    assert.match(String(init?.body), /grant_type=refresh_token/)
+    return new Response(JSON.stringify({
+      access_token: 'automatic_google_access_token_long_enough',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
+    }), { status: 200 })
+  })
+  assert.equal(token, 'automatic_google_access_token_long_enough')
+})
+
+test('automatic token provider does not fall back to the legacy folder credential', async () => {
+  const fixture = setup()
+  await assert.rejects(
+    getGoogleDriveAutomaticAccessToken(fixture.db, fixture.safeStorage, 'linux'),
+    /not connected/
+  )
 })
