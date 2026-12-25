@@ -89,6 +89,30 @@ function parseWorkspace(value: unknown): GoogleDriveAutomaticWorkspace {
   }
 }
 
+async function verifyWorkspaceManifest(
+  workspace: GoogleDriveAutomaticWorkspace,
+  accessToken: string,
+  fetcher: typeof fetch
+): Promise<void> {
+  const url = new URL(DRIVE_API + '/files/' + encodeURIComponent(workspace.fileId))
+  url.searchParams.set('alt', 'media')
+  const response = await fetcher(url, {
+    headers: { authorization: 'Bearer ' + accessToken },
+    signal: AbortSignal.timeout(15_000)
+  })
+  await assertOk(response, 'manifest verification')
+  const manifest = await readJson<unknown>(response)
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('Google Drive workspace manifest is invalid.')
+  }
+  const value = manifest as Record<string, unknown>
+  if (value.productId !== PRODUCT_ID || value.protocolVersion !== 1 ||
+      value.workspaceId !== workspace.workspaceId ||
+      typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt))) {
+    throw new Error('Google Drive workspace manifest does not match its verified Drive metadata.')
+  }
+}
+
 async function listWorkspaces(accessToken: string, fetcher: typeof fetch): Promise<GoogleDriveAutomaticWorkspace[]> {
   const url = new URL(DRIVE_API + '/files')
   url.searchParams.set('spaces', 'appDataFolder')
@@ -102,8 +126,8 @@ async function listWorkspaces(accessToken: string, fetcher: typeof fetch): Promi
   await assertOk(response, 'discovery')
   const data = await readJson<{ files?: unknown; nextPageToken?: unknown }>(response)
   if (!Array.isArray(data.files) || data.files.length > 10 ||
-      (data.nextPageToken !== undefined && typeof data.nextPageToken !== 'string')) {
-    throw new Error('Google Drive workspace discovery returned an invalid or incomplete result.')
+      data.nextPageToken !== undefined) {
+    throw new Error('Google Drive workspace discovery returned an invalid, oversized, or incomplete result.')
   }
   return data.files.map(parseWorkspace)
 }
@@ -123,7 +147,10 @@ export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
   if (existing.length > 1) {
     throw new Error('More than one Brotherhood Movie Center cloud workspace exists in this Google account. Automatic sync is paused to protect your data.')
   }
-  if (existing.length === 1) return existing[0]
+  if (existing.length === 1) {
+    await verifyWorkspaceManifest(existing[0], input.accessToken, fetcher)
+    return existing[0]
+  }
 
   const workspaceId = randomUUID()
   const manifest = {
@@ -173,6 +200,7 @@ export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
         confirmed[0].workspaceId !== created.workspaceId) {
       throw new Error('Google Drive workspace creation was concurrent or ambiguous. Automatic sync is paused; no workspace was selected.')
     }
+    await verifyWorkspaceManifest(created, input.accessToken, fetcher)
     return created
   } finally {
     body.fill(0)
