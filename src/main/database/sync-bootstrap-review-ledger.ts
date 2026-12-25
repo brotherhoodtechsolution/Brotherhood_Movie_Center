@@ -12,6 +12,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SHA256 = /^[0-9a-f]{64}$/
 
 export interface SyncBootstrapExportManifestInput extends SyncBootstrapReviewContext {
+  recipientCredentialId: string
   transferSha256: string
   imported: SyncBootstrapReviewReceipt['imported']
   createdAt?: string
@@ -203,7 +204,11 @@ export function acceptSyncBootstrapReviewReceipt(
       payments: manifest.payments,
       tombstones: manifest.tombstones
     }
-    if (JSON.stringify(verified.imported) !== JSON.stringify(expectedCounts)) {
+    if (verified.imported.businessDays !== expectedCounts.businessDays ||
+        verified.imported.transactions !== expectedCounts.transactions ||
+        verified.imported.expenses !== expectedCounts.expenses ||
+        verified.imported.payments !== expectedCounts.payments ||
+        verified.imported.tombstones !== expectedCounts.tombstones) {
       throw new Error('Bootstrap review receipt counts do not match the source snapshot manifest.')
     }
     const receiptDigest = getSyncBootstrapReviewReceiptDigest(verified)
