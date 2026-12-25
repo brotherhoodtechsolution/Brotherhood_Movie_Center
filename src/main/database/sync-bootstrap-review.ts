@@ -95,10 +95,14 @@ export async function createSyncBootstrapReviewReceipt(input: {
   storageDirectory: string
   platform?: NodeJS.Platform
   context: SyncBootstrapReviewContext
+  adminConfirmed: boolean
   reviewedAt?: string
 }): Promise<SyncBootstrapReviewReceipt> {
   const { db, context } = input
   assertContext(context)
+  if (input.adminConfirmed !== true) {
+    throw new Error('An administrator must explicitly approve the imported bootstrap before creating its acceptance receipt.')
+  }
   if (localDeviceId(db) !== context.recipientDeviceId) {
     throw new Error('Bootstrap review receipt is not being created on the intended recipient device.')
   }
