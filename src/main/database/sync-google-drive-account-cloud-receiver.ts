@@ -164,6 +164,15 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     }
     let cursor = readCursor(input.db, input.workspaceId, originDeviceId)
     if (changes.every((item) => item.deviceSequence <= cursor)) continue
+    const originState = input.db.prepare(
+      'SELECT sync_status FROM sync_state WHERE device_id = ?'
+    ).get(originDeviceId) as { sync_status: string } | undefined
+    if (!originState) throw new Error('Account cloud origin has no synchronization state.')
+    if (originState.sync_status !== 'idle') {
+      if (originState.sync_status === 'conflict') result.conflicts += 1
+      else result.waitingForSequence += 1
+      continue
+    }
 
     for (const ref of changes) {
       if (ref.deviceSequence <= cursor) continue

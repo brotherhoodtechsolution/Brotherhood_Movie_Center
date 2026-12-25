@@ -175,6 +175,11 @@ export async function publishGoogleDriveCloudSnapshot(input: {
         found.fileSha256 !== fileSha256) {
       throw new Error('The cloud workspace already has a different initial snapshot. It will not be overwritten.')
     }
+    await downloadGoogleDriveCloudSnapshot({
+      accessToken: input.accessToken,
+      reference: found,
+      fetcher
+    })
     return found
   }
 
@@ -231,6 +236,15 @@ export async function publishGoogleDriveCloudSnapshot(input: {
     const confirmed = await listSnapshots({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher })
     if (confirmed.length !== 1 || confirmed[0].fileId !== uploaded.fileId) {
       throw new Error('Initial snapshot publication was concurrent or ambiguous. Automatic sync is paused.')
+    }
+    const verified = await downloadGoogleDriveCloudSnapshot({
+      accessToken: input.accessToken,
+      reference: confirmed[0],
+      fetcher
+    })
+    if (verified.snapshotId !== input.snapshot.snapshotId ||
+        verified.contentSha256 !== input.snapshot.contentSha256) {
+      throw new Error('The uploaded initial snapshot did not pass its post-upload content verification.')
     }
     return confirmed[0]
   } finally {

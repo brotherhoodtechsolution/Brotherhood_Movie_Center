@@ -63,6 +63,35 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const snapshot = await downloadGoogleDriveCloudSnapshot({
       accessToken, reference: existing, fetcher
     })
+    const priorImport = input.db.prepare(`
+      SELECT drive_file_id, source_device_id, source_last_sequence, content_sha256, file_sha256
+      FROM sync_cloud_snapshot_imports
+      WHERE workspace_id = ? AND snapshot_id = ?
+    `).get(input.workspaceId, snapshot.snapshotId) as {
+      drive_file_id: string; source_device_id: string; source_last_sequence: number
+      content_sha256: string; file_sha256: string
+    } | undefined
+    if (priorImport) {
+      if (priorImport.drive_file_id !== existing.fileId ||
+          priorImport.source_device_id !== snapshot.sourceDeviceId ||
+          priorImport.source_last_sequence !== snapshot.sourceLastSequence ||
+          priorImport.content_sha256 !== snapshot.contentSha256 ||
+          priorImport.file_sha256 !== existing.fileSha256) {
+        throw new Error('The saved account snapshot import receipt does not match the current cloud snapshot. Restore is paused.')
+      }
+      return {
+        status: 'restored',
+        snapshotId: snapshot.snapshotId,
+        sourceLastSequence: snapshot.sourceLastSequence,
+        imported: {
+          businessDays: snapshot.businessDays.length,
+          transactions: snapshot.transactions.length,
+          expenses: snapshot.expenses.length,
+          payments: snapshot.payments.length,
+          tombstones: snapshot.tombstones.length
+        }
+      }
+    }
     const local = input.db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
     ).get() as { setting_value: string } | undefined
@@ -91,6 +120,17 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     }
   }
 
+  const history = input.db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM business_days) +
+      (SELECT COUNT(*) FROM daily_transactions) +
+      (SELECT COUNT(*) FROM daily_expenses) +
+      (SELECT COUNT(*) FROM bill_payments) +
+      (SELECT COUNT(*) FROM sync_tombstones) AS record_count
+  `).get() as { record_count: number }
+  if (!Number.isSafeInteger(history.record_count) || history.record_count < 1) {
+    throw new Error('No initial cloud snapshot exists yet. Connect the computer containing the existing business records first; an empty computer will not create an empty master snapshot.')
+  }
   const snapshot = createSyncBootstrapSnapshot(input.db)
   const published = await publishGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, snapshot, fetcher
