@@ -9,9 +9,8 @@ import { initializeDatabase } from './database/schema'
 import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
-import { registerAuthHandlers, stopAuthLanListener } from './auth'
-import { ensureLocalDeviceSigningKey, signLocalDeviceMessage } from './database/sync-device-key-storage'
-import { ensureLocalLanTlsCa } from './database/sync-lan-tls-provisioning'
+import { registerAuthHandlers } from './auth'
+import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 
 // Use the company name instead of Electron's default development identity.
@@ -212,23 +211,7 @@ app.whenReady().then(async () => {
     )
     console.log('Local device signing identity is ready:', signingIdentity.keyFingerprint)
 
-    const lanTls = await ensureLocalLanTlsCa(
-      safeStorage,
-      syncStorageDirectory,
-      signingIdentity.deviceId,
-      (message) => signLocalDeviceMessage(
-        database,
-        safeStorage,
-        syncStorageDirectory,
-        message
-      )
-    )
-    console.log(
-      'Local LAN TLS trust anchor is ready:',
-      lanTls.attestation.certificateSha256,
-      'created:',
-      lanTls.created
-    )
+
   } catch (error) {
     console.error('Device sync identity or LAN TLS trust anchor unavailable; synchronization remains disabled:', error)
   }
@@ -243,10 +226,7 @@ app.whenReady().then(async () => {
   }, 60 * 60 * 1000)
 
   // Register authentication before application data handlers.
-  registerAuthHandlers({
-    safeStorage,
-    syncStorageDirectory: join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
-  })
+  registerAuthHandlers({ safeStorage })
 
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
@@ -305,7 +285,6 @@ app.on('before-quit', (event) => {
 
   void Promise.all([
     activeGoogleDriveSyncScheduler?.stop(),
-    stopAuthLanListener()
   ]).then(() => {
     shutdownComplete = true
     closeDatabase()
