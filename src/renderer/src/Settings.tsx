@@ -10,7 +10,7 @@ import {
   Database,
   Bell,
   Monitor,
-  Network,
+
   Cloud,
   ChevronRight
 } from 'lucide-react'
@@ -1276,61 +1276,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     </div>
 
   </div>
- ) : activeSection === 'LAN Network' ? (
-  <div className="documents-settings">
-    <div className="security-intro"><div className="security-icon"><Network size={28} /></div><div><h3>Local Network Listener</h3><p>Start or stop this computer&apos;s mutual-TLS LAN sync endpoint. Administrator access is required.</p></div></div>
-    <div className="documents-setting-card">
-      <div className="documents-setting-info"><span>Listener status</span><strong>{lanLoading ? 'Checking...' : lanStatus.state === 'running' ? 'Running' : lanStatus.state === 'stopped' ? 'Stopped' : lanStatus.state}</strong></div>
-      {lanStatus.state === 'running' && <div className="documents-setting-info"><span>Bound endpoint</span><strong>{lanStatus.address}:{lanStatus.port}</strong></div>}
-    </div>
-    <div className="documents-setting-card">
-      <h4>Endpoint selection</h4>
-      <p>Enter the exact Windows network interface name and private IPv4 address assigned to it. The app rejects unassigned or non-private addresses.</p>
-      <div className="profile-form-grid">
-        <label>Network interface name<input value={lanInterfaceName} onChange={(event) => setLanInterfaceName(event.target.value)} maxLength={128} placeholder="e.g. Ethernet or Wi-Fi" disabled={lanBusy || lanStatus.state === 'running'} /></label>
-        <label>Private IPv4 address<input value={lanAddress} onChange={(event) => setLanAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.20" disabled={lanBusy || lanStatus.state === 'running'} /></label>
-        <label>Port<input type="number" min={1024} max={65535} step={1} value={lanPort} onChange={(event) => setLanPort(event.target.value)} disabled={lanBusy || lanStatus.state === 'running'} /></label>
-      </div>
-      <p>Endpoint settings are saved only after the listener starts successfully. They are restored when this page opens, but the listener never starts automatically; an administrator must start it manually after each application launch. Network discovery remains disabled.</p>
-    </div>
-    <div className="documents-setting-card">
-      <h4>Trusted peer endpoints</h4>
-      <p>Save the private IPv4 address and port of another active, bootstrapped, TLS-approved computer. This only stores an explicit destination; it does not connect, scan the network, or start a listener.</p>
-      <div className="profile-form-grid">
-        <label>Paired peer computer
-          <select value={lanPeerDeviceId} onChange={(event) => setLanPeerDeviceId(event.target.value)} disabled={lanPeerSaving || lanLoading}>
-            <option value="">Select an active paired peer</option>
-            {lanPeers.filter((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active').map((peer) => (
-              <option key={peer.deviceId} value={peer.deviceId}>{peer.deviceName}</option>
-            ))}
-          </select>
-        </label>
-        <label>Peer private IPv4 address<input value={lanPeerAddress} onChange={(event) => setLanPeerAddress(event.target.value)} maxLength={45} placeholder="e.g. 192.168.1.21" disabled={lanPeerSaving} /></label>
-        <label>Peer port<input type="number" min={1024} max={65535} step={1} value={lanPeerPort} onChange={(event) => setLanPeerPort(event.target.value)} disabled={lanPeerSaving} /></label>
-      </div>
-      <button className="profile-save-button" type="button" onClick={() => void handleSaveLanPeerEndpoint()} disabled={lanPeerSaving || lanLoading || !lanPeerDeviceId || !lanPeerAddress.trim() || !lanPeerPort.trim()}>{lanPeerSaving ? 'Saving...' : 'Save Peer Endpoint'}</button>
-      <div className="documents-setting-card">
-        <h4>Saved trusted peers</h4>
-        {lanPeerEndpoints.length === 0 ? <p>No eligible peer endpoints are saved.</p> : lanPeerEndpoints.map((endpoint) => (
-          <div className="documents-setting-info" key={endpoint.peerDeviceId}>
-            <span>{endpoint.deviceName}</span>
-            <strong>{endpoint.address}:{endpoint.port}</strong>
-          </div>
-        ))}
-      </div>
-      <p>Sending is manual. Each run attempts up to five queued changes per saved peer; the receiving computer must have its LAN listener running. No background schedule or network discovery is used.</p>
-      <button className="profile-save-button" type="button" onClick={() => void handleRunLanDelivery()} disabled={lanDeliveryBusy || lanLoading || lanPeerEndpoints.length === 0}>{lanDeliveryBusy ? 'Sending pending changes...' : 'Send Pending Changes Now'}</button>
-      {lanDeliveryMessage && <p className="user-success-message" role="status">{lanDeliveryMessage}</p>}
-    </div>
-    <div className="documents-save-actions">
-      <button className="profile-save-button" type="button" onClick={() => void handleRefreshLanStatus()} disabled={lanLoading || lanBusy}>Refresh Status</button>
-      <button className="profile-save-button" type="button" onClick={() => void handleStartLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'stopped' || !lanInterfaceName.trim() || !lanAddress.trim() || !lanPort.trim()}>{lanBusy ? 'Working...' : 'Start LAN Listener'}</button>
-      <button className="profile-save-button" type="button" onClick={() => void handleStopLanListener()} disabled={lanLoading || lanBusy || lanStatus.state !== 'running'}>Stop LAN Listener</button>
-    </div>
-    {lanError && <p className="database-error" role="alert">{lanError}</p>}
-    {lanMessage && <p className="user-success-message" role="status">{lanMessage}</p>}
-  </div>
-) : activeSection === 'Notifications' ? (
+ ) : activeSection === 'Notifications' ? (
   <div className="notifications-settings">
     <div className="security-intro">
       <div className="security-icon"><Bell size={28} /></div>
