@@ -27,21 +27,28 @@ interface BrotherHoodAPI {
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
   getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean; accountConnected: boolean; automaticWorkspaceConfigured: boolean; workspaceId: string | null }>
   connectGoogleDriveSync: () => Promise<{ success: true; connected: true }>
-  connectGoogleDriveAutomaticSync: () => Promise<{ success: true; connected: true; workspaceId: string }>
-  disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
-  runGoogleDriveSync: () => Promise<{
-    peerCount: number
-    uploadedCount: number
-    acknowledgedCount: number
-    failedCount: number
-    incomingProcessedCount: number
-    results: Array<
-      | { status: 'idle'; peerDeviceId: string; incomingProcessed: number }
-      | { status: 'uploaded'; peerDeviceId: string; changeId: string; incomingProcessed: number }
-      | { status: 'acknowledged'; peerDeviceId: string; changeId: string; acknowledgement: 'applied' | 'duplicate' | 'conflict'; incomingProcessed: number }
-      | { status: 'failed'; peerDeviceId: string; changeId: string | null; error: string; incomingProcessed: number }
-    >
+  connectGoogleDriveAutomaticSync: () => Promise<{
+    success: true; connected: true; workspaceId: string;
+    initialSync:
+      | { status: 'published'; snapshotId: string; sourceLastSequence: number }
+      | { status: 'restored'; snapshotId: string; sourceLastSequence: number; imported: {
+          businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number
+        } }
   }>
+  disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
+  runGoogleDriveSync: () => Promise<
+    | { mode: 'automatic'; publishedCount: number; receivedCount: number; conflictCount: number; waitingForSequence: number }
+    | {
+        mode: 'legacy'; peerCount: number; uploadedCount: number; acknowledgedCount: number;
+        failedCount: number; incomingProcessedCount: number;
+        results: Array<
+          | { status: 'idle'; peerDeviceId: string; incomingProcessed: number }
+          | { status: 'uploaded'; peerDeviceId: string; changeId: string; incomingProcessed: number }
+          | { status: 'acknowledged'; peerDeviceId: string; changeId: string; acknowledgement: 'applied' | 'duplicate' | 'conflict'; incomingProcessed: number }
+          | { status: 'failed'; peerDeviceId: string; changeId: string | null; error: string; incomingProcessed: number }
+        >
+      }
+  >
   exportGoogleDriveBootstrap: (recipientDeviceId: string) => Promise<{
     snapshotId: string
     imported: { businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number }

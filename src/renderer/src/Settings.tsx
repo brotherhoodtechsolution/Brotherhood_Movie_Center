@@ -21,7 +21,7 @@ const settingSections = [
   { name: 'Business Profile', description: 'Manage your movie center information', icon: Building2 },
   { name: 'Calendar & Regional', description: 'Ethiopian calendar, date and currency settings', icon: CalendarDays },
   { name: 'Security & Privacy', description: 'Password and security preferences', icon: ShieldCheck },
-  { name: 'Internet Sync', description: 'Connect a Google Drive folder for cloud synchronization', icon: Cloud },
+  { name: 'Internet Sync', description: 'Automatic cloud synchronization through your Google account', icon: Cloud },
   { name: 'LAN Network', description: 'Administrator-controlled local network listener', icon: Network },
   { name: 'Excel & Documents', description: 'Configure import, export and documents', icon: FileSpreadsheet },
   { name: 'Backup & Storage', description: 'Manage database backups and storage', icon: Database },
@@ -186,7 +186,7 @@ const [bootstrapSummary, setBootstrapSummary] = useState<{
     window.api.getGoogleDriveSyncStatus()
       .then((status) => {
         if (!active) return
-        setGoogleDriveConnected(status.connected)
+        setGoogleDriveConnected(status.accountConnected || status.connected)
         setGoogleDriveError('')
       })
       .catch((error: unknown) => {
@@ -566,11 +566,13 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   const handleConnectGoogleDrive = async (): Promise<void> => {
     setGoogleDriveBusy(true)
     setGoogleDriveError('')
-    setGoogleDriveMessage('Complete Google sign-in and choose the shared synchronization folder in your browser.')
+    setGoogleDriveMessage('Sign in to the Google account you want to use for automatic synchronization.')
     try {
-      await window.api.connectGoogleDriveSync()
+      const result = await window.api.connectGoogleDriveAutomaticSync()
       setGoogleDriveConnected(true)
-      setGoogleDriveMessage('Google Drive account and folder connected. Use Sync now to exchange encrypted packages with approved, bootstrapped devices.')
+      setGoogleDriveMessage(result.initialSync.status === 'published'
+        ? 'Google account connected. This computer published the initial cloud snapshot. Other empty computers using this account can restore it automatically.'
+        : 'Google account connected. Initial business data was restored from the cloud snapshot on this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Google Drive connection failed.')
       setGoogleDriveMessage('')
@@ -599,12 +601,17 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setGoogleDriveMessage('')
     try {
       const result = await window.api.runGoogleDriveSync()
-      const failed = result.results.filter((item) => item.status === 'failed')
-      const details = failed.map((item) => item.error).filter(Boolean).slice(0, 2)
-      setGoogleDriveMessage(
-        `Cloud sync checked ${result.peerCount} peer(s): ${result.uploadedCount} package(s) uploaded, ${result.acknowledgedCount} acknowledged, ${result.incomingProcessedCount} incoming change(s) processed, ${result.failedCount} issue(s).`
-      )
-      if (details.length) setGoogleDriveError(details.join(' '))
+      if (result.mode === 'automatic') {
+        setGoogleDriveMessage(`Automatic cloud sync completed: ${result.publishedCount} change(s) uploaded and ${result.receivedCount} change(s) received.`)
+        if (result.conflictCount || result.waitingForSequence) {
+          setGoogleDriveError(`${result.conflictCount} conflict(s), ${result.waitingForSequence} change(s) waiting for an earlier sequence. Sync will pause where review is needed.`)
+        }
+      } else {
+        const failed = result.results.filter((item) => item.status === 'failed')
+        const details = failed.map((item) => item.error).filter(Boolean).slice(0, 2)
+        setGoogleDriveMessage(`Legacy sync checked ${result.peerCount} peer(s): ${result.uploadedCount} uploaded, ${result.acknowledgedCount} acknowledged, ${result.incomingProcessedCount} incoming change(s), ${result.failedCount} issue(s).`)
+        if (details.length) setGoogleDriveError(details.join(' '))
+      }
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
     } finally {
@@ -1402,7 +1409,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <div className="security-icon"><Cloud size={28} /></div>
       <div>
         <h3>Internet Sync</h3>
-        <p>Google Drive helps approved computers exchange encrypted changes. Your local database works independently of this connection.</p>
+        <p>Connect one Google account. Computers using that same account automatically find the cloud workspace and synchronize changes when online. Your local database continues working offline.</p>
       </div>
     </div>
     <div className="sync-info-grid">
@@ -1417,26 +1424,27 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <div className="sync-info-card">
         <div className="sync-info-icon"><Cloud size={19} /></div>
         <div>
-          <span>GOOGLE DRIVE AUTHORIZATION</span>
+          <span>GOOGLE ACCOUNT</span>
           <strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong>
-          <p>This confirms account access only. It does not mean another computer has received your records.</p>
+          <p>Connected computers use the same private cloud workspace. Initial restore is automatic on an empty computer.</p>
         </div>
       </div>
     </div>
     <div className="documents-setting-card">
-      <h4>Connect this computer</h4>
-      <p>Use the Google account that has access to the shared synchronization folder. Google will ask you to choose the folder.</p>
-      <p>Only Google Drive file access is requested. Refresh credentials are stored using this computer&apos;s operating-system secure storage.</p>
+      <h4>Automatic account sync</h4>
+      <p>Use the same Google account on every computer. No folder selection, device pairing, QR code, or manual send/receive step is needed for the new account-based sync.</p>
+      <p>Google sign-in credentials are protected by this computer&apos;s operating-system secure storage. Keep two-step verification enabled on your Google account.</p>
       <div className="sync-readiness-note">
-        <strong>Before records can move between computers</strong>
-        <p>Both computers must be connected, paired and approved. The first-time data setup (initial bootstrap) must also be completed. After that, automatic sync checks run while the app is open.</p>
+        <strong>How it works</strong>
+        <p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account. Later changes are exchanged automatically while the application is running and the internet is available.</p>
+        <p>A computer that already contains business records will not be overwritten by an initial restore.</p>
       </div>
       <div className="sync-actions">
         <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
           {googleDriveLoading ? 'Checking...' : 'Refresh status'}
         </button>
         <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
-          {googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}
+          {googleDriveBusy ? 'Connecting...' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
         </button>
         <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
           Disconnect
@@ -1448,52 +1456,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
     </div>
-    <div className="documents-setting-card">
-      <h4>Initial device setup</h4>
-      <p>Use this only when adding a newly installed, empty computer. The first transfer copies the existing records from the source computer; it does not merge two databases.</p>
-      <label htmlFor="bootstrap-peer-select">Approved computer</label>
-      <select
-        id="bootstrap-peer-select"
-        value={bootstrapPeerId}
-        onChange={(event) => setBootstrapPeerId(event.target.value)}
-        disabled={bootstrapBusy || googleDriveBusy || !googleDriveConnected}
-      >
-        <option value="">Choose an approved computer</option>
-        {lanPeers.filter((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active').map((peer) => (
-          <option key={peer.deviceId} value={peer.deviceId}>{peer.deviceName}</option>
-        ))}
-      </select>
-      <div className="sync-readiness-note">
-        <strong>Choose the correct direction</strong>
-        <p>On the computer that already has the business records, use Send initial data. On the new empty computer, use Receive initial data. Never receive the empty computer&apos;s data on the source computer.</p>
-      </div>
-      <div className="sync-actions">
-        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleBootstrapExport()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
-          Send initial data
-        </button>
-        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleBootstrapImport()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
-          Receive initial data
-        </button>
-        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleBootstrapAdvanceSource()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
-          Continue source setup
-        </button>
-        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleBootstrapAdvanceReceiver()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId}>
-          Continue receiver setup
-        </button>
-        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleBootstrapConfirmReview()} disabled={bootstrapBusy || !googleDriveConnected || !bootstrapPeerId || bootstrapSummary?.reviewStatus !== 'pending'}>
-          Review and approve imported data
-        </button>
-      </div>
-      {bootstrapSummary && (
-        <div className="sync-readiness-note">
-          <strong>{bootstrapSummary.stage}</strong>
-          <p>Snapshot: {bootstrapSummary.snapshotId}</p>
-          <p>Business days: {bootstrapSummary.businessDays} · Transactions: {bootstrapSummary.transactions} · Expenses: {bootstrapSummary.expenses} · Payments: {bootstrapSummary.payments} · Tombstones: {bootstrapSummary.tombstones}</p>
-        </div>
-      )}
-      {bootstrapMessage && <p className="user-success-message" role="status">{bootstrapMessage}</p>}
-      {bootstrapError && <p className="database-error" role="alert">{bootstrapError}</p>}
     </div>
+
   </div>
  ) : activeSection === 'LAN Network' ? (
   <div className="documents-settings">
