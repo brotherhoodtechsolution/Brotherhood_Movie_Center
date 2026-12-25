@@ -46,7 +46,7 @@ test('automatic workspace discovery returns the existing hidden account workspac
       return response({ files: [workspace()] })
     }
   })
-  assert.equal(calls, 1)
+  assert.equal(calls, 2)
   assert.equal(found.fileId, fileId)
   assert.equal(found.workspaceId, workspaceId)
 })
