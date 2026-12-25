@@ -14,7 +14,8 @@ import { persistLanListenerEndpointSettings, readLanListenerEndpointSettings } f
 import { listLanPeerEndpoints, saveLanPeerEndpoint } from './database/sync-lan-peer-endpoints'
 import { deliverNextLanSyncChange } from './database/sync-lan-https-client'
 import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coordinator'
-import { authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
+import { authorizeGoogleDriveAccount, authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
+import { discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
 import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
@@ -137,13 +138,59 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const rows = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')
+      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id')
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
       connected: Boolean(settings.get('google_drive_refresh_token_encrypted') && settings.get('google_drive_sync_folder_id')),
-      folderConfigured: Boolean(settings.get('google_drive_sync_folder_id'))
+      folderConfigured: Boolean(settings.get('google_drive_sync_folder_id')),
+      accountConnected: Boolean(settings.get('google_drive_auto_refresh_token_encrypted')),
+      automaticWorkspaceConfigured: Boolean(settings.get('google_drive_auto_workspace_file_id') && settings.get('google_drive_auto_workspace_id')),
+      workspaceId: settings.get('google_drive_auto_workspace_id') ?? null
     }
+  })
+
+  registerSecureIpcHandler('sync-google-drive:connect-account', async () => {
+    const actor = requireRole('admin')
+    if (!await options.safeStorage.isAsyncEncryptionAvailable()) {
+      throw new Error('OS-backed secure storage is unavailable. Google Drive credentials cannot be stored safely.')
+    }
+    if (process.platform === 'linux' &&
+        !['gnome_libsecret', 'gnome_keyring', 'gnome_any', 'kwallet', 'kwallet5', 'kwallet6'].includes(options.safeStorage.getSelectedStorageBackend())) {
+      throw new Error('The selected Linux secure-storage backend is not sufficiently protected.')
+    }
+    if (!['win32', 'darwin', 'linux'].includes(process.platform)) {
+      throw new Error('This operating system does not have a supported secure-storage provider.')
+    }
+    const authorization = await authorizeGoogleDriveAccount((url) => shell.openExternal(url))
+    const currentActor = requireRole('admin')
+    if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
+    const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
+      accessToken: authorization.tokens.accessToken
+    })
+    const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken!)
+    try {
+      const save = db.transaction(() => {
+        for (const [key, value] of [
+          ['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')],
+          ['google_drive_auto_workspace_file_id', workspace.fileId],
+          ['google_drive_auto_workspace_id', workspace.workspaceId]
+        ]) {
+          db.prepare(`
+            INSERT INTO app_settings (setting_key, setting_value, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(setting_key) DO UPDATE SET
+              setting_value = excluded.setting_value,
+              updated_at = CURRENT_TIMESTAMP
+          `).run(key, value)
+        }
+        db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'connect-account', 'google-drive-sync', 'Administrator connected a Google account to the automatic cloud workspace')").run(actor.id)
+      })
+      save()
+    } finally {
+      encryptedRefreshToken.fill(0)
+    }
+    return { success: true, connected: true, workspaceId: workspace.workspaceId }
   })
 
   registerSecureIpcHandler('sync-google-drive:connect', async () => {
@@ -347,7 +394,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
     const actor = requireRole('admin')
     const remove = db.transaction(() => {
-      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id')").run()
+      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id')").run()
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'disconnect', 'google-drive-sync', 'Administrator disconnected Google Drive sync')").run(actor.id)
     })
     remove()
