@@ -2433,9 +2433,16 @@ test('bootstrap import preserves an already paired and approved source device', 
     const credential = registerDeviceCredential(receiver, snapshot.sourceDeviceId, publicKey)
     activateDeviceCredential(receiver, credential.credentialId)
 
-    const result = importSyncBootstrapSnapshot(receiver, snapshot)
+    const result = importSyncBootstrapSnapshot(receiver, snapshot, {
+      encryptedPackageSha256: '1'.repeat(64),
+      transferSha256: '2'.repeat(64),
+      sourceCredentialId: credential.credentialId
+    })
 
     assert.equal(result.snapshotId, snapshot.snapshotId)
+    assert.equal((receiver.prepare(
+      'SELECT source_credential_id FROM sync_bootstrap_imports WHERE snapshot_id = ?'
+    ).get(snapshot.snapshotId) as { source_credential_id: string }).source_credential_id, credential.credentialId)
     const peer = receiver.prepare(
       'SELECT device_name, status FROM devices WHERE id = ?'
     ).get(snapshot.sourceDeviceId) as { device_name: string; status: string }
