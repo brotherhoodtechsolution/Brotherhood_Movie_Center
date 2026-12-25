@@ -53,7 +53,10 @@ test('automatic workspace creation uses Drive appDataFolder and verifies the cre
         return response(workspace(createdWorkspaceId))
       }
       listCalls += 1
-      return response({ files: listCalls === 1 ? [] : [workspace()] })
+      if (listCalls === 1) return response({ files: [] })
+      const createdWorkspaceId = /"workspaceId":"([0-9a-f-]{36})"/.exec(uploadBody)?.[1]
+      assert.ok(createdWorkspaceId)
+      return response({ files: [workspace(createdWorkspaceId)] })
     }
   })
   assert.equal(listCalls, 2)
@@ -89,7 +92,7 @@ test('automatic workspace setup detects a concurrent creator instead of silently
       listCalls += 1
       return response({ files: listCalls === 1 ? [] : [workspace(), workspace(workspaceId, 'drive_workspace_987654321')] })
     }
-  }), /More than one Brotherhood Movie Center cloud workspace/)
+  }), /workspace creation was concurrent or ambiguous/)
 })
 
 test('automatic workspace discovery does not expose Google response bodies on authorization failure', async () => {
