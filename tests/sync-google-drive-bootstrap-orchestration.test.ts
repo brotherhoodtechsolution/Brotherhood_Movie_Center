@@ -264,6 +264,22 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
       .run('idle', sourceDeviceId, recipientDeviceId)
     recipientDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
       .run('idle', recipientDeviceId, sourceDeviceId)
+
+    const sourceDay = sourceDb.prepare(`
+      INSERT INTO business_days(
+        ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date,
+        sync_id, version, updated_at
+      ) VALUES (2018, 1, 1, '2025-09-11', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 1, '2025-09-11T00:00:00.000Z')
+    `).run()
+    sourceDb.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price, customer_name,
+        amount_paid, opening_paid_balance, sync_id, version, updated_at, deleted_at
+      ) VALUES (?, 1, 'series_movies', 2, 25, 'Bootstrap sample customer',
+        0, 0, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 1, '2025-09-11T00:00:00.000Z', NULL)
+    `).run(Number(sourceDay.lastInsertRowid))
+    // Model a source that has already committed earlier changes; the bootstrap
+    // snapshot must carry these rows without replaying them as receiver outbox events.
     sourceDb.prepare('UPDATE sync_device_counters SET next_sequence = ? WHERE device_id = ?')
       .run(sourceLastSequence, sourceDeviceId)
 
@@ -305,8 +321,14 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
     const importedSnapshot = await importNextGoogleDriveBootstrapPackage(receiverInput)
     assert.ok(importedSnapshot)
     assert.equal(importedSnapshot.snapshotId, snapshotId)
-    assert.equal(importedSnapshot.businessDays, 0)
-    assert.equal(importedSnapshot.transactions, 0)
+    assert.equal(importedSnapshot.businessDays, 1)
+    assert.equal(importedSnapshot.transactions, 1)
+    assert.deepEqual(recipientDb.prepare(
+      'SELECT category, unit, price, customer_name FROM daily_transactions'
+    ).get(), {
+      category: 'series_movies', unit: 2, price: 25, customer_name: 'Bootstrap sample customer'
+    })
+    assert.equal((recipientDb.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
     assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
     assert.equal((recipientDb.prepare(
       'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
