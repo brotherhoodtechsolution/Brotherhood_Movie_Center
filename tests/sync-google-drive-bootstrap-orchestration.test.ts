@@ -135,7 +135,7 @@ function createDriveTransport(): typeof fetch {
 
     if (url.hostname === 'www.googleapis.com' && url.pathname === '/drive/v3/files' && method === 'GET') {
       const query = url.searchParams.get('q') ?? ''
-      const propertyFilters = [...query.matchAll(/appProperties has \\{ key='([^']+)' and value='([^']+)' \\}/g)]
+      const propertyFilters = [...query.matchAll(/appProperties has \{ key='([^']+)' and value='([^']+)' \}/g)]
         .map((match) => [match[1], match[2]] as const)
       const parentMatch = /'([^']+)' in parents/.exec(query)
       const parentId = parentMatch?.[1]
