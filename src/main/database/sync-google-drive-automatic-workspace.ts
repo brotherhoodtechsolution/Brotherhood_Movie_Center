@@ -92,7 +92,7 @@ function parseWorkspace(value: unknown): GoogleDriveAutomaticWorkspace {
 async function listWorkspaces(accessToken: string, fetcher: typeof fetch): Promise<GoogleDriveAutomaticWorkspace[]> {
   const url = new URL(DRIVE_API + '/files')
   url.searchParams.set('spaces', 'appDataFolder')
-  url.searchParams.set('q', "name = '" + WORKSPACE_FILE_NAME + "' and 'appDataFolder' in parents and trashed = false and appProperties has { key='productId' and value='" + PRODUCT_ID + "' }")
+  url.searchParams.set('q', "name = '" + WORKSPACE_FILE_NAME + "' and 'appDataFolder' in parents and trashed = false")
   url.searchParams.set('pageSize', '10')
   url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,appProperties,createdTime,trashed)')
   const response = await fetcher(url, {
