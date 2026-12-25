@@ -258,3 +258,66 @@ test('bootstrap transport rejects a resumable session URL outside Google APIs', 
   }), /unsafe resumable upload session/)
   bytes.fill(0)
 })
+
+
+test('bootstrap upload resumes a persisted session from Drive-confirmed offset', async () => {
+  const bytes = Buffer.alloc(2 * 256 * 1024 + 9, 0x3c)
+  const savedUrl = 'https://www.googleapis.com/upload/drive/v3/files?upload_id=restored-session'
+  const calls: Array<{ method: string; range: string | null; url: string }> = []
+  let completedCallback = false
+  try {
+    const uploaded = await uploadGoogleDriveBootstrapPackage({
+      accessToken, folderId, descriptor, encryptedPackage: bytes,
+      resumeSessionUrl: savedUrl,
+      onSessionCompleted: () => { completedCallback = true },
+      fetcher: async (input, init) => {
+        const method = init?.method ?? 'GET'
+        const url = String(input)
+        const range = new Headers(init?.headers).get('content-range')
+        calls.push({ method, range, url })
+        if (method === 'GET') return jsonResponse({ files: [] })
+        if (method === 'PUT' && range === 'bytes */' + bytes.length) {
+          assert.equal(url, savedUrl)
+          return new Response(null, { status: 308, headers: { range: 'bytes=0-262143' } })
+        }
+        assert.equal(method, 'PUT')
+        assert.equal(url, savedUrl)
+        assert.equal(range, 'bytes 262144-' + (bytes.length - 1) + '/' + bytes.length)
+        return jsonResponse(fileMetadata(bytes))
+      }
+    })
+    assert.equal(uploaded.size, bytes.length)
+    assert.equal(calls.some(call => call.method === 'POST'), false)
+    assert.equal(calls.filter(call => call.method === 'PUT').length, 2)
+    assert.equal(completedCallback, true)
+  } finally { bytes.fill(0) }
+})
+
+test('expired persisted upload session is replaced only after Drive reports it expired', async () => {
+  const bytes = Buffer.from('encrypted bootstrap envelope')
+  const savedUrl = 'https://www.googleapis.com/upload/drive/v3/files?upload_id=expired-session'
+  let createdUrl = ''
+  let createdCount = 0
+  try {
+    const uploaded = await uploadGoogleDriveBootstrapPackage({
+      accessToken, folderId, descriptor, encryptedPackage: bytes,
+      resumeSessionUrl: savedUrl,
+      onSessionCreated: url => { createdUrl = url; createdCount += 1 },
+      fetcher: async (input, init) => {
+        const url = String(input)
+        if (!init?.method) return jsonResponse({ files: [] })
+        if (url === savedUrl) return new Response(null, { status: 410 })
+        if (init.method === 'POST') {
+          return new Response(null, {
+            status: 200,
+            headers: { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=fresh-session' }
+          })
+        }
+        return jsonResponse(fileMetadata(bytes))
+      }
+    })
+    assert.equal(uploaded.size, bytes.length)
+    assert.equal(createdUrl, 'https://www.googleapis.com/upload/drive/v3/files?upload_id=fresh-session')
+    assert.equal(createdCount, 1)
+  } finally { bytes.fill(0) }
+})
