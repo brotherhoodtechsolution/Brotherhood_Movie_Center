@@ -95,7 +95,9 @@ export function openSyncBootstrapTransfer(
       transferBytes.byteLength < 5 || transferBytes.byteLength > MAX_TRANSFER_BYTES) {
     throw new Error('Bootstrap transfer size is invalid.')
   }
-  const bytes = Buffer.from(transferBytes)
+  // Use a bounded view over the caller-owned transfer instead of duplicating up to 352 MiB.
+  // The caller retains ownership and is responsible for zeroing the original buffer when finished.
+  const bytes = Buffer.from(transferBytes.buffer, transferBytes.byteOffset, transferBytes.byteLength)
   let encryptedPackage: Buffer | undefined
   let keyEnvelope: Buffer | undefined
   try {
@@ -159,6 +161,5 @@ export function openSyncBootstrapTransfer(
   } finally {
     encryptedPackage?.fill(0)
     keyEnvelope?.fill(0)
-    bytes.fill(0)
   }
 }
