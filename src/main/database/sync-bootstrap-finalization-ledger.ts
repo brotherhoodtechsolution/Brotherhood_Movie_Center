@@ -112,13 +112,26 @@ export function recordSyncBootstrapFinalizationMessage(
     if (message.previousMessageDigest !== expectedPrevious) {
       throw new Error('Outbound bootstrap finalization message does not continue the persisted message chain.')
     }
-    const credential = db.prepare(`
-      SELECT c.credential_id FROM device_credentials c
-      JOIN devices d ON d.id = c.device_id
-      WHERE c.device_id = ? AND c.credential_id = ?
-        AND c.status = 'active' AND d.status = 'active'
-    `).get(message.signerDeviceId, message.signerCredentialId)
-    if (!credential) throw new Error('Outbound bootstrap finalization credential is not active.')
+    const expectedPrevious = expectedPreviousDigest(db, message)
+    if (message.previousMessageDigest !== expectedPrevious) {
+      throw new Error('Outbound bootstrap finalization message does not continue the persisted message chain.')
+    }
+    verifySyncBootstrapFinalizationMessage({
+      db,
+      message,
+      expectedContext: {
+        snapshotId: message.snapshotId,
+        sourceDeviceId: message.sourceDeviceId,
+        recipientDeviceId: message.recipientDeviceId,
+        sourceLastSequence: message.sourceLastSequence,
+        snapshotContentSha256: message.snapshotContentSha256,
+        encryptedPackageSha256: message.encryptedPackageSha256
+      },
+      expectedMessageType: message.messageType,
+      expectedSignerCredentialId: message.signerCredentialId,
+      expectedReceiptDigest: message.receiptDigest,
+      expectedPreviousMessageDigest: expectedPrevious
+    })
     return persistMessage(db, message, 'sent')
   })
   return record()
