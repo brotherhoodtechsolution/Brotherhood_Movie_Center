@@ -19,6 +19,8 @@ test('Google Drive background sync requires a complete automatic account workspa
   const db = createSettingsDatabase()
   try {
     assert.equal(isGoogleDriveSyncConfigured(db), false)
+    db.exec('DELETE FROM app_settings')
+    assert.equal(isGoogleDriveSyncConfigured(db), false)
     const insert = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
     insert.run('google_drive_refresh_token_encrypted', 'legacy-encrypted-token')
     insert.run('google_drive_sync_folder_id', 'legacy-folder')
