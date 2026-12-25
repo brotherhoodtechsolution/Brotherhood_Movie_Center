@@ -392,6 +392,39 @@ export function markSyncBootstrapSourcePeerReady(
         message.receiptDigest !== row.accepted_receipt_digest) {
       throw new Error('Source-ready acknowledgement does not match the accepted bootstrap export.')
     }
+    const recipientFinalAck = db.prepare(`
+      SELECT message_json, message_digest, direction, signer_device_id, signer_credential_id
+      FROM sync_bootstrap_finalization_messages
+      WHERE snapshot_id = ? AND message_type = 'recipient_final_acknowledgement'
+    `).get(snapshotId) as {
+      message_json: string
+      message_digest: string
+      direction: string
+      signer_device_id: string
+      signer_credential_id: string
+    } | undefined
+    if (!recipientFinalAck || recipientFinalAck.direction !== 'received' ||
+        recipientFinalAck.signer_device_id !== row.recipient_device_id ||
+        message.previousMessageDigest !== recipientFinalAck.message_digest) {
+      throw new Error('Source bootstrap cannot become ready until the recipient final acknowledgement is durably verified.')
+    }
+    let recipientFinalMessage: unknown
+    try { recipientFinalMessage = JSON.parse(recipientFinalAck.message_json) } catch {
+      throw new Error('Stored recipient final acknowledgement is corrupt.')
+    }
+    if (getSyncBootstrapFinalizationMessageDigest(recipientFinalMessage) !== recipientFinalAck.message_digest ||
+        !recipientFinalMessage || typeof recipientFinalMessage !== 'object' ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).messageType !== 'recipient_final_acknowledgement' ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).sourceDeviceId !== row.source_device_id ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).recipientDeviceId !== row.recipient_device_id ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).sourceLastSequence !== row.source_last_sequence ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).snapshotContentSha256 !== row.snapshot_content_sha256 ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).encryptedPackageSha256 !== row.encrypted_package_sha256 ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).receiptDigest !== row.accepted_receipt_digest ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).signerDeviceId !== row.recipient_device_id ||
+        (recipientFinalMessage as SyncBootstrapFinalizationMessage).signerCredentialId !== recipientFinalAck.signer_credential_id) {
+      throw new Error('Recipient final acknowledgement does not match the accepted bootstrap export.')
+    }
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(row.recipient_device_id) as
       { status: string } | undefined
     const peerSync = db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(row.recipient_device_id) as
