@@ -2433,6 +2433,17 @@ test('bootstrap import preserves an already paired and approved source device', 
     const credential = registerDeviceCredential(receiver, snapshot.sourceDeviceId, publicKey)
     activateDeviceCredential(receiver, credential.credentialId)
 
+    const localDeviceId = (receiver.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }).setting_value
+    receiver.prepare(
+      "INSERT OR IGNORE INTO devices(id, device_name, status) VALUES (?, 'Receiving computer', 'active')"
+    ).run(localDeviceId)
+    const localKeyPair = generateKeyPairSync('ed25519')
+    const localPublicKey = localKeyPair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+    const localCredential = registerDeviceCredential(receiver, localDeviceId, localPublicKey)
+    activateDeviceCredential(receiver, localCredential.credentialId)
+
     const result = importSyncBootstrapSnapshot(receiver, snapshot, {
       encryptedPackageSha256: '1'.repeat(64),
       transferSha256: '2'.repeat(64),
