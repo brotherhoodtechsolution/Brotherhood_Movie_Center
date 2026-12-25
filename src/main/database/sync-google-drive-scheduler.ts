@@ -14,8 +14,8 @@ export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
         (setting_key = 'google_drive_auto_sync_ready' AND setting_value = 'true')
         THEN 1 ELSE 0 END) AS automatic
     FROM app_settings
-  `).get() as { legacy: number; automatic: number } | undefined
-  return configured?.automatic === 3 || configured?.legacy === 2
+  `).get() as { automatic: number } | undefined
+  return configured?.automatic === 3
 }
 
 export interface GoogleDriveSyncScheduler {
