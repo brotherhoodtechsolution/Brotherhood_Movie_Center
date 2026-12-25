@@ -105,6 +105,7 @@ export async function importNextGoogleDriveBootstrapPackage(input: {
       {
         snapshotId: parts.snapshotId,
         sourceDeviceId: parts.sourceDeviceId,
+        sourceCredentialId: parts.sourceCredentialId,
         recipientDeviceId: parts.recipientDeviceId,
         sourceLastSequence: parts.sourceLastSequence,
         encryptedPackageSha256: parts.encryptedPackageSha256
