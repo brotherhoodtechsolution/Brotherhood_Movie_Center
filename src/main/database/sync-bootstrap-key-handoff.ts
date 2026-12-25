@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 
 const FORMAT = 'BMC-SYNC-BOOTSTRAP-KEY'
-const VERSION = 1
+const VERSION = 2
 const ALGORITHM = 'aes-256-gcm'
 const KEY_BYTES = 32
 const NONCE_BYTES = 12
@@ -10,11 +10,12 @@ const TAG_BYTES = 16
 const MAX_ENVELOPE_BYTES = 16 * 1024
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
-const INFO_PREFIX = Buffer.from('BMC-SYNC-BOOTSTRAP-KEY-WRAP-V1:', 'utf8')
+const INFO_PREFIX = Buffer.from('BMC-SYNC-BOOTSTRAP-KEY-WRAP-V2:', 'utf8')
 
 export interface SyncBootstrapKeyContext {
   snapshotId: string
   sourceDeviceId: string
+  sourceCredentialId: string
   recipientDeviceId: string
   sourceLastSequence: number
   encryptedPackageSha256: string
@@ -34,6 +35,7 @@ function validateContext(value: SyncBootstrapKeyContext): void {
   if (!value || typeof value !== 'object' ||
       !UUID_PATTERN.test(value.snapshotId) ||
       !UUID_PATTERN.test(value.sourceDeviceId) ||
+      !UUID_PATTERN.test(value.sourceCredentialId) ||
       !UUID_PATTERN.test(value.recipientDeviceId) ||
       value.sourceDeviceId === value.recipientDeviceId ||
       !Number.isSafeInteger(value.sourceLastSequence) || value.sourceLastSequence < 0 ||
@@ -58,7 +60,7 @@ function decodeBase64(value: unknown, expectedBytes: number, label: string): Buf
 function associatedData(context: SyncBootstrapKeyContext): Buffer {
   return Buffer.from(JSON.stringify([
     FORMAT, VERSION, ALGORITHM, context.snapshotId, context.sourceDeviceId,
-    context.recipientDeviceId, context.sourceLastSequence, context.encryptedPackageSha256
+    context.sourceCredentialId, context.recipientDeviceId, context.sourceLastSequence, context.encryptedPackageSha256
   ]), 'utf8')
 }
 
@@ -148,13 +150,14 @@ export function openSyncBootstrapKeyEnvelope(
   const value = parsed as Record<string, unknown>
   const expectedKeys = [
     'format', 'version', 'algorithm', 'snapshotId', 'sourceDeviceId',
-    'recipientDeviceId', 'sourceLastSequence', 'encryptedPackageSha256',
+    'sourceCredentialId', 'recipientDeviceId', 'sourceLastSequence', 'encryptedPackageSha256',
     'salt', 'nonce', 'authTag', 'wrappedKey'
   ]
   if (Object.keys(value).sort().join(',') !== expectedKeys.sort().join(',') ||
       value.format !== FORMAT || value.version !== VERSION || value.algorithm !== ALGORITHM ||
       value.snapshotId !== expectedContext.snapshotId ||
       value.sourceDeviceId !== expectedContext.sourceDeviceId ||
+      value.sourceCredentialId !== expectedContext.sourceCredentialId ||
       value.recipientDeviceId !== expectedContext.recipientDeviceId ||
       value.sourceLastSequence !== expectedContext.sourceLastSequence ||
       value.encryptedPackageSha256 !== expectedContext.encryptedPackageSha256) {
