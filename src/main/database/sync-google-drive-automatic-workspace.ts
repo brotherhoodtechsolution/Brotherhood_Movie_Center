@@ -27,18 +27,30 @@ async function readJson<T>(response: Response): Promise<T> {
   if (declaredLength && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > MAX_RESPONSE_BYTES)) {
     throw new Error('Google Drive workspace response exceeds the size limit.')
   }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_RESPONSE_BYTES) {
-    bytes.fill(0)
-    throw new Error('Google Drive workspace response exceeds the size limit.')
-  }
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Google Drive returned an empty workspace response.')
+  const chunks: Buffer[] = []
+  let total = 0
   try {
-    return JSON.parse(bytes.toString('utf8')) as T
-  } catch {
-    throw new Error('Google Drive returned invalid workspace metadata.')
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_RESPONSE_BYTES) {
+        await reader.cancel()
+        throw new Error('Google Drive workspace response exceeds the size limit.')
+      }
+      chunks.push(Buffer.from(value))
+    }
+    const bytes = Buffer.concat(chunks, total)
+    try { return JSON.parse(bytes.toString('utf8')) as T }
+    catch { throw new Error('Google Drive returned invalid workspace metadata.') }
+    finally { bytes.fill(0) }
   } finally {
-    bytes.fill(0)
+    for (const chunk of chunks) chunk.fill(0)
+    reader.releaseLock()
   }
+  // Parsing and zeroization are handled inside the bounded stream reader.
 }
 
 async function assertOk(response: Response, action: string): Promise<void> {
