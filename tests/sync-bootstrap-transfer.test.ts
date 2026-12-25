@@ -9,6 +9,7 @@ import {
 const context: SyncBootstrapTransferContext = {
   snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   sourceDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  sourceCredentialId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   recipientDeviceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   sourceLastSequence: 23
 }
