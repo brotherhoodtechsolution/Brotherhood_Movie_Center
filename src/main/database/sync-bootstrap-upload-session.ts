@@ -48,7 +48,7 @@ function validateSessionUrl(value: unknown): string {
   }
   let url: URL
   try { url = new URL(value) } catch { throw new Error('Stored Google Drive upload session is invalid.') }
-  if (url.protocol !== 'https:' || !/(^|\\.)googleapis\\.com$/i.test(url.hostname) ||
+  if (url.protocol !== 'https:' || !/(^|\.)googleapis\.com$/i.test(url.hostname) ||
       url.username || url.password || url.hash) {
     throw new Error('Stored Google Drive upload session is unsafe.')
   }
