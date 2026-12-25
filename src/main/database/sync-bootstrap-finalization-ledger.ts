@@ -112,10 +112,6 @@ export function recordSyncBootstrapFinalizationMessage(
     if (message.previousMessageDigest !== expectedPrevious) {
       throw new Error('Outbound bootstrap finalization message does not continue the persisted message chain.')
     }
-    const expectedPrevious = expectedPreviousDigest(db, message)
-    if (message.previousMessageDigest !== expectedPrevious) {
-      throw new Error('Outbound bootstrap finalization message does not continue the persisted message chain.')
-    }
     verifySyncBootstrapFinalizationMessage({
       db,
       message,
