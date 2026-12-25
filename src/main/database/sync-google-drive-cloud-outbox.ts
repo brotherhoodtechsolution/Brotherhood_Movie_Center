@@ -100,7 +100,7 @@ export async function publishNextGoogleDriveCloudChange(input: {
     WHERE q.device_id = ? AND p.change_id IS NULL
     ORDER BY q.device_sequence ASC
     LIMIT 1
-  `).get(deviceId) as LocalQueueRow | undefined
+  `).get(input.workspaceId, deviceId) as LocalQueueRow | undefined
   if (!row) return { status: 'idle' }
 
   const change = mapLocalQueueRowToCloudChange(row, input.workspaceId, deviceId)

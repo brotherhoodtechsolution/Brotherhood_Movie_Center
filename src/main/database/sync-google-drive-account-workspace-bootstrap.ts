@@ -8,6 +8,26 @@ import {
 } from './sync-google-drive-cloud-snapshot.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 
+function recordPublishedSnapshotBaseline(
+  db: Database.Database, workspaceId: string, snapshotId: string, sourceDeviceId: string, lastSequence: number
+): void {
+  const save = db.transaction(() => {
+    db.prepare(`
+      INSERT OR IGNORE INTO sync_cloud_snapshot_source_baselines(
+        workspace_id, origin_device_id, snapshot_id, last_sequence
+      ) VALUES (?, ?, ?, ?)
+    `).run(workspaceId, sourceDeviceId, snapshotId, lastSequence)
+    const stored = db.prepare(`
+      SELECT snapshot_id, last_sequence FROM sync_cloud_snapshot_source_baselines
+      WHERE workspace_id = ? AND origin_device_id = ?
+    `).get(workspaceId, sourceDeviceId) as { snapshot_id: string; last_sequence: number } | undefined
+    if (!stored || stored.snapshot_id !== snapshotId || stored.last_sequence !== lastSequence) {
+      throw new Error('The local cloud snapshot baseline conflicts with an earlier publication. Automatic sync is paused.')
+    }
+  })
+  save()
+}
+
 export type GoogleDriveAccountWorkspaceBootstrapResult =
   | { status: 'published'; snapshotId: string; sourceLastSequence: number }
   | { status: 'restored'; snapshotId: string; sourceLastSequence: number; imported: {
@@ -43,6 +63,15 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const snapshot = await downloadGoogleDriveCloudSnapshot({
       accessToken, reference: existing, fetcher
     })
+    const local = input.db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
+    if (snapshot.sourceDeviceId === local.setting_value) {
+      recordPublishedSnapshotBaseline(input.db, input.workspaceId, snapshot.snapshotId,
+        snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+      return { status: 'published', snapshotId: snapshot.snapshotId, sourceLastSequence: snapshot.sourceLastSequence }
+    }
     const imported = importSyncBootstrapSnapshot(input.db, snapshot, undefined, {
       workspaceId: input.workspaceId,
       driveFileId: existing.fileId,

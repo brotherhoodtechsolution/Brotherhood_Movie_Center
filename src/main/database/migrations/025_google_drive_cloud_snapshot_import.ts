@@ -22,6 +22,16 @@ export const googleDriveCloudSnapshotImportMigration: Migration = {
       CREATE INDEX IF NOT EXISTS idx_sync_cloud_snapshot_imports_source
         ON sync_cloud_snapshot_imports(workspace_id, source_device_id, imported_at);
 
+      CREATE TABLE IF NOT EXISTS sync_cloud_snapshot_source_baselines (
+        workspace_id TEXT NOT NULL,
+        origin_device_id TEXT NOT NULL,
+        snapshot_id TEXT NOT NULL,
+        last_sequence INTEGER NOT NULL CHECK (last_sequence >= 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (workspace_id, origin_device_id),
+        UNIQUE (workspace_id, snapshot_id)
+      );
+
       CREATE TABLE IF NOT EXISTS sync_cloud_receive_cursors (
         workspace_id TEXT NOT NULL,
         origin_device_id TEXT NOT NULL,
