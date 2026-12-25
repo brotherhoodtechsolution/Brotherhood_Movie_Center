@@ -10,7 +10,6 @@ import { createSyncBootstrapKeyEnvelope } from './sync-bootstrap-key-handoff.ts'
 import { createSyncBootstrapSnapshot } from './sync-bootstrap.ts'
 import { createSyncBootstrapTransfer } from './sync-bootstrap-transfer.ts'
 import {
-  cancelPreparedSyncBootstrapExport,
   getActiveSyncBootstrapExportForRecipient,
   getSyncBootstrapTransferDigest,
   markSyncBootstrapExportUploaded,
@@ -122,10 +121,16 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
     }
     if (existingExport.uploadState === 'prepared') {
-      cancelPreparedSyncBootstrapExport(input.db, existingExport.snapshotId, existingExport.transferSha256)
-    } else {
-      throw new Error('The previously confirmed Google Drive bootstrap file is missing; refusing to create a replacement snapshot automatically.')
+      // The exact encrypted transfer bytes are not yet durably recoverable after
+      // a process restart. Keep the prepared manifest intact and fail closed:
+      // generating a new snapshot would produce a different encryption key,
+      // nonce, ciphertext and transfer digest for the same export identity.
+      throw new Error(
+        'An interrupted bootstrap export is still prepared, but its exact transfer is not available for safe recovery. ' +
+        'The existing export was preserved; do not cancel it or create a replacement snapshot.'
+      )
     }
+    throw new Error('The previously confirmed Google Drive bootstrap file is missing; refusing to create a replacement snapshot automatically.')
   }
 
   const snapshot = createSyncBootstrapSnapshot(input.db)
