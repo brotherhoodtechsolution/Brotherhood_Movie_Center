@@ -16,6 +16,7 @@ import { deliverNextLanSyncChange } from './database/sync-lan-https-client'
 import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coordinator'
 import { authorizeGoogleDriveAccount, authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
 import { discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
+import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
 import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
@@ -190,7 +191,16 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     } finally {
       encryptedRefreshToken.fill(0)
     }
-    return { success: true, connected: true, workspaceId: workspace.workspaceId }
+    const initialSync = await initializeGoogleDriveAccountWorkspace({
+      db,
+      safeStorage: options.safeStorage,
+      workspaceId: workspace.workspaceId
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'initialize-account-sync', 'google-drive-sync', ?)")
+      .run(actor.id, initialSync.status === 'published'
+        ? 'Published the initial account workspace snapshot'
+        : 'Restored the initial account workspace snapshot')
+    return { success: true, connected: true, workspaceId: workspace.workspaceId, initialSync }
   })
 
   registerSecureIpcHandler('sync-google-drive:connect', async () => {
