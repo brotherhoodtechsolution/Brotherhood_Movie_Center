@@ -362,6 +362,12 @@ export function applyIncomingSyncChange(
 
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(change.originDeviceId) as { status: string } | undefined
     if (!peer || peer.status !== 'active') throw new Error('Incoming change is from an unknown or inactive device.')
+    const peerDelivery = db.prepare(
+      'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
+    ).get(change.originDeviceId) as { bootstrap_status: string } | undefined
+    if (!peerDelivery || peerDelivery.bootstrap_status !== 'ready') {
+      throw new Error('Incoming synchronization is paused until this peer completes its approved initial bootstrap.')
+    }
 
     const previous = db.prepare('SELECT apply_status, origin_device_id, device_sequence, payload_fingerprint FROM sync_inbox WHERE change_id = ?').get(change.changeId) as { apply_status: string; origin_device_id: string; device_sequence: number; payload_fingerprint: string | null } | undefined
     if (previous) {
