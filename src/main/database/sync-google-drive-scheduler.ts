@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { deliverNextGoogleDriveSyncChange } from './sync-google-drive-delivery.ts'
+import { advanceGoogleDriveBootstrapReceiverFinalization, advanceGoogleDriveBootstrapSourceFinalization } from './sync-google-drive-bootstrap-finalization.ts'
 
 const DEFAULT_INTERVAL_MS = 60_000
 const MAX_PEERS_PER_CYCLE = 50
@@ -51,6 +52,57 @@ export function createGoogleDriveSyncScheduler(input: {
         "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
       ).get() as { setting_value: string } | undefined
       if (!local?.setting_value) return
+
+      const folder = input.db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_sync_folder_id'"
+      ).get() as { setting_value: string } | undefined
+      if (folder?.setting_value) {
+        const sourceRecipients = input.db.prepare(`
+          SELECT DISTINCT recipient_device_id
+          FROM sync_bootstrap_exports
+          WHERE source_device_id = ? AND status IN ('uploaded', 'accepted')
+            AND upload_state = 'uploaded'
+          ORDER BY recipient_device_id
+          LIMIT ?
+        `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { recipient_device_id: string }[]
+        for (const item of sourceRecipients) {
+          try {
+            await advanceGoogleDriveBootstrapSourceFinalization({
+              db: input.db,
+              safeStorage: input.safeStorage,
+              storageDirectory: input.storageDirectory,
+              folderId: folder.setting_value,
+              recipientDeviceId: item.recipient_device_id,
+              platform
+            })
+          } catch (error) {
+            input.onError?.(error)
+          }
+        }
+
+        const reviewSources = input.db.prepare(`
+          SELECT DISTINCT source_device_id
+          FROM sync_bootstrap_imports
+          WHERE recipient_device_id = ? AND review_status = 'receipt_created'
+          ORDER BY source_device_id
+          LIMIT ?
+        `).all(local.setting_value, MAX_PEERS_PER_CYCLE) as { source_device_id: string }[]
+        for (const item of reviewSources) {
+          try {
+            await advanceGoogleDriveBootstrapReceiverFinalization({
+              db: input.db,
+              safeStorage: input.safeStorage,
+              storageDirectory: input.storageDirectory,
+              folderId: folder.setting_value,
+              sourceDeviceId: item.source_device_id,
+              platform
+            })
+          } catch (error) {
+            input.onError?.(error)
+          }
+        }
+      }
+
       const peers = input.db.prepare(`
         SELECT d.id
         FROM devices d
