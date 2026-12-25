@@ -143,7 +143,8 @@ function validateSessionUrl(value: string): URL {
 }
 function confirmedOffset(response: Response, total: number): number {
   const range = response.headers.get('range')
-  if (!range) throw new Error('Google Drive omitted the confirmed resumable upload range.')
+  // Drive omits Range when a resumable session has received no bytes yet.
+  if (!range) return 0
   const match = /^bytes=0-(\d+)$/.exec(range)
   if (!match) throw new Error('Google Drive returned an invalid resumable upload range.')
   const offset = Number(match[1]) + 1
