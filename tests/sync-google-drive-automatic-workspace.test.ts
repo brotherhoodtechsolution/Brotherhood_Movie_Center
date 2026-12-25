@@ -78,7 +78,12 @@ test('automatic workspace setup detects a concurrent creator instead of silently
   await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
     accessToken: token,
     fetcher: async (_input, init) => {
-      if (init?.method === 'POST') return response(workspace())
+      if (init?.method === 'POST') {
+        const uploadBody = Buffer.from(init.body as Uint8Array).toString('utf8')
+        const createdWorkspaceId = /"workspaceId":"([0-9a-f-]{36})"/.exec(uploadBody)?.[1]
+        assert.ok(createdWorkspaceId)
+        return response(workspace(createdWorkspaceId))
+      }
       listCalls += 1
       return response({ files: listCalls === 1 ? [] : [workspace(), workspace(workspaceId, 'drive_workspace_987654321')] })
     }
