@@ -4,7 +4,10 @@ import Database from 'better-sqlite3'
 import test from 'node:test'
 import {
   acceptSyncBootstrapFinalizationMessage,
+  acceptSyncBootstrapReadyAcknowledgement,
   getSyncBootstrapFinalizationMessage,
+  markSyncBootstrapFinalizationMessageUploaded,
+  markSyncBootstrapSourcePeerReady,
   recordSyncBootstrapFinalizationMessage
 } from '../src/main/database/sync-bootstrap-finalization-ledger.ts'
 import {
@@ -14,6 +17,7 @@ import {
 import type { SyncBootstrapReviewContext } from '../src/main/database/sync-bootstrap-review.ts'
 import { syncBootstrapFinalizationLedgerMigration } from '../src/main/database/migrations/020_sync_bootstrap_finalization_ledger.ts'
 import { syncBootstrapFinalizationReadyAckMigration } from '../src/main/database/migrations/021_sync_bootstrap_finalization_ready_ack.ts'
+import { syncBootstrapFinalizationDeliveryMigration } from '../src/main/database/migrations/023_sync_bootstrap_finalization_delivery.ts'
 
 const context: SyncBootstrapReviewContext = {
   snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -42,6 +46,25 @@ function setup(localDeviceId: string): Database.Database {
       public_key_der_base64 TEXT NOT NULL, key_fingerprint_sha256 TEXT NOT NULL,
       status TEXT NOT NULL, last_authenticated_at TEXT
     );
+    CREATE TABLE sync_state(
+      device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL DEFAULT 0,
+      sync_status TEXT NOT NULL
+    );
+    CREATE TABLE sync_peer_delivery_state(
+      peer_device_id TEXT PRIMARY KEY, bootstrap_status TEXT NOT NULL DEFAULT 'pending',
+      baseline_sequence INTEGER NOT NULL DEFAULT 0,
+      last_acknowledged_sequence INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE sync_device_counters(device_id TEXT PRIMARY KEY, next_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_queue(
+      id TEXT PRIMARY KEY, device_id TEXT NOT NULL, origin_device_id TEXT NOT NULL,
+      device_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL
+    );
+    CREATE TABLE sync_deliveries(
+      peer_device_id TEXT NOT NULL, change_id TEXT NOT NULL,
+      PRIMARY KEY(peer_device_id, change_id)
+    );
     CREATE TABLE sync_bootstrap_exports(
       snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL, recipient_device_id TEXT NOT NULL,
       source_last_sequence INTEGER NOT NULL, snapshot_content_sha256 TEXT NOT NULL,
@@ -56,7 +79,7 @@ function setup(localDeviceId: string): Database.Database {
       snapshot_id TEXT PRIMARY KEY, source_device_id TEXT NOT NULL, recipient_device_id TEXT,
       source_last_sequence INTEGER NOT NULL, content_sha256 TEXT NOT NULL,
       encrypted_package_sha256 TEXT, recipient_credential_id TEXT,
-      review_status TEXT NOT NULL, receipt_digest TEXT
+      review_status TEXT NOT NULL, receipt_digest TEXT, source_credential_id TEXT
     );
   `)
   db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)').run('sync_device_id', localDeviceId)
@@ -65,7 +88,20 @@ function setup(localDeviceId: string): Database.Database {
   )
   syncBootstrapFinalizationLedgerMigration.up(db)
   syncBootstrapFinalizationReadyAckMigration.up(db)
+  syncBootstrapFinalizationDeliveryMigration.up(db)
   return db
+}
+
+function seedReadinessState(db: Database.Database, localDeviceId: string): void {
+  const localIsSource = localDeviceId === context.sourceDeviceId
+  const localPeerId = localIsSource ? context.recipientDeviceId : context.sourceDeviceId
+  db.prepare('INSERT INTO sync_state(device_id, sync_status) VALUES (?, ?), (?, ?)')
+    .run(context.sourceDeviceId, localIsSource ? 'idle' : 'bootstrap_review_required',
+      context.recipientDeviceId, localIsSource ? 'idle' : 'bootstrap_review_required')
+  db.prepare('INSERT INTO sync_peer_delivery_state(peer_device_id, bootstrap_status) VALUES (?, \'pending\')')
+    .run(localPeerId)
+  db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, ?)')
+    .run(localDeviceId, localIsSource ? context.sourceLastSequence : 0)
 }
 
 function seedAcceptedExport(db: Database.Database): void {
@@ -89,8 +125,8 @@ function seedReviewedImport(db: Database.Database): void {
     INSERT INTO sync_bootstrap_imports(
       snapshot_id, source_device_id, recipient_device_id, source_last_sequence,
       content_sha256, encrypted_package_sha256, recipient_credential_id,
-      review_status, receipt_digest
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'receipt_created', ?)
+      review_status, receipt_digest, source_credential_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'receipt_created', ?, 'source-credential')
   `).run(context.snapshotId, context.sourceDeviceId, context.recipientDeviceId,
     context.sourceLastSequence, context.snapshotContentSha256, context.encryptedPackageSha256,
     'recipient-credential', receiptDigest)
@@ -384,6 +420,7 @@ test('finalization ledger migration preserves prior records and admits the termi
       context.snapshotId, '4'.repeat(64), '5'.repeat(64), context.sourceDeviceId, 'source-credential', '{}'
     )
     syncBootstrapFinalizationReadyAckMigration.up(db)
+    syncBootstrapFinalizationDeliveryMigration.up(db)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_bootstrap_finalization_messages').get() as {count:number}).count, 1)
     db.prepare(`INSERT INTO sync_bootstrap_finalization_messages(
       snapshot_id, message_type, message_digest, previous_message_digest,
@@ -479,7 +516,39 @@ test('both devices can persist and verify the complete five-message finalization
       sourcePair.privateKey
     )
     record(sourceDb, sourceReadyAck)
-    accept(recipientDb, sourceReadyAck, 'source_ready_acknowledgement', 'source-credential')
+    seedReadinessState(sourceDb, context.sourceDeviceId)
+    seedReadinessState(recipientDb, context.recipientDeviceId)
+    const readyDigest = getSyncBootstrapFinalizationMessageDigest(sourceReadyAck)
+    assert.equal(markSyncBootstrapFinalizationMessageUploaded(
+      sourceDb, context.snapshotId, 'source_ready_acknowledgement', readyDigest
+    ), true)
+    assert.equal(markSyncBootstrapSourcePeerReady(sourceDb, context.snapshotId), true)
+
+    const receiverReady = acceptSyncBootstrapReadyAcknowledgement({
+      db: recipientDb,
+      message: sourceReadyAck,
+      expectedContext: context,
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    })
+    assert.equal(receiverReady.becameReady, true)
+    assert.equal((recipientDb.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
+      .get(context.recipientDeviceId) as {sync_status:string}).sync_status, 'idle')
+    assert.equal((recipientDb.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
+      .get(context.sourceDeviceId) as {sync_status:string}).sync_status, 'idle')
+    assert.deepEqual(recipientDb.prepare('SELECT bootstrap_status, baseline_sequence FROM sync_peer_delivery_state WHERE peer_device_id = ?')
+      .get(context.sourceDeviceId), { bootstrap_status: 'ready', baseline_sequence: 0 })
+    assert.equal((recipientDb.prepare('SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?')
+      .get(context.snapshotId) as {review_status:string}).review_status, 'accepted')
+    const retryReady = acceptSyncBootstrapReadyAcknowledgement({
+      db: recipientDb,
+      message: sourceReadyAck,
+      expectedContext: context,
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    })
+    assert.equal(retryReady.alreadyAccepted, true)
+    assert.equal(retryReady.becameReady, false)
 
     assert.deepEqual(
       MESSAGE_TYPES_FOR_TEST.map((type) => getSyncBootstrapFinalizationMessage(sourceDb, context.snapshotId, type) !== null),
