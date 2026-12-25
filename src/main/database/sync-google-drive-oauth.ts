@@ -143,7 +143,7 @@ function parseTokenResponse(value: unknown): GoogleDriveOAuthTokens {
     ...(typeof data.refresh_token === 'string' ? { refreshToken: data.refresh_token } : {}),
     expiresIn: Number(data.expires_in),
     tokenType: 'Bearer',
-    scope: data.scope
+    scope: returnedScope
   }
 }
 
