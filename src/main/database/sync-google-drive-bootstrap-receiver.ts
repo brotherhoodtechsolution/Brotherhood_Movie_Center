@@ -47,18 +47,20 @@ export async function importNextGoogleDriveBootstrapPackage(input: {
     .get(input.sourceDeviceId) as { status: string } | undefined
   const peerSync = input.db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
     .get(input.sourceDeviceId) as { sync_status: string } | undefined
-  const credential = input.db.prepare(`
+  const credentials = input.db.prepare(`
     SELECT credential_id FROM device_credentials
     WHERE device_id = ? AND status = 'active'
-    ORDER BY activated_at DESC, credential_id DESC LIMIT 1
-  `).get(input.sourceDeviceId) as { credential_id: string } | undefined
+    ORDER BY activated_at DESC, credential_id DESC
+  `).all(input.sourceDeviceId) as { credential_id: string }[]
   const delivery = input.db.prepare(
     'SELECT bootstrap_status FROM sync_peer_delivery_state WHERE peer_device_id = ?'
   ).get(input.sourceDeviceId) as { bootstrap_status: string } | undefined
   if (!peer || peer.status !== 'active' || !peerSync || peerSync.sync_status !== 'idle' ||
-      !credential || !delivery || delivery.bootstrap_status !== 'pending') {
-    throw new Error('Bootstrap source must be an active, approved peer with a pending initial bootstrap.')
+      credentials.length !== 1 || !UUID.test(credentials[0].credential_id) ||
+      !delivery || delivery.bootstrap_status !== 'pending') {
+    throw new Error('Bootstrap source must be an active, approved peer with exactly one active signing credential and a pending initial bootstrap.')
   }
+  const credential = credentials[0]
 
   const accessToken = await getGoogleDriveAccessToken(
     input.db, input.safeStorage, input.platform, input.fetcher
