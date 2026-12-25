@@ -50,19 +50,9 @@ interface SettingsProps {
 }
 
 function Settings({ theme, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
-    const [activeSection, setActiveSection] = useState(
-      () => settingSections.some((section) => section.name === initialSection)
-        ? initialSection!
-        : 'General Settings'
-    )
-
-  useEffect(() => {
-    setActiveSection(
-      settingSections.some((section) => section.name === initialSection)
-        ? initialSection!
-        : 'General Settings'
-    )
-  }, [initialSection])
+  const activeSection = settingSections.some((section) => section.name === initialSection)
+    ? initialSection!
+    : 'General Settings'
   const [businessProfile, setBusinessProfile] = useState({
     businessName: 'Brother Hood Movie Center',
     phone: '',
@@ -649,7 +639,6 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                   activeSection === section.name ? 'active' : ''
                 }`}
                 onClick={() => {
-                  setActiveSection(section.name)
                   onSectionChange(section.name)
                 }}
               >
