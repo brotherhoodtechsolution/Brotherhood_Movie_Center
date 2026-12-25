@@ -42,9 +42,13 @@ function expectedName(snapshotId: string): string {
   return 'bmc-bootstrap-review-v1-' + snapshotId + '.json'
 }
 function validateReceipt(value: SyncBootstrapReviewReceipt): Buffer {
-  if (!value || typeof value !== 'object' || value.protocolVersion !== 1 ||
-      value.reviewStatus !== 'accepted' || typeof value.signature !== 'string' ||
-      !/^[A-Za-z0-9_-]{86}$/.test(value.signature)) {
+  const receiptKeys = ['protocolVersion', 'reviewStatus', 'snapshotId', 'sourceDeviceId',
+    'recipientDeviceId', 'sourceLastSequence', 'snapshotContentSha256', 'encryptedPackageSha256',
+    'recipientCredentialId', 'reviewedAt', 'imported', 'signature'].sort()
+  if (!value || typeof value !== 'object' ||
+      Object.keys(value).sort().join(',') !== receiptKeys.join(',') ||
+      value.protocolVersion !== 1 || value.reviewStatus !== 'accepted' ||
+      typeof value.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(value.signature)) {
     throw new Error('Bootstrap review receipt is invalid.')
   }
   assertUuid(value.snapshotId, 'snapshot identity')
@@ -59,7 +63,11 @@ function validateReceipt(value: SyncBootstrapReviewReceipt): Buffer {
     throw new Error('Bootstrap review receipt context is invalid.')
   }
   const counts = value.imported
-  if (!counts || typeof counts !== 'object') throw new Error('Bootstrap review receipt counts are invalid.')
+  const countKeys = ['businessDays', 'transactions', 'expenses', 'payments', 'tombstones'].sort()
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts) ||
+      Object.keys(counts).sort().join(',') !== countKeys.join(',')) {
+    throw new Error('Bootstrap review receipt counts are invalid.')
+  }
   for (const key of ['businessDays', 'transactions', 'expenses', 'payments', 'tombstones'] as const) {
     if (!Number.isSafeInteger(counts[key]) || counts[key] < 0) {
       throw new Error('Bootstrap review receipt counts are invalid.')
