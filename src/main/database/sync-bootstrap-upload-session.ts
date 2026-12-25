@@ -148,11 +148,15 @@ export async function getBootstrapUploadSession(input: {
   }
   const sessionUrl = validateSessionUrl(stored.sessionUrl)
   if (decrypted.shouldReEncrypt) {
-    const replacement = await input.safeStorage.encryptStringAsync(decrypted.result)
+    const rotated = await input.safeStorage.encryptStringAsync(decrypted.result)
+    if (!Buffer.isBuffer(rotated) || rotated.length < 1 || rotated.length > MAX_ENCRYPTED_BYTES) {
+      rotated?.fill?.(0)
+      throw new Error('OS secure storage did not return valid rotated upload-session data.')
+    }
     try {
       input.db.prepare('UPDATE app_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE setting_key = ?')
-        .run(replacement.toString('base64'), key)
-    } finally { replacement.fill(0) }
+        .run(rotated.toString('base64'), key)
+    } finally { rotated.fill(0) }
   }
   return sessionUrl
 }
