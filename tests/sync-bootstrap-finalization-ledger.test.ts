@@ -105,24 +105,31 @@ function registerCredential(
   `).run(credentialId, deviceId, publicKeyDerBase64, createHash('sha256').update(der).digest('hex'))
 }
 
-test('outbound bootstrap finalization messages persist once and cannot be replaced', () => {
+test('outbound bootstrap finalization messages verify local signatures before persistence', () => {
   const db = setup(context.sourceDeviceId)
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.sourceDeviceId, 'source-credential', publicKeyDerBase64)
   try {
-    db.prepare('INSERT INTO device_credentials(credential_id, device_id, public_key_der_base64, key_fingerprint_sha256, status) VALUES (?, ?, ?, ?, ?)').run(
-      'source-credential', context.sourceDeviceId, 'unused', 'unused', 'active'
+    const message = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
+      pair.privateKey
     )
-    const message = {
-      ...unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
-      signature: 'A'.repeat(86)
-    }
     const first = recordSyncBootstrapFinalizationMessage(db, message)
     assert.equal(first.alreadyRecorded, false)
     assert.equal(first.messageDigest, getSyncBootstrapFinalizationMessageDigest(message))
     assert.equal(recordSyncBootstrapFinalizationMessage(db, message).alreadyRecorded, true)
     assert.deepEqual(getSyncBootstrapFinalizationMessage(db, context.snapshotId, 'source_confirmation'), message)
-    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, {
-      ...message, createdAt: '2026-12-25T10:01:00.000Z'
-    }), /different message was already recorded/)
+
+    const conflicting = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest,
+        '2026-12-25T10:01:00.000Z'),
+      pair.privateKey
+    )
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, conflicting), /different message was already recorded/)
+
+    const invalid = { ...message, signature: 'A'.repeat(86) }
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, invalid), /signature is invalid/)
     assert.throws(() => recordSyncBootstrapFinalizationMessage(db, {
       ...message, messageType: 'source_finalization'
     }), /required preceding step/)
