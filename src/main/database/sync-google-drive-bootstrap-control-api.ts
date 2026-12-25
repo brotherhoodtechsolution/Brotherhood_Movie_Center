@@ -3,23 +3,6 @@ import {
   getSyncBootstrapFinalizationMessageDigest,
   type SyncBootstrapFinalizationMessage
 } from './sync-bootstrap-finalization.ts'
-import {
-  getSyncBootstrapReviewReceiptDigest,
-  type SyncBootstrapReviewReceipt
-} from './sync-bootstrap-review.ts'
-
-export type GoogleDriveBootstrapControlPayload = SyncBootstrapFinalizationMessage | SyncBootstrapReviewReceipt
-export type GoogleDriveBootstrapControlMessageType = SyncBootstrapFinalizationMessage['messageType'] | 'review_receipt'
-
-function controlMessageType(message: GoogleDriveBootstrapControlPayload): GoogleDriveBootstrapControlMessageType {
-  return 'messageType' in message ? message.messageType : 'review_receipt'
-}
-
-function controlMessageDigest(message: GoogleDriveBootstrapControlPayload): string {
-  return 'messageType' in message
-    ? getSyncBootstrapFinalizationMessageDigest(message)
-    : getSyncBootstrapReviewReceiptDigest(message)
-}
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3'
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3'
@@ -37,7 +20,7 @@ export interface GoogleDriveBootstrapControlFile {
   snapshotId: string
   sourceDeviceId: string
   recipientDeviceId: string
-  messageType: GoogleDriveBootstrapControlMessageType
+  messageType: SyncBootstrapFinalizationMessage['messageType']
   messageDigest: string
   contentSha256: string
   createdTime?: string
@@ -71,7 +54,7 @@ function parseFile(value: unknown): GoogleDriveBootstrapControlFile {
   assertUuid(p.snapshotId as string, 'snapshot identity')
   assertUuid(p.sourceDeviceId as string, 'source identity')
   assertUuid(p.recipientDeviceId as string, 'recipient identity')
-  const types = ['source_confirmation', 'recipient_acknowledgement', 'source_finalization', 'recipient_final_acknowledgement', 'source_ready_acknowledgement', 'review_receipt']
+  const types = ['source_confirmation', 'recipient_acknowledgement', 'source_finalization', 'recipient_final_acknowledgement', 'source_ready_acknowledgement']
   if (p.protocolVersion !== '1' || p.packageType !== 'bootstrap-control' ||
       typeof p.messageType !== 'string' || !types.includes(p.messageType) ||
       typeof p.messageDigest !== 'string' || !SHA256.test(p.messageDigest) ||
@@ -167,13 +150,12 @@ function queryFor(input: {
 export async function uploadGoogleDriveBootstrapControlMessage(input: {
   accessToken: string
   folderId: string
-  message: GoogleDriveBootstrapControlPayload
+  message: SyncBootstrapFinalizationMessage
   fetcher?: typeof fetch
 }): Promise<GoogleDriveBootstrapControlFile> {
   validateFolderId(input.folderId)
   const fetcher = input.fetcher ?? fetch
-  const messageType = controlMessageType(input.message)
-  const messageDigest = controlMessageDigest(input.message)
+  const messageDigest = getSyncBootstrapFinalizationMessageDigest(input.message)
   const bytes = Buffer.from(JSON.stringify(input.message), 'utf8')
   const contentSha256 = createHash('sha256').update(bytes).digest('hex')
   try {
@@ -186,7 +168,7 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
       snapshotId: input.message.snapshotId,
       sourceDeviceId: input.message.sourceDeviceId,
       recipientDeviceId: input.message.recipientDeviceId,
-      messageType,
+      messageType: input.message.messageType,
       messageDigest
     }))
     listUrl.searchParams.set('pageSize', '10')
@@ -210,7 +192,7 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
     }
 
     const metadata = {
-      name: expectedName(input.message.snapshotId, messageType, messageDigest),
+      name: expectedName(input.message.snapshotId, input.message.messageType, messageDigest),
       mimeType: MIME_TYPE,
       parents: [input.folderId],
       appProperties: {
@@ -219,7 +201,7 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
         snapshotId: input.message.snapshotId,
         sourceDeviceId: input.message.sourceDeviceId,
         recipientDeviceId: input.message.recipientDeviceId,
-        messageType,
+        messageType: input.message.messageType,
         messageDigest,
         contentSha256
       }
@@ -249,7 +231,7 @@ export async function uploadGoogleDriveBootstrapControlMessage(input: {
       if (file.snapshotId !== input.message.snapshotId ||
           file.sourceDeviceId !== input.message.sourceDeviceId ||
           file.recipientDeviceId !== input.message.recipientDeviceId ||
-          file.messageType !== messageType ||
+          file.messageType !== input.message.messageType ||
           file.messageDigest !== messageDigest || file.contentSha256 !== contentSha256 ||
           file.size !== bytes.length) {
         throw new Error('Google Drive upload response does not match the submitted control message.')
@@ -334,13 +316,12 @@ export async function downloadGoogleDriveBootstrapControlMessage(input: {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('Downloaded bootstrap control message has an invalid shape.')
     }
-    const message = value as GoogleDriveBootstrapControlPayload
-    const messageType = controlMessageType(message)
-    if (controlMessageDigest(message) !== input.file.messageDigest ||
+    const message = value as SyncBootstrapFinalizationMessage
+    if (getSyncBootstrapFinalizationMessageDigest(message) !== input.file.messageDigest ||
         message.snapshotId !== input.file.snapshotId ||
         message.sourceDeviceId !== input.expectedSourceDeviceId ||
         message.recipientDeviceId !== input.expectedRecipientDeviceId ||
-        messageType !== input.file.messageType) {
+        message.messageType !== input.file.messageType) {
       throw new Error('Downloaded bootstrap control message does not match its Drive descriptor.')
     }
     return message
