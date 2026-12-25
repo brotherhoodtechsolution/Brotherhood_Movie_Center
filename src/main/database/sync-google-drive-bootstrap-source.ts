@@ -109,6 +109,7 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
     keyEnvelope = createSyncBootstrapKeyEnvelope(encryptionKey, pairingSecret, {
       snapshotId: snapshot.snapshotId,
       sourceDeviceId,
+      sourceCredentialId,
       recipientDeviceId: input.recipientDeviceId,
       sourceLastSequence: snapshot.sourceLastSequence,
       encryptedPackageSha256
