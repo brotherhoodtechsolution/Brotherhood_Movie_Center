@@ -343,9 +343,18 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
 export function importSyncBootstrapSnapshot(
   db: Database.Database,
   snapshot: SyncBootstrapSnapshot,
-  transportContext?: SyncBootstrapImportTransportContext
+  transportContext?: SyncBootstrapImportTransportContext,
+  accountWorkspaceContext?: SyncAccountWorkspaceImportContext
 ): SyncBootstrapImportResult {
   const body = validateSnapshot(snapshot)
+  if (transportContext && accountWorkspaceContext) {
+    throw new Error('A snapshot cannot use both peer and account-workspace transport contexts.')
+  }
+  if (accountWorkspaceContext && (!uuidPattern.test(accountWorkspaceContext.workspaceId) ||
+      !/^[A-Za-z0-9_-]{10,256}$/.test(accountWorkspaceContext.driveFileId) ||
+      !/^[a-f0-9]{64}$/.test(accountWorkspaceContext.fileSha256))) {
+    throw new Error('Account-workspace snapshot context is invalid.')
+  }
   const localIdentity = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
   ).get() as { setting_value: string } | undefined
@@ -381,7 +390,17 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Initial bootstrap is blocked while this receiver has an unresolved recovery or review state.')
   }
 
-  if (!accountWorkspaceContext) {
+  if (accountWorkspaceContext) {
+    const existingSource = db.prepare('SELECT status FROM devices WHERE id = ?')
+      .get(snapshot.sourceDeviceId) as { status: string } | undefined
+    const existingCursor = db.prepare(`
+      SELECT 1 AS present FROM sync_cloud_receive_cursors
+      WHERE workspace_id = ? AND origin_device_id = ?
+    `).get(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId)
+    if (existingSource || existingCursor) {
+      throw new Error('The snapshot source already has local device or cursor state. Account-workspace restore is paused for safety.')
+    }
+  } else {
     // Pairing registers the source device before bootstrap. Preserve that approved
     // identity and credential instead of trying to insert the same device again.
     const existingSource = db.prepare(`
