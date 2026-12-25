@@ -201,6 +201,44 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     return value
   }
 
+  registerSecureIpcHandler('sync-google-drive:bootstrap-review-preview', (_event, raw: unknown) => {
+    requireRole('admin')
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const sourceDeviceId = assertBootstrapPeerId(data.sourceDeviceId, 'source')
+    const local = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
+    const rows = db.prepare(`
+      SELECT snapshot_id, review_status, imported_business_days, imported_transactions,
+        imported_expenses, imported_payments, imported_tombstones
+      FROM sync_bootstrap_imports
+      WHERE source_device_id = ? AND recipient_device_id = ?
+        AND review_status IN ('pending', 'receipt_created')
+      ORDER BY rowid DESC LIMIT 2
+    `).all(sourceDeviceId, local.setting_value) as Array<{
+      snapshot_id: string
+      review_status: 'pending' | 'receipt_created'
+      imported_business_days: number
+      imported_transactions: number
+      imported_expenses: number
+      imported_payments: number
+      imported_tombstones: number
+    }>
+    if (rows.length > 1) throw new Error('Multiple imported snapshots require manual recovery review.')
+    const row = rows[0]
+    if (!row) return null
+    return {
+      snapshotId: row.snapshot_id,
+      reviewStatus: row.review_status,
+      businessDays: row.imported_business_days,
+      transactions: row.imported_transactions,
+      expenses: row.imported_expenses,
+      payments: row.imported_payments,
+      tombstones: row.imported_tombstones
+    }
+  })
+
   registerSecureIpcHandler('sync-google-drive:bootstrap-export', async (_event, raw: unknown) => {
     const actor = requireRole('admin')
     const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
