@@ -80,6 +80,7 @@ export interface SyncBootstrapSnapshot extends BootstrapBody {
 export interface SyncBootstrapImportTransportContext {
   encryptedPackageSha256: string
   transferSha256: string
+  sourceCredentialId: string
 }
 export interface SyncBootstrapImportResult {
   snapshotId: string
@@ -345,7 +346,8 @@ export function importSyncBootstrapSnapshot(
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
   if (transportContext && (!/^[0-9a-f]{64}$/.test(transportContext.encryptedPackageSha256) ||
-      !/^[0-9a-f]{64}$/.test(transportContext.transferSha256))) {
+      !/^[0-9a-f]{64}$/.test(transportContext.transferSha256) ||
+      !uuidPattern.test(transportContext.sourceCredentialId))) {
     throw new Error('Bootstrap transport integrity context is invalid.')
   }
   const localCredential = db.prepare(`
@@ -468,8 +470,9 @@ export function importSyncBootstrapSnapshot(
       INSERT INTO sync_bootstrap_imports(
         snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
         imported_transactions, imported_expenses, imported_payments, imported_tombstones,
-        recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+        source_credential_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
       body.businessDays.length, body.transactions.length, body.expenses.length,
@@ -478,7 +481,8 @@ export function importSyncBootstrapSnapshot(
       transportContext?.encryptedPackageSha256 ?? null,
       transportContext?.transferSha256 ?? null,
       transportContext ? localCredential?.credential_id : null,
-      transportContext ? 'pending' : 'legacy')
+      transportContext ? 'pending' : 'legacy',
+      transportContext?.sourceCredentialId ?? null)
 
     db.prepare(`
       INSERT OR IGNORE INTO devices(id, device_name, status)
