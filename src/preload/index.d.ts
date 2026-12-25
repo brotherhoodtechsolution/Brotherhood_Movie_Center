@@ -46,6 +46,15 @@ interface BrotherHoodAPI {
     imported: { businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number }
     uploaded: true
   }>
+  getGoogleDriveBootstrapReviewPreview: (sourceDeviceId: string) => Promise<{
+    snapshotId: string
+    reviewStatus: 'pending' | 'receipt_created'
+    businessDays: number
+    transactions: number
+    expenses: number
+    payments: number
+    tombstones: number
+  } | null>
   importGoogleDriveBootstrap: (sourceDeviceId: string) => Promise<{
     snapshotId: string
     businessDays: number
