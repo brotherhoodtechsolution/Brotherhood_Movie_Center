@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import Database from 'better-sqlite3'
+import test from 'node:test'
+import {
+  acceptSyncBootstrapFinalizationMessage,
+  getSyncBootstrapFinalizationMessage,
+  recordSyncBootstrapFinalizationMessage
+} from '../src/main/database/sync-bootstrap-finalization-ledger.ts'
+import {
+  getSyncBootstrapFinalizationMessageDigest,
+  type SyncBootstrapFinalizationMessage
+} from '../src/main/database/sync-bootstrap-finalization.ts'
+import type { SyncBootstrapReviewContext } from '../src/main/database/sync-bootstrap-review.ts'
+import { syncBootstrapFinalizationLedgerMigration } from '../src/main/database/migrations/020_sync_bootstrap_finalization_ledger.ts'
+
+const context: SyncBootstrapReviewContext = {
+  snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  sourceDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  recipientDeviceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  sourceLastSequence: 17,
+  snapshotContentSha256: '1'.repeat(64),
+  encryptedPackageSha256: '2'.repeat(64)
+}
+const receiptDigest = '3'.repeat(64)
+
+function setup(localDeviceId: string): Database.Database {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+    CREATE TABLE devices(id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE device_credentials(
+      credential_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+      public_key_der_base64 TEXT NOT NULL, key_fingerprint_sha256 TEXT NOT NULL,
+      status TEXT NOT NULL, last_authenticated_at TEXT
+    );
+  `)
+  db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)').run('sync_device_id', localDeviceId)
+  db.prepare('INSERT INTO devices(id, status) VALUES (?, ?), (?, ?)').run(
+    context.sourceDeviceId, 'active', context.recipientDeviceId, 'active'
+  )
+  syncBootstrapFinalizationLedgerMigration.up(db)
+  return db
+}
+
+function unsignedMessage(
+  messageType: SyncBootstrapFinalizationMessage['messageType'],
+  signerDeviceId: string,
+  signerCredentialId: string,
+  previousMessageDigest: string,
+  createdAt = '2026-12-25T10:00:00.000Z'
+): Omit<SyncBootstrapFinalizationMessage, 'signature'> {
+  return {
+    protocolVersion: 1,
+    messageType,
+    ...context,
+    receiptDigest,
+    previousMessageDigest,
+    signerDeviceId,
+    signerCredentialId,
+    createdAt
+  }
+}
+
+function signMessage(
+  payload: Omit<SyncBootstrapFinalizationMessage, 'signature'>,
+  privateKey: ReturnType<typeof generateKeyPairSync>['privateKey']
+): SyncBootstrapFinalizationMessage {
+  const canonical = Buffer.from(JSON.stringify({
+    protocolVersion: 1,
+    messageType: payload.messageType,
+    snapshotId: payload.snapshotId,
+    sourceDeviceId: payload.sourceDeviceId,
+    recipientDeviceId: payload.recipientDeviceId,
+    sourceLastSequence: payload.sourceLastSequence,
+    snapshotContentSha256: payload.snapshotContentSha256,
+    encryptedPackageSha256: payload.encryptedPackageSha256,
+    receiptDigest: payload.receiptDigest,
+    previousMessageDigest: payload.previousMessageDigest,
+    signerDeviceId: payload.signerDeviceId,
+    signerCredentialId: payload.signerCredentialId,
+    createdAt: payload.createdAt
+  }), 'utf8')
+  const signaturePayload = Buffer.concat([Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8'), canonical])
+  try {
+    return { ...payload, signature: cryptoSign(null, signaturePayload, privateKey).toString('base64url') }
+  } finally {
+    canonical.fill(0)
+    signaturePayload.fill(0)
+  }
+}
+
+function registerCredential(
+  db: Database.Database,
+  deviceId: string,
+  credentialId: string,
+  publicKeyDerBase64: string
+): void {
+  const der = Buffer.from(publicKeyDerBase64, 'base64')
+  db.prepare(`
+    INSERT INTO device_credentials(
+      credential_id, device_id, public_key_der_base64,
+      key_fingerprint_sha256, status
+    ) VALUES (?, ?, ?, ?, 'active')
+  `).run(credentialId, deviceId, publicKeyDerBase64, createHash('sha256').update(der).digest('hex'))
+}
+
+test('outbound bootstrap finalization messages persist once and cannot be replaced', () => {
+  const db = setup(context.sourceDeviceId)
+  try {
+    db.prepare('INSERT INTO device_credentials(credential_id, device_id, public_key_der_base64, key_fingerprint_sha256, status) VALUES (?, ?, ?, ?, ?)').run(
+      'source-credential', context.sourceDeviceId, 'unused', 'unused', 'active'
+    )
+    const message = {
+      ...unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
+      signature: 'A'.repeat(86)
+    }
+    const first = recordSyncBootstrapFinalizationMessage(db, message)
+    assert.equal(first.alreadyRecorded, false)
+    assert.equal(first.messageDigest, getSyncBootstrapFinalizationMessageDigest(message))
+    assert.equal(recordSyncBootstrapFinalizationMessage(db, message).alreadyRecorded, true)
+    assert.deepEqual(getSyncBootstrapFinalizationMessage(db, context.snapshotId, 'source_confirmation'), message)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, {
+      ...message, createdAt: '2026-12-25T10:01:00.000Z'
+    }), /different message was already recorded/)
+    assert.throws(() => recordSyncBootstrapFinalizationMessage(db, {
+      ...message, messageType: 'source_finalization'
+    }), /required preceding step/)
+  } finally {
+    db.close()
+  }
+})
+
+test('inbound finalization verifies exact peer credential and accepts identical retries only', () => {
+  const db = setup(context.recipientDeviceId)
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.sourceDeviceId, 'source-credential', publicKeyDerBase64)
+  try {
+    const message = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
+      pair.privateKey
+    )
+    const input = {
+      db,
+      message,
+      expectedContext: context,
+      expectedMessageType: 'source_confirmation' as const,
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    }
+    const first = acceptSyncBootstrapFinalizationMessage(input)
+    assert.equal(first.alreadyAccepted, false)
+    assert.equal(first.messageDigest, getSyncBootstrapFinalizationMessageDigest(message))
+    const retry = acceptSyncBootstrapFinalizationMessage(input)
+    assert.equal(retry.alreadyAccepted, true)
+    assert.equal(retry.messageDigest, first.messageDigest)
+
+    const conflicting = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest,
+        '2026-12-25T10:01:00.000Z'),
+      pair.privateKey
+    )
+    assert.throws(() => acceptSyncBootstrapFinalizationMessage({ ...input, message: conflicting }),
+      /different message was already recorded/)
+  } finally {
+    db.close()
+  }
+})
+
+test('inbound finalization rejects wrong credentials and out-of-order messages', () => {
+  const db = setup(context.recipientDeviceId)
+  const pair = generateKeyPairSync('ed25519')
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  registerCredential(db, context.sourceDeviceId, 'source-credential', publicKeyDerBase64)
+  try {
+    const outOfOrder = signMessage(
+      unsignedMessage('source_finalization', context.sourceDeviceId, 'source-credential', receiptDigest),
+      pair.privateKey
+    )
+    assert.throws(() => acceptSyncBootstrapFinalizationMessage({
+      db,
+      message: outOfOrder,
+      expectedContext: context,
+      expectedMessageType: 'source_finalization',
+      expectedSignerCredentialId: 'source-credential',
+      expectedReceiptDigest: receiptDigest
+    }), /required preceding step/)
+
+    const first = signMessage(
+      unsignedMessage('source_confirmation', context.sourceDeviceId, 'source-credential', receiptDigest),
+      pair.privateKey
+    )
+    assert.throws(() => acceptSyncBootstrapFinalizationMessage({
+      db,
+      message: first,
+      expectedContext: context,
+      expectedMessageType: 'source_confirmation',
+      expectedSignerCredentialId: 'different-active-credential',
+      expectedReceiptDigest: receiptDigest
+    }), /does not match the expected peer, snapshot, receipt, or chain step/)
+  } finally {
+    db.close()
+  }
+})
