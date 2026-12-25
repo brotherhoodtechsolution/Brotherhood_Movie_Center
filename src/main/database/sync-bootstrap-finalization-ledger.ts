@@ -425,6 +425,14 @@ export function markSyncBootstrapSourcePeerReady(
         (recipientFinalMessage as SyncBootstrapFinalizationMessage).signerCredentialId !== recipientFinalAck.signer_credential_id) {
       throw new Error('Recipient final acknowledgement does not match the accepted bootstrap export.')
     }
+    const recipientCredential = db.prepare(`
+      SELECT credential_id FROM device_credentials
+      WHERE device_id = ? AND credential_id = ? AND status = 'active'
+    `).get(row.recipient_device_id, recipientFinalAck.signer_credential_id) as
+      { credential_id: string } | undefined
+    if (!recipientCredential) {
+      throw new Error('The recipient signing credential must remain active before source delivery is enabled.')
+    }
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(row.recipient_device_id) as
       { status: string } | undefined
     const peerSync = db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(row.recipient_device_id) as
