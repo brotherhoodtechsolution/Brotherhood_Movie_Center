@@ -84,7 +84,7 @@ test('bootstrap control upload uses bounded multipart JSON and exact peer metada
       const url = String(input)
       if (init?.method === 'POST') {
         assert.match(url, /uploadType=multipart/)
-        assert.match(new Headers(init.headers).get('content-type') ?? '', /multipart\\/related/)
+        assert.ok((new Headers(init.headers).get('content-type') ?? '').includes('multipart/related'))
         uploadBody = Buffer.from(init.body as ArrayBuffer).toString('utf8')
         assert.match(uploadBody, /packageType/)
         assert.match(uploadBody, /source_confirmation/)
