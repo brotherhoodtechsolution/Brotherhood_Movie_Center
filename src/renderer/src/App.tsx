@@ -27,6 +27,7 @@ import {
   Bell,
   Search,
   Clapperboard,
+  Cloud,
   Plus,
   ArrowUpRight,
   ArrowDownRight,
@@ -43,7 +44,7 @@ type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 
 const canAccessPage = (page: string, role: 'admin' | 'manager' | 'cashier'): boolean => {
   if (role === 'admin') return true
-  if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings'].includes(page)
+  if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings', 'Internet Sync'].includes(page)
   return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills'].includes(page)
 }
 
@@ -74,6 +75,12 @@ const navigation = [
       { name: 'User Management', icon: Users },
       { name: 'Backup & Restore', icon: Database },
       { name: 'Settings', icon: Settings }
+    ]
+  },
+  {
+    title: 'CONNECTIVITY',
+    items: [
+      { name: 'Internet Sync', icon: Cloud }
     ]
   }
 ]
@@ -417,15 +424,24 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
 
               {group.items.map((item) => {
                 const Icon = item.icon
-                const active = activePage === item.name
+                const active =
+                  activePage === item.name && item.name !== 'Settings' ||
+                  item.name === 'Settings' && activePage === 'Settings' && !['Backup & Storage', 'Internet Sync'].includes(settingsSection || '') ||
+                  item.name === 'Backup & Restore' && activePage === 'Settings' && settingsSection === 'Backup & Storage' ||
+                  item.name === 'Internet Sync' && activePage === 'Settings' && settingsSection === 'Internet Sync'
 
                 return (
                   <button
                     key={item.name}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
                     className={`nav-item ${active ? 'active' : ''}`}
                     onClick={() => {
                       if (item.name === 'Backup & Restore') {
                         setSettingsSection('Backup & Storage')
+                        setActivePage('Settings')
+                      } else if (item.name === 'Internet Sync') {
+                        setSettingsSection('Internet Sync')
                         setActivePage('Settings')
                       } else if (item.name === 'User Management') {
                         setSettingsSection(undefined)
@@ -447,12 +463,12 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         </div>
 
         <div className="sidebar-footer">
-          <div className="offline-indicator">
-            <span className="status-dot" />
-            <span>Local Offline System</span>
+          <div className="local-database-indicator">
+            <Database size={15} />
+            <span>Local database</span>
           </div>
-          <p>Brother Hood Movie Center</p>
-          <p className="version">Management System · v1.0</p>
+          <p>Works without internet</p>
+          <p className="version">Cloud sync is separate · v1.0</p>
         </div>
       </aside>
 
@@ -481,9 +497,12 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           </div>
 
           <div className="topbar-actions">
-            <div className="offline-label">
-              <span className="status-dot" />
-              OFFLINE
+            <div
+              className="local-data-label"
+              title="Business records are stored in this computer's local database. Internet Sync is separate."
+            >
+              <Database size={14} />
+              <span>LOCAL DATA</span>
             </div>
 
             <button className="icon-button" aria-label="Search" title="Search pages" onClick={() => { setSearchQuery(''); setSearchOpen(true) }}>

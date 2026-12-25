@@ -620,6 +620,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
             return (
               <button
                 key={section.name}
+                type="button"
+                aria-current={activeSection === section.name ? 'page' : undefined}
                 className={`settings-nav-item ${
                   activeSection === section.name ? 'active' : ''
                 }`}
@@ -1194,17 +1196,50 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     </div>
   </div>
  ) : activeSection === 'Internet Sync' ? (
-  <div className="documents-settings">
-    <div className="security-intro"><div className="security-icon"><Cloud size={28} /></div><div><h3>Google Drive connection</h3><p>Authorize this computer to exchange encrypted synchronization packages through a shared Google Drive folder.</p></div></div>
+  <div className="documents-settings sync-settings-page">
+    <div className="security-intro">
+      <div className="security-icon"><Cloud size={28} /></div>
+      <div>
+        <h3>Internet Sync</h3>
+        <p>Google Drive helps approved computers exchange encrypted changes. Your local database works independently of this connection.</p>
+      </div>
+    </div>
+    <div className="sync-info-grid">
+      <div className="sync-info-card">
+        <div className="sync-info-icon"><Database size={19} /></div>
+        <div>
+          <span>LOCAL DATABASE</span>
+          <strong>Saved on this computer</strong>
+          <p>You can continue using the app without an internet connection.</p>
+        </div>
+      </div>
+      <div className="sync-info-card">
+        <div className="sync-info-icon"><Cloud size={19} /></div>
+        <div>
+          <span>GOOGLE DRIVE AUTHORIZATION</span>
+          <strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong>
+          <p>This confirms account access only. It does not mean another computer has received your records.</p>
+        </div>
+      </div>
+    </div>
     <div className="documents-setting-card">
-      <div className="documents-setting-info"><span>Connection status</span><strong>{googleDriveLoading ? 'Checking...' : googleDriveConnected ? 'Connected' : 'Not connected'}</strong></div>
-      <p>Each computer must be authorized separately using the Google account that has access to the shared synchronization folder. Google will ask you to choose one folder.</p>
-      <p>Only the Google Drive file access permission is requested. Refresh credentials are encrypted using this computer&apos;s operating-system secure storage.</p>
-      <p><strong>Important:</strong> Each computer must be paired and approved, and its initial bootstrap must be completed before cloud delivery can begin. Automatic background polling runs while the application is open. Use Sync now to request an immediate exchange cycle.</p>
-      <div className="documents-save-actions">
-        <button className="profile-save-button" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>{googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}</button>
-        <button className="profile-save-button" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>Disconnect Google Drive</button>
-        <button className="profile-save-button" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>{googleDriveBusy ? 'Syncing...' : 'Sync now'}</button>
+      <h4>Connect this computer</h4>
+      <p>Use the Google account that has access to the shared synchronization folder. Google will ask you to choose the folder.</p>
+      <p>Only Google Drive file access is requested. Refresh credentials are stored using this computer&apos;s operating-system secure storage.</p>
+      <div className="sync-readiness-note">
+        <strong>Before records can move between computers</strong>
+        <p>Both computers must be connected, paired and approved. The first-time data setup (initial bootstrap) must also be completed. After that, automatic sync checks run while the app is open.</p>
+      </div>
+      <div className="sync-actions">
+        <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
+          {googleDriveBusy ? 'Waiting for Google...' : googleDriveConnected ? 'Reconnect / Change Folder' : 'Connect Google Drive'}
+        </button>
+        <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
+          Disconnect
+        </button>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
+          {googleDriveBusy ? 'Syncing...' : 'Sync now'}
+        </button>
       </div>
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
