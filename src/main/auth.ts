@@ -17,6 +17,9 @@ import { createLanDeliveryCoordinator } from './database/sync-lan-delivery-coord
 import { authorizeGoogleDriveAccount, authorizeGoogleDriveFolder } from './database/sync-google-drive-oauth-session'
 import { discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
+import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive-token-provider'
+import { publishNextGoogleDriveCloudChange } from './database/sync-google-drive-cloud-outbox'
+import { receiveGoogleDriveAccountCloudChanges } from './database/sync-google-drive-account-cloud-receiver'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
 import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
 import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
@@ -143,7 +146,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
-      connected: Boolean(settings.get('google_drive_refresh_token_encrypted') && settings.get('google_drive_sync_folder_id')),
+      connected: Boolean((settings.get('google_drive_refresh_token_encrypted') && settings.get('google_drive_sync_folder_id')) || settings.get('google_drive_auto_refresh_token_encrypted')),
       folderConfigured: Boolean(settings.get('google_drive_sync_folder_id')),
       accountConnected: Boolean(settings.get('google_drive_auto_refresh_token_encrypted')),
       automaticWorkspaceConfigured: Boolean(settings.get('google_drive_auto_workspace_file_id') && settings.get('google_drive_auto_workspace_id')),
@@ -373,6 +376,38 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
     ).get() as { setting_value: string } | undefined
     if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
+
+    const automatic = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id')
+    `).all() as { key: string; value: string }[]
+    const settings = new Map(automatic.map((item) => [item.key, item.value]))
+    const automaticWorkspaceId = settings.get('google_drive_auto_workspace_id')
+    if (settings.get('google_drive_auto_refresh_token_encrypted') && automaticWorkspaceId) {
+      const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
+      let publishedCount = 0
+      for (let index = 0; index < 20; index += 1) {
+        const publication = await publishNextGoogleDriveCloudChange({
+          db, accessToken, workspaceId: automaticWorkspaceId
+        })
+        if (publication.status === 'idle') break
+        publishedCount += 1
+      }
+      const received = await receiveGoogleDriveAccountCloudChanges({
+        db, accessToken, workspaceId: automaticWorkspaceId
+      })
+      const summary = {
+        mode: 'automatic' as const,
+        publishedCount,
+        receivedCount: received.applied,
+        conflictCount: received.conflicts,
+        waitingForSequence: received.waitingForSequence
+      }
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
+        .run(actor.id, JSON.stringify(summary))
+      return summary
+    }
+
     const peers = db.prepare(`
       SELECT d.id
       FROM devices d
@@ -390,6 +425,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       ))
     }
     const summary = {
+      mode: 'legacy' as const,
       peerCount: results.length,
       uploadedCount: results.filter((item) => item.status === 'uploaded').length,
       acknowledgedCount: results.filter((item) => item.status === 'acknowledged').length,
