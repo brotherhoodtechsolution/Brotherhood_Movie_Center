@@ -67,6 +67,18 @@ function createDatabase(): Database.Database {
   return db
 }
 
+function registerApprovedBootstrapPeer(db: Database.Database, deviceId: string): void {
+  db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved source', 'active')").run(deviceId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(deviceId)
+  const keyPair = generateKeyPairSync('ed25519')
+  const credential = registerDeviceCredential(
+    db,
+    deviceId,
+    keyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  )
+  activateDeviceCredential(db, credential.credentialId)
+}
+
 test('local sync journal captures inserts, updates, deletes and payment events', () => {
   const db = createDatabase()
   try {
@@ -1282,15 +1294,7 @@ test('initial bootstrap transfers UUID-linked business history without changing 
     assert.equal(snapshot.sourceLastSequence, sourceSequence.next_sequence)
     const localDevice = receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }
     const localSequence = receiver.prepare('SELECT next_sequence FROM sync_device_counters WHERE device_id = ?').get(localDevice.setting_value) as { next_sequence: number }
-    receiver.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Approved source', 'active')").run(snapshot.sourceDeviceId)
-    receiver.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(snapshot.sourceDeviceId)
-    const sourceCredentialKeys = generateKeyPairSync('ed25519')
-    const sourceCredential = registerDeviceCredential(
-      receiver,
-      snapshot.sourceDeviceId,
-      sourceCredentialKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-    )
-    activateDeviceCredential(receiver, sourceCredential.credentialId)
+    registerApprovedBootstrapPeer(receiver, snapshot.sourceDeviceId)
     const result = importSyncBootstrapSnapshot(receiver, snapshot)
 
     assert.deepEqual(result, {
@@ -1383,6 +1387,7 @@ test('failed bootstrap import rolls back all records and resets apply guard', ()
     const day = source.prepare('SELECT id FROM business_days').get() as { id: number }
     source.prepare("INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost) VALUES (?, 1, 'Trigger failure', 5)").run(day.id)
     const snapshot = createSyncBootstrapSnapshot(source)
+    registerApprovedBootstrapPeer(receiver, snapshot.sourceDeviceId)
     receiver.exec(`
       CREATE TRIGGER fail_bootstrap_expense
       BEFORE INSERT ON daily_expenses
@@ -2387,6 +2392,7 @@ test('bootstrap snapshot imports atomically into an empty receiver and preserves
     const sourceIdentity = captureLocalSyncIdentity(source)
     const receiverIdentity = captureLocalSyncIdentity(receiver)
     const snapshot = createSyncBootstrapSnapshot(source)
+    registerApprovedBootstrapPeer(receiver, snapshot.sourceDeviceId)
     const result = importSyncBootstrapSnapshot(receiver, snapshot)
 
     assert.equal(result.snapshotId, snapshot.snapshotId)
