@@ -276,23 +276,6 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
     )
     pairingSecret.fill(0)
 
-    const uploaded = await createAndUploadGoogleDriveBootstrapPackage(sourceInput)
-    snapshotId = uploaded.snapshotId
-    assert.equal(uploaded.file.recipientDeviceId, recipientDeviceId)
-    assert.equal(uploaded.file.sourceDeviceId, sourceDeviceId)
-    assert.equal(uploaded.file.sourceLastSequence, sourceLastSequence)
-    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
-
-    const importedSnapshot = await importNextGoogleDriveBootstrapPackage(receiverInput)
-    assert.ok(importedSnapshot)
-    assert.equal(importedSnapshot.snapshotId, snapshotId)
-    assert.equal(importedSnapshot.businessDays, 0)
-    assert.equal(importedSnapshot.transactions, 0)
-    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
-    assert.equal((recipientDb.prepare(
-      'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
-    ).get(snapshotId) as { review_status: string }).review_status, 'pending')
-
     const base = {
       safeStorage,
       folderId,
@@ -311,6 +294,23 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
       storageDirectory: sourceDirectory,
       recipientDeviceId
     }
+
+    const uploaded = await createAndUploadGoogleDriveBootstrapPackage(sourceInput)
+    snapshotId = uploaded.snapshotId
+    assert.equal(uploaded.file.recipientDeviceId, recipientDeviceId)
+    assert.equal(uploaded.file.sourceDeviceId, sourceDeviceId)
+    assert.equal(uploaded.file.sourceLastSequence, sourceLastSequence)
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
+
+    const importedSnapshot = await importNextGoogleDriveBootstrapPackage(receiverInput)
+    assert.ok(importedSnapshot)
+    assert.equal(importedSnapshot.snapshotId, snapshotId)
+    assert.equal(importedSnapshot.businessDays, 0)
+    assert.equal(importedSnapshot.transactions, 0)
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+    assert.equal((recipientDb.prepare(
+      'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
+    ).get(snapshotId) as { review_status: string }).review_status, 'pending')
 
     const reviewed = await confirmGoogleDriveBootstrapImportReview({
       ...receiverInput,
