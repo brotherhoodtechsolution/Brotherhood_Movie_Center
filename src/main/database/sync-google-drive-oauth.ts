@@ -85,6 +85,45 @@ export function createGoogleDriveOAuthRequest(
   return { state, codeVerifier, codeChallenge, authorizationUrl: authorization.toString() }
 }
 
+export interface GoogleDriveOAuthCallback {
+  authorizationCode: string
+}
+
+export function parseGoogleDriveOAuthCallback(
+  callbackUrl: string,
+  expectedRedirectUri: string,
+  expectedState: string
+): GoogleDriveOAuthCallback {
+  const expected = assertLoopbackRedirectUri(expectedRedirectUri)
+  let actual: URL
+  try {
+    actual = new URL(callbackUrl)
+  } catch {
+    throw new Error('Google Drive authorization returned an invalid callback URL.')
+  }
+  if (actual.origin !== expected.origin || actual.pathname !== expected.pathname ||
+      actual.username || actual.password || actual.hash) {
+    throw new Error('Google Drive authorization callback did not match the local redirect URI.')
+  }
+  if (actual.searchParams.getAll('state').length !== 1 ||
+      actual.searchParams.getAll('code').length !== 1 ||
+      actual.searchParams.has('picked_file_ids')) {
+    throw new Error('Google Drive account authorization callback contains ambiguous or unexpected parameters.')
+  }
+  const returnedState = actual.searchParams.get('state')
+  if (!returnedState || returnedState !== expectedState) {
+    throw new Error('Google Drive authorization state validation failed.')
+  }
+  const oauthError = actual.searchParams.get('error')
+  if (oauthError) throw new Error('Google Drive authorization was not completed: ' + oauthError.slice(0, 80))
+  const authorizationCode = actual.searchParams.get('code')
+  if (!authorizationCode || authorizationCode.length > 4096 ||
+      !/^[A-Za-z0-9/_=-]+$/.test(authorizationCode)) {
+    throw new Error('Google Drive authorization callback did not contain a valid authorization code.')
+  }
+  return { authorizationCode }
+}
+
 export function parseGoogleDrivePickerCallback(
   callbackUrl: string,
   expectedRedirectUri: string,
