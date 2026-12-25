@@ -41,6 +41,10 @@ test('bootstrap transfer rejects a different peer before returning package bytes
     ...context,
     recipientDeviceId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
   }), /does not match the expected snapshot and peer/)
+  assert.throws(() => openSyncBootstrapTransfer(transfer, {
+    ...context,
+    sourceCredentialId: 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  }), /does not match the expected snapshot and peer/)
 })
 
 test('bootstrap transfer rejects truncated, altered, and trailing package bytes', () => {
