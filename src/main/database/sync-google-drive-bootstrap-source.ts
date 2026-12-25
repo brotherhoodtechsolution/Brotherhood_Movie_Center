@@ -15,6 +15,11 @@ import {
   readEncryptedBootstrapTransfer
 } from './sync-bootstrap-transfer-storage.ts'
 import {
+  clearBootstrapUploadSession,
+  getBootstrapUploadSession,
+  saveBootstrapUploadSession
+} from './sync-bootstrap-upload-session.ts'
+import {
   getActiveSyncBootstrapExportForRecipient,
   getSyncBootstrapTransferDigest,
   markSyncBootstrapExportUploaded,
@@ -124,6 +129,7 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       if (existingExport.uploadState === 'prepared') {
         markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)
       }
+      clearBootstrapUploadSession(input.db, existingExport.snapshotId)
       deleteEncryptedBootstrapTransfer(input.storageDirectory, existingExport.snapshotId)
       return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
     }
@@ -135,7 +141,17 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
         snapshotId: existingExport.snapshotId,
         expectedSha256: existingExport.transferSha256
       })
+      const sessionBinding = {
+        snapshotId: existingExport.snapshotId,
+        sourceDeviceId,
+        recipientDeviceId: input.recipientDeviceId,
+        transferSha256: existingExport.transferSha256,
+        totalBytes: recoveredTransfer.length
+      }
       try {
+        const resumeSessionUrl = await getBootstrapUploadSession({
+          db: input.db, safeStorage: input.safeStorage, binding: sessionBinding
+        })
         const file = await uploadGoogleDriveBootstrapPackage({
           accessToken,
           folderId: input.folderId,
@@ -146,9 +162,15 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
             sourceLastSequence: existingExport.sourceLastSequence
           },
           encryptedPackage: recoveredTransfer,
+          ...(resumeSessionUrl ? { resumeSessionUrl } : {}),
+          onSessionCreated: (sessionUrl) => saveBootstrapUploadSession({
+            db: input.db, safeStorage: input.safeStorage, binding: sessionBinding, sessionUrl
+          }),
+          onSessionCompleted: () => clearBootstrapUploadSession(input.db, existingExport.snapshotId),
           fetcher: input.fetcher
         })
         markSyncBootstrapExportUploaded(input.db, existingExport.snapshotId, existingExport.transferSha256)
+        clearBootstrapUploadSession(input.db, existingExport.snapshotId)
         deleteEncryptedBootstrapTransfer(input.storageDirectory, existingExport.snapshotId)
         return { file, snapshotId: existingExport.snapshotId, imported: existingExport.imported }
       } finally {
@@ -193,6 +215,13 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       keyEnvelope
     })
     const transferSha256 = getSyncBootstrapTransferDigest(transfer)
+    const sessionBinding = {
+      snapshotId: snapshot.snapshotId,
+      sourceDeviceId,
+      recipientDeviceId: input.recipientDeviceId,
+      transferSha256,
+      totalBytes: transfer.length
+    }
     // Persist the exact encrypted container before committing its durable DB
     // manifest. A crash between these writes leaves only an orphan ciphertext,
     // never a manifest that points to missing transfer bytes.
@@ -230,10 +259,15 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
         sourceLastSequence: snapshot.sourceLastSequence
       },
       encryptedPackage: transfer,
+      onSessionCreated: (sessionUrl) => saveBootstrapUploadSession({
+        db: input.db, safeStorage: input.safeStorage, binding: sessionBinding, sessionUrl
+      }),
+      onSessionCompleted: () => clearBootstrapUploadSession(input.db, snapshot.snapshotId),
       fetcher: input.fetcher
     })
 
     markSyncBootstrapExportUploaded(input.db, snapshot.snapshotId, transferSha256)
+    clearBootstrapUploadSession(input.db, snapshot.snapshotId)
     deleteEncryptedBootstrapTransfer(input.storageDirectory, snapshot.snapshotId)
     return {
       file,
