@@ -48,7 +48,9 @@ test('automatic workspace creation uses Drive appDataFolder and verifies the cre
         uploadBody = Buffer.from(init.body as Uint8Array).toString('utf8')
         assert.match(new Headers(init.headers).get('content-type') ?? '', /^multipart\/related; boundary=bmc_workspace_/)
         assert.match(uploadBody, /"parents":\["appDataFolder"\]/)
-        return response(workspace())
+        const createdWorkspaceId = /"workspaceId":"([0-9a-f-]{36})"/.exec(uploadBody)?.[1]
+        assert.ok(createdWorkspaceId)
+        return response(workspace(createdWorkspaceId))
       }
       listCalls += 1
       return response({ files: listCalls === 1 ? [] : [workspace()] })
