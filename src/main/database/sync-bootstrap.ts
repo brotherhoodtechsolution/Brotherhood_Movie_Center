@@ -344,14 +344,6 @@ export function importSyncBootstrapSnapshot(
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
-  if (localCounter.next_sequence !== 0) {
-    throw new Error('Initial bootstrap is blocked because this receiver already has synchronization history.')
-  }
-  const localSyncState = db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
-    .get(localIdentity.setting_value) as { sync_status: string } | undefined
-  if (localSyncState && localSyncState.sync_status !== 'idle') {
-    throw new Error('Initial bootstrap is blocked while this receiver has an unresolved recovery or review state.')
-  }
   if (transportContext && (!/^[0-9a-f]{64}$/.test(transportContext.encryptedPackageSha256) ||
       !/^[0-9a-f]{64}$/.test(transportContext.transferSha256))) {
     throw new Error('Bootstrap transport integrity context is invalid.')
@@ -367,6 +359,14 @@ export function importSyncBootstrapSnapshot(
   // Check business history first so a repeated import reports the existing
   // receiver-data guard, even when the imported source is now pending review.
   isEmptyReceiver(db)
+  if (localCounter.next_sequence !== 0) {
+    throw new Error('Initial bootstrap is blocked because this receiver already has synchronization history.')
+  }
+  const localSyncState = db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?')
+    .get(localIdentity.setting_value) as { sync_status: string } | undefined
+  if (localSyncState && localSyncState.sync_status !== 'idle') {
+    throw new Error('Initial bootstrap is blocked while this receiver has an unresolved recovery or review state.')
+  }
 
   // Pairing registers the source device before bootstrap. Preserve that approved
   // identity and credential instead of trying to insert the same device again.
