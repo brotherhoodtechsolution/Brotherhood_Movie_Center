@@ -467,8 +467,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <Database size={15} />
             <span>Local database</span>
           </div>
-          <p>Works without internet</p>
-          <p className="version">Cloud sync is separate · v1.0</p>
+          <p>Business records stay on this computer.</p>
+          <p className="version">Works offline · Internet Sync is optional</p>
         </div>
       </aside>
 
@@ -599,6 +599,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
               theme={theme}
               onThemeChange={setTheme}
               initialSection={settingsSection}
+              onSectionChange={setSettingsSection}
             />
           ) : isDashboard ? (
             <>
@@ -995,9 +996,9 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
                     <strong>ETB (Br)</strong>
                   </div>
                   <div className="system-row">
-                    <span>Connection</span>
+                    <span>Storage mode</span>
                     <strong className="local-status">
-                      <i className="status-dot" /> Offline Ready
+                      <i className="status-dot" /> Local-first · offline capable
                     </strong>
                   </div>
                 </div>
