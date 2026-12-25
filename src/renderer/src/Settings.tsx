@@ -10,7 +10,6 @@ import {
   Database,
   Bell,
   Monitor,
-
   Cloud,
   ChevronRight
 } from 'lucide-react'
