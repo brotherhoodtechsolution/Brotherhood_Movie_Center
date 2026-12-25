@@ -43,7 +43,7 @@ export async function authorizeGoogleDriveAccount(
       throw new Error('Could not reserve a local Google authorization callback port.')
     }
     const redirectUri = 'http://127.0.0.1:' + address.port + CALLBACK_PATH
-    const request = createGoogleDriveOAuthRequest(redirectUri)
+    const request = createGoogleDriveOAuthRequest(redirectUri, undefined, { picker: false })
     const resultPromise = new Promise<GoogleDriveAccountAuthorization>((resolve, reject) => {
       const finish = (error?: Error, value?: GoogleDriveAccountAuthorization): void => {
         if (settled) return
