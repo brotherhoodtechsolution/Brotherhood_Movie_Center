@@ -281,6 +281,7 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
         if (probe.status === 308) {
           const confirmed = confirmedOffset(probe, bytes.length)
           if (confirmed < offset || confirmed > end) throw new Error('Google Drive resumable upload position is inconsistent.')
+          if (confirmed > offset) attempts = 0
           offset = confirmed
           continue
         }

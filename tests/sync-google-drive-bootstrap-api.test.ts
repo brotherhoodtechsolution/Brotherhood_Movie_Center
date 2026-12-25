@@ -128,6 +128,50 @@ test('bootstrap upload retries from byte zero when Drive probe has no Range head
   }
 })
 
+
+test('bootstrap upload resets retry budget after Drive confirms forward progress', async () => {
+  const bytes = Buffer.alloc(4 * 8 * 1024 * 1024 + 17, 0x6b)
+  let currentRange = ''
+  let interruptedChunks = 0
+  let completed = false
+  try {
+    const uploaded = await uploadGoogleDriveBootstrapPackage({
+      accessToken, folderId, descriptor, encryptedPackage: bytes,
+      fetcher: async (_input, init) => {
+        if (!init?.method) return jsonResponse({ files: [] })
+        if (init.method === 'POST') {
+          return new Response(null, {
+            status: 200,
+            headers: { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=private-session-token' }
+          })
+        }
+        const range = new Headers(init.headers).get('content-range') ?? ''
+        if (range.startsWith('bytes */')) {
+          const match = /^bytes (\\d+)-(\\d+)\\/(\\d+)$/.exec(currentRange)
+          assert.ok(match)
+          interruptedChunks += 1
+          return new Response(null, {
+            status: 308,
+            headers: { range: 'bytes=0-' + match[2] }
+          })
+        }
+        currentRange = range
+        if (interruptedChunks < 4) {
+          throw new TypeError('simulated interruption after Drive receives the chunk')
+        }
+        assert.equal(range, 'bytes 33554432-' + (bytes.length - 1) + '/' + bytes.length)
+        completed = true
+        return jsonResponse(fileMetadata(bytes))
+      }
+    })
+    assert.equal(uploaded.size, bytes.length)
+    assert.equal(interruptedChunks, 4)
+    assert.equal(completed, true)
+  } finally {
+    bytes.fill(0)
+  }
+})
+
 test('bootstrap upload retry reuses the exact existing file and rejects a digest conflict', async () => {
   const bytes = Buffer.from('encrypted bootstrap envelope')
   const existing = fileMetadata(bytes)
