@@ -56,7 +56,7 @@ export function persistEncryptedBootstrapTransfer(input: {
     const existing = lstatSync(paths.file)
     if (!existing.isFile() || existing.isSymbolicLink() ||
         existing.size !== input.bytes.byteLength) {
-      throw new Error('An existing bootstrap transfer file is unsafe or conflicts with this export.')
+      throw new Error('An existing bootstrap transfer file is unsafe or does not match the prepared export.')
     }
     const stored = readFileSync(paths.file)
     try {
