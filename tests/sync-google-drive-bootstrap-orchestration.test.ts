@@ -6,7 +6,56 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import test from 'node:test'
 import { initializeDatabase } from '../src/main/database/schema.ts'
-import { runMigrations } from '../src/main/database/migrations/index.ts'
+import { syncFoundationMigration } from '../src/main/database/migrations/001_sync_foundation.ts'
+import { unpaidBillsMigration } from '../src/main/database/migrations/002_unpaid_bills.ts'
+import { userRolesMigration } from '../src/main/database/migrations/003_user_roles.ts'
+import { localSyncJournalMigration } from '../src/main/database/migrations/004_local_sync_journal.ts'
+import { immutableBillPaymentsMigration } from '../src/main/database/migrations/005_immutable_bill_payments.ts'
+import { durableSyncTombstonesMigration } from '../src/main/database/migrations/006_durable_sync_tombstones.ts'
+import { syncApplyContextMigration } from '../src/main/database/migrations/007_sync_apply_context.ts'
+import { genericSyncConflictsMigration } from '../src/main/database/migrations/008_generic_sync_conflicts.ts'
+import { syncInboxFingerprintMigration } from '../src/main/database/migrations/009_sync_inbox_fingerprint.ts'
+import { openingPaidBalanceMigration } from '../src/main/database/migrations/010_opening_paid_balance.ts'
+import { syncBootstrapManifestMigration } from '../src/main/database/migrations/011_sync_bootstrap_manifest.ts'
+import { deviceCredentialsMigration } from '../src/main/database/migrations/012_device_credentials.ts'
+import { manualOrdersMigration } from '../src/main/database/migrations/013_manual_orders.ts'
+import { lanTlsCaTrustMigration } from '../src/main/database/migrations/014_lan_tls_ca_trust.ts'
+import { syncPeerDeliveryMigration } from '../src/main/database/migrations/015_sync_peer_delivery.ts'
+import { lanPeerEndpointMigration } from '../src/main/database/migrations/016_lan_peer_endpoints.ts'
+import { syncBootstrapReviewLedgerMigration } from '../src/main/database/migrations/017_sync_bootstrap_review_ledger.ts'
+import { syncBootstrapReceiverReviewMigration } from '../src/main/database/migrations/018_sync_bootstrap_receiver_review.ts'
+import { syncBootstrapSourceCredentialMigration } from '../src/main/database/migrations/019_sync_bootstrap_source_credential.ts'
+import { syncBootstrapFinalizationLedgerMigration } from '../src/main/database/migrations/020_sync_bootstrap_finalization_ledger.ts'
+import { syncBootstrapFinalizationReadyAckMigration } from '../src/main/database/migrations/021_sync_bootstrap_finalization_ready_ack.ts'
+import { syncBootstrapExportRecoveryMigration } from '../src/main/database/migrations/022_sync_bootstrap_export_recovery.ts'
+import { syncBootstrapFinalizationDeliveryMigration } from '../src/main/database/migrations/023_sync_bootstrap_finalization_delivery.ts'
+
+const migrations = [
+  syncFoundationMigration,
+  unpaidBillsMigration,
+  userRolesMigration,
+  localSyncJournalMigration,
+  immutableBillPaymentsMigration,
+  durableSyncTombstonesMigration,
+  syncApplyContextMigration,
+  genericSyncConflictsMigration,
+  syncInboxFingerprintMigration,
+  openingPaidBalanceMigration,
+  syncBootstrapManifestMigration,
+  deviceCredentialsMigration,
+  manualOrdersMigration,
+  lanTlsCaTrustMigration,
+  syncPeerDeliveryMigration,
+  lanPeerEndpointMigration,
+  syncBootstrapReviewLedgerMigration,
+  syncBootstrapReceiverReviewMigration,
+  syncBootstrapSourceCredentialMigration,
+  syncBootstrapFinalizationLedgerMigration,
+  syncBootstrapFinalizationReadyAckMigration,
+  syncBootstrapExportRecoveryMigration,
+  syncBootstrapFinalizationDeliveryMigration
+]
+
 import {
   ensureLocalDeviceSigningKey,
   type SecureStorageAdapter
@@ -41,7 +90,7 @@ function createDatabase(deviceId: string): Database.Database {
   const db = new Database(':memory:')
   initializeDatabase(db)
   db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(deviceId)
-  runMigrations(db)
+  for (const migration of migrations) migration.up(db)
   db.prepare("INSERT OR REPLACE INTO app_settings(setting_key, setting_value) VALUES ('google_drive_refresh_token_encrypted', ?)")
     .run(Buffer.from(refreshToken, 'utf8').toString('base64'))
   return db
