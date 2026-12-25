@@ -481,16 +481,9 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setGoogleDriveMessage('')
     try {
       const result = await window.api.runGoogleDriveSync()
-      if (result.mode === 'automatic') {
-        setGoogleDriveMessage(`Automatic cloud sync completed: ${result.publishedCount} change(s) uploaded and ${result.receivedCount} change(s) received.`)
-        if (result.conflictCount || result.waitingForSequence) {
-          setGoogleDriveError(`${result.conflictCount} conflict(s), ${result.waitingForSequence} change(s) waiting for an earlier sequence. Sync will pause where review is needed.`)
-        }
-      } else {
-        const failed = result.results.filter((item) => item.status === 'failed')
-        const details = failed.map((item) => item.error).filter(Boolean).slice(0, 2)
-        setGoogleDriveMessage(`Legacy sync checked ${result.peerCount} peer(s): ${result.uploadedCount} uploaded, ${result.acknowledgedCount} acknowledged, ${result.incomingProcessedCount} incoming change(s), ${result.failedCount} issue(s).`)
-        if (details.length) setGoogleDriveError(details.join(' '))
+      setGoogleDriveMessage(`Automatic cloud sync completed: ${result.publishedCount} change(s) uploaded and ${result.receivedCount} change(s) received.`)
+      if (result.conflictCount || result.waitingForSequence) {
+        setGoogleDriveError(`${result.conflictCount} conflict(s), ${result.waitingForSequence} change(s) waiting for an earlier sequence. Sync will pause where review is needed.`)
       }
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not run Google Drive synchronization.')
