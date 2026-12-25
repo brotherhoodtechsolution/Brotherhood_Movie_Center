@@ -450,3 +450,34 @@ export async function advanceGoogleDriveBootstrapReceiverFinalization(input: {
     completedSteps
   }
 }
+
+
+/** Records an explicit administrator decision before publishing the receiver's signed review receipt. */
+export async function confirmGoogleDriveBootstrapImportReview(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  storageDirectory: string
+  folderId: string
+  sourceDeviceId: string
+  adminConfirmed: boolean
+  platform?: NodeJS.Platform
+  fetcher?: typeof fetch
+}): Promise<BootstrapFinalizationAdvanceResult> {
+  if (input.adminConfirmed !== true) {
+    throw new Error('An administrator must explicitly confirm the imported bootstrap records before synchronization can continue.')
+  }
+  const manifest = readReceiverReviewContext(input.db, input.sourceDeviceId)
+  if (!manifest) throw new Error('There is no imported bootstrap snapshot awaiting administrator review.')
+  if (manifest.reviewStatus === 'accepted') {
+    return { status: 'already_ready', snapshotId: manifest.context.snapshotId, completedSteps: [] }
+  }
+  await createSyncBootstrapReviewReceipt({
+    db: input.db,
+    safeStorage: input.safeStorage,
+    storageDirectory: input.storageDirectory,
+    platform: input.platform,
+    context: manifest.context,
+    adminConfirmed: true
+  })
+  return advanceGoogleDriveBootstrapReceiverFinalization(input)
+}
