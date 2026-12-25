@@ -214,7 +214,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         imported_expenses, imported_payments, imported_tombstones
       FROM sync_bootstrap_imports
       WHERE source_device_id = ? AND recipient_device_id = ?
-        AND review_status IN ('pending', 'receipt_created')
+        AND review_status IN ('pending', 'receipt_created', 'accepted')
       ORDER BY rowid DESC LIMIT 2
     `).all(sourceDeviceId, local.setting_value) as Array<{
       snapshot_id: string
