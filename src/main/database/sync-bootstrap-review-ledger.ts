@@ -11,6 +11,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SHA256 = /^[0-9a-f]{64}$/
 
 export interface SyncBootstrapExportManifestInput extends SyncBootstrapReviewContext {
+  sourceCredentialId: string
   recipientCredentialId: string
   transferSha256: string
   imported: SyncBootstrapReviewReceipt['imported']
@@ -19,6 +20,7 @@ export interface SyncBootstrapExportManifestInput extends SyncBootstrapReviewCon
 
 interface ExportRow {
   source_device_id: string
+  source_credential_id: string | null
   recipient_device_id: string
   recipient_credential_id: string
   source_last_sequence: number
@@ -65,7 +67,7 @@ function validateCounts(counts: SyncBootstrapReviewReceipt['imported']): void {
 
 function readExport(db: Database.Database, snapshotId: string): ExportRow | undefined {
   return db.prepare(`
-    SELECT source_device_id, recipient_device_id, recipient_credential_id,
+    SELECT source_device_id, source_credential_id, recipient_device_id, recipient_credential_id,
       source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
       transfer_sha256, business_days, transactions, expenses, payments, tombstones,
       status, accepted_receipt_digest
@@ -83,6 +85,7 @@ export function recordSyncBootstrapExportManifest(
   input: SyncBootstrapExportManifestInput
 ): void {
   validateContext(input)
+  if (!UUID.test(input.sourceCredentialId)) throw new Error('Bootstrap source credential identifier is invalid.')
   if (!UUID.test(input.recipientCredentialId)) throw new Error('Bootstrap recipient credential identifier is invalid.')
   validateCounts(input.imported)
   if (!SHA256.test(input.transferSha256)) throw new Error('Bootstrap transfer digest is invalid.')
@@ -98,6 +101,11 @@ export function recordSyncBootstrapExportManifest(
     const peer = db.prepare('SELECT status FROM devices WHERE id = ?').get(input.recipientDeviceId) as
       { status: string } | undefined
     if (!peer || peer.status !== 'active') throw new Error('Bootstrap recipient must be an active approved peer.')
+    const sourceCredential = db.prepare(`
+      SELECT credential_id FROM device_credentials
+      WHERE credential_id = ? AND device_id = ? AND status = 'active'
+    `).get(input.sourceCredentialId, input.sourceDeviceId)
+    if (!sourceCredential) throw new Error('Bootstrap source signing credential is not active.')
     const credential = db.prepare(`
       SELECT credential_id FROM device_credentials
       WHERE credential_id = ? AND device_id = ? AND status = 'active'
@@ -125,6 +133,7 @@ export function recordSyncBootstrapExportManifest(
     const existing = readExport(db, input.snapshotId)
     if (existing) {
       const same = existing.source_device_id === input.sourceDeviceId &&
+        existing.source_credential_id === input.sourceCredentialId &&
         existing.recipient_device_id === input.recipientDeviceId &&
         existing.recipient_credential_id === input.recipientCredentialId &&
         existing.source_last_sequence === input.sourceLastSequence &&
@@ -143,13 +152,13 @@ export function recordSyncBootstrapExportManifest(
 
     db.prepare(`
       INSERT INTO sync_bootstrap_exports(
-        snapshot_id, source_device_id, recipient_device_id, recipient_credential_id,
+        snapshot_id, source_device_id, source_credential_id, recipient_device_id, recipient_credential_id,
         source_last_sequence, snapshot_content_sha256, encrypted_package_sha256,
         transfer_sha256, business_days, transactions, expenses, payments, tombstones,
         created_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded')
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded')
     `).run(
-      input.snapshotId, input.sourceDeviceId, input.recipientDeviceId, input.recipientCredentialId,
+      input.snapshotId, input.sourceDeviceId, input.sourceCredentialId, input.recipientDeviceId, input.recipientCredentialId,
       input.sourceLastSequence, input.snapshotContentSha256, input.encryptedPackageSha256,
       input.transferSha256, input.imported.businessDays, input.imported.transactions,
       input.imported.expenses, input.imported.payments, input.imported.tombstones, createdAt
