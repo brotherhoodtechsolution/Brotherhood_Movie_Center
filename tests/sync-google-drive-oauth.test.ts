@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   GOOGLE_DRIVE_FILE_SCOPE,
+  GOOGLE_DRIVE_APPDATA_SCOPE,
+  GOOGLE_DRIVE_OAUTH_SCOPE,
   GOOGLE_DRIVE_PROJECT_NUMBER,
   createGoogleDriveOAuthRequest,
   exchangeGoogleDriveAuthorizationCode,
@@ -16,7 +18,8 @@ test('Google Drive OAuth request uses desktop PKCE and the least-privilege Picke
   const url = new URL(request.authorizationUrl)
   assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth')
   assert.equal(url.searchParams.get('client_id'), '387652633630-8s24ni8n9b2b6bufhecli5rnur6o8938.apps.googleusercontent.com')
-  assert.equal(url.searchParams.get('scope'), GOOGLE_DRIVE_FILE_SCOPE)
+  assert.equal(url.searchParams.get('scope'), GOOGLE_DRIVE_OAUTH_SCOPE)
+  assert.ok(url.searchParams.get('scope')?.split(' ').includes(GOOGLE_DRIVE_APPDATA_SCOPE))
   assert.equal(url.searchParams.get('redirect_uri'), redirectUri)
   assert.equal(url.searchParams.get('response_type'), 'code')
   assert.equal(url.searchParams.get('access_type'), 'offline')
@@ -85,7 +88,7 @@ test('Google OAuth code exchange validates token response and does not require a
       refresh_token: 'refresh_token_value_that_is_long_enough',
       expires_in: 3600,
       token_type: 'Bearer',
-      scope: GOOGLE_DRIVE_FILE_SCOPE
+      scope: GOOGLE_DRIVE_OAUTH_SCOPE
     }), { status: 200 })
   })
   assert.equal(tokens.accessToken, 'access_token_value_that_is_long_enough')
