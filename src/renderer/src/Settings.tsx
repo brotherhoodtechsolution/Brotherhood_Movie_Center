@@ -117,27 +117,6 @@ const [outstandingAlerts, setOutstandingAlerts] = useState<OutstandingBillAlert[
 const [alertsLoading, setAlertsLoading] = useState(false)
 const [alertsError, setAlertsError] = useState('')
 const [alertsRefreshKey, setAlertsRefreshKey] = useState(0)
-const [lanInterfaceName, setLanInterfaceName] = useState('')
-const [lanAddress, setLanAddress] = useState('')
-const [lanPort, setLanPort] = useState('8765')
-const [lanStatus, setLanStatus] = useState<
-  | { state: 'stopped' }
-  | { state: 'starting' }
-  | { state: 'running'; address: string; port: number }
-  | { state: 'stopping'; address: string; port: number }
->({ state: 'stopped' })
-const [lanLoading, setLanLoading] = useState(false)
-const [lanBusy, setLanBusy] = useState(false)
-const [lanMessage, setLanMessage] = useState('')
-const [lanError, setLanError] = useState('')
-const [lanPeers, setLanPeers] = useState<Array<{ deviceId: string; deviceName: string; deviceStatus: string; isLocalDevice: number; syncStatus: string | null; credentialStatus: string | null }>>([])
-const [lanPeerEndpoints, setLanPeerEndpoints] = useState<Array<{ peerDeviceId: string; deviceName: string; address: string; port: number }>>([])
-const [lanPeerDeviceId, setLanPeerDeviceId] = useState('')
-const [lanPeerAddress, setLanPeerAddress] = useState('')
-const [lanPeerPort, setLanPeerPort] = useState('8765')
-const [lanPeerSaving, setLanPeerSaving] = useState(false)
-const [lanDeliveryBusy, setLanDeliveryBusy] = useState(false)
-const [lanDeliveryMessage, setLanDeliveryMessage] = useState('')
 const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
 const [googleDriveWorkspaceReady, setGoogleDriveWorkspaceReady] = useState(false)
 const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
@@ -179,31 +158,6 @@ const [googleDriveError, setGoogleDriveError] = useState('')
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
       })
       .finally(() => { if (active) setGoogleDriveLoading(false) })
-    return () => { active = false }
-  }, [activeSection])
-
-  useEffect(() => {
-    if (activeSection !== 'LAN Network') return
-    let active = true
-    Promise.all([
-      window.api.getLanListenerStatus(),
-      window.api.getLanListenerSettings(),
-      window.api.getSyncDevices(),
-      window.api.getLanPeerEndpoints()
-    ])
-      .then(([status, settings, peers, endpoints]) => {
-        if (!active) return
-        setLanStatus(status)
-        setLanInterfaceName(settings.interfaceName)
-        setLanAddress(settings.address)
-        setLanPort(String(settings.port))
-        setLanPeers(peers)
-        setLanPeerEndpoints(endpoints)
-        setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
-        setLanError('')
-      })
-      .catch((error: unknown) => { if (active) setLanError(error instanceof Error ? error.message : 'Could not read LAN listener settings.') })
-      .finally(() => { if (active) setLanLoading(false) })
     return () => { active = false }
   }, [activeSection])
 
@@ -543,83 +497,6 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     } finally {
       setGoogleDriveBusy(false)
     }
-  }
-
-  const handleRefreshLanStatus = async (): Promise<void> => {
-    setLanLoading(true)
-    setLanError('')
-    try {
-      const [status, settings, peers, endpoints] = await Promise.all([
-        window.api.getLanListenerStatus(),
-        window.api.getLanListenerSettings(),
-        window.api.getSyncDevices(),
-        window.api.getLanPeerEndpoints()
-      ])
-      setLanStatus(status)
-      setLanInterfaceName(settings.interfaceName)
-      setLanAddress(settings.address)
-      setLanPort(String(settings.port))
-      setLanPeers(peers)
-      setLanPeerEndpoints(endpoints)
-      setLanPeerDeviceId((current) => current || peers.find((peer) => peer.deviceStatus === 'active' && peer.isLocalDevice === 0 && peer.credentialStatus === 'active')?.deviceId || '')
-    } catch (error) { setLanError(error instanceof Error ? error.message : 'Could not refresh LAN listener settings.') }
-    finally { setLanLoading(false) }
-  }
-
-  const handleSaveLanPeerEndpoint = async (): Promise<void> => {
-    setLanPeerSaving(true)
-    setLanError('')
-    setLanMessage('')
-    try {
-      await window.api.saveLanPeerEndpoint({
-        peerDeviceId: lanPeerDeviceId,
-        address: lanPeerAddress.trim(),
-        port: Number(lanPeerPort)
-      })
-      setLanPeerEndpoints(await window.api.getLanPeerEndpoints())
-      setLanMessage('The trusted peer LAN endpoint was saved. No connection or listener was started.')
-    } catch (error) {
-      setLanError(error instanceof Error ? error.message : 'Could not save the peer LAN endpoint.')
-    } finally {
-      setLanPeerSaving(false)
-    }
-  }
-
-  const handleRunLanDelivery = async (): Promise<void> => {
-    setLanDeliveryBusy(true)
-    setLanError('')
-    setLanDeliveryMessage('')
-    try {
-      const result = await window.api.runLanDelivery({ maxChangesPerPeer: 5 })
-      setLanDeliveryMessage(`LAN delivery finished: ${result.deliveredCount} change(s) acknowledged; ${result.failedCount} failed across ${result.peers.length} peer(s).`)
-    } catch (error) {
-      setLanError(error instanceof Error ? error.message : 'Could not run LAN delivery.')
-    } finally {
-      setLanDeliveryBusy(false)
-    }
-  }
-
-  const handleStartLanListener = async (): Promise<void> => {
-    setLanBusy(true); setLanError(''); setLanMessage('')
-    try {
-      const result = await window.api.startLanListener({ interfaceName: lanInterfaceName, address: lanAddress, port: Number(lanPort) })
-      setLanStatus({ state: 'running', address: result.address, port: result.port })
-      setLanMessage('The LAN listener is running. Its endpoint settings have been saved for the next launch.')
-    } catch (error) {
-      setLanError(error instanceof Error ? error.message : 'Could not start the LAN listener.')
-      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
-    } finally { setLanBusy(false) }
-  }
-
-  const handleStopLanListener = async (): Promise<void> => {
-    setLanBusy(true); setLanError(''); setLanMessage('')
-    try {
-      await window.api.stopLanListener()
-      setLanStatus({ state: 'stopped' }); setLanMessage('The LAN listener has stopped.')
-    } catch (error) {
-      setLanError(error instanceof Error ? error.message : 'Could not stop the LAN listener.')
-      try { setLanStatus(await window.api.getLanListenerStatus()) } catch { /* Keep last known status. */ }
-    } finally { setLanBusy(false) }
   }
 
   return (
