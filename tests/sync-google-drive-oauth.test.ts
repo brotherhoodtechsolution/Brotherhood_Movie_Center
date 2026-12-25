@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  GOOGLE_DRIVE_FILE_SCOPE,
   GOOGLE_DRIVE_APPDATA_SCOPE,
   GOOGLE_DRIVE_OAUTH_SCOPE,
   GOOGLE_DRIVE_PROJECT_NUMBER,
