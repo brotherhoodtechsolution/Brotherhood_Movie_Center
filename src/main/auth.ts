@@ -21,8 +21,6 @@ import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive
 import { publishNextGoogleDriveCloudChange } from './database/sync-google-drive-cloud-outbox'
 import { receiveGoogleDriveAccountCloudChanges } from './database/sync-google-drive-account-cloud-receiver'
 import { verifyGoogleDriveSyncFolder } from './database/sync-google-drive-api'
-import { deliverNextGoogleDriveSyncChange } from './database/sync-google-drive-delivery'
-import type { GoogleDriveDeliveryResult } from './database/sync-google-drive-delivery'
 import { createAndUploadGoogleDriveBootstrapPackage } from './database/sync-google-drive-bootstrap-source'
 import { importNextGoogleDriveBootstrapPackage } from './database/sync-google-drive-bootstrap-receiver'
 import {
@@ -380,75 +378,42 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
   registerSecureIpcHandler('sync-google-drive:run', async () => {
     const actor = requireRole('admin')
-    const local = db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-    ).get() as { setting_value: string } | undefined
-    if (!local?.setting_value) throw new Error('Local synchronization identity is unavailable.')
-
     const automatic = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
       WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
     `).all() as { key: string; value: string }[]
     const settings = new Map(automatic.map((item) => [item.key, item.value]))
-    const automaticWorkspaceId = settings.get('google_drive_auto_workspace_id')
-    if (settings.get('google_drive_auto_refresh_token_encrypted') && !automaticWorkspaceId) {
-      throw new Error('The connected Google account has no verified automatic workspace. Reconnect the account to repair setup.')
+    const encryptedToken = settings.get('google_drive_auto_refresh_token_encrypted')
+    const workspaceId = settings.get('google_drive_auto_workspace_id')
+    if (!encryptedToken || !workspaceId) {
+      throw new Error('Connect the Google account to enable automatic cloud synchronization.')
     }
-    if (settings.get('google_drive_auto_refresh_token_encrypted') && automaticWorkspaceId) {
-      if (settings.get('google_drive_auto_sync_ready') !== 'true') {
-        throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')
-      }
-      const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
-      let publishedCount = 0
-      for (let index = 0; index < 20; index += 1) {
-        const publication = await publishNextGoogleDriveCloudChange({
-          db, accessToken, workspaceId: automaticWorkspaceId
-        })
-        if (publication.status === 'idle') break
-        publishedCount += 1
-      }
-      const received = await receiveGoogleDriveAccountCloudChanges({
-        db, accessToken, workspaceId: automaticWorkspaceId
-      })
-      const summary = {
-        mode: 'automatic' as const,
-        publishedCount,
-        receivedCount: received.applied,
-        conflictCount: received.conflicts,
-        waitingForSequence: received.waitingForSequence
-      }
-      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
-        .run(actor.id, JSON.stringify(summary))
-      return summary
+    if (settings.get('google_drive_auto_sync_ready') !== 'true') {
+      throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')
     }
 
-    const peers = db.prepare(`
-      SELECT d.id
-      FROM devices d
-      JOIN sync_peer_delivery_state state ON state.peer_device_id = d.id
-      JOIN sync_state peer_state ON peer_state.device_id = d.id
-      WHERE d.status = 'active' AND state.bootstrap_status = 'ready'
-        AND d.id <> ?
-      ORDER BY d.id
-      LIMIT 50
-    `).all(local.setting_value) as { id: string }[]
-    const results: GoogleDriveDeliveryResult[] = []
-    for (const peer of peers) {
-      results.push(await deliverNextGoogleDriveSyncChange(
-        db, options.safeStorage, options.syncStorageDirectory, peer.id
-      ))
+    const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
+    let publishedCount = 0
+    for (let index = 0; index < 20; index += 1) {
+      const publication = await publishNextGoogleDriveCloudChange({
+        db, accessToken, workspaceId
+      })
+      if (publication.status === 'idle') break
+      publishedCount += 1
     }
+    const received = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken, workspaceId
+    })
     const summary = {
-      mode: 'legacy' as const,
-      peerCount: results.length,
-      uploadedCount: results.filter((item) => item.status === 'uploaded').length,
-      acknowledgedCount: results.filter((item) => item.status === 'acknowledged').length,
-      failedCount: results.filter((item) => item.status === 'failed').length,
-      incomingProcessedCount: results.reduce((sum, item) => sum + item.incomingProcessed, 0)
+      mode: 'automatic' as const,
+      publishedCount,
+      receivedCount: received.applied,
+      conflictCount: received.conflicts,
+      waitingForSequence: received.waitingForSequence
     }
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
       .run(actor.id, JSON.stringify(summary))
-    return { ...summary, results }
+    return summary
   })
 
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
