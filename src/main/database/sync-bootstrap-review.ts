@@ -136,7 +136,7 @@ export async function createSyncBootstrapReviewReceipt(input: {
   `).get(context.recipientDeviceId) as { credential_id: string } | undefined
   if (!credential) throw new Error('The recipient signing credential is not active.')
   const reviewedAt = input.reviewedAt ?? new Date().toISOString()
-  if (typeof reviewedAt !== 'string' || !Number.isFinite(Date.parse(reviewedAt))) {
+  if (typeof reviewedAt !== 'string' || reviewedAt.length > 64 || !Number.isFinite(Date.parse(reviewedAt))) {
     throw new Error('Bootstrap review timestamp is invalid.')
   }
   const payload: Omit<SyncBootstrapReviewReceipt, 'signature'> = {
@@ -193,8 +193,8 @@ export function verifySyncBootstrapReviewReceipt(input: {
       value.sourceLastSequence !== expected.sourceLastSequence ||
       value.snapshotContentSha256 !== expected.snapshotContentSha256 ||
       value.encryptedPackageSha256 !== expected.encryptedPackageSha256 ||
-      value.recipientCredentialId !== expectedRecipientCredentialId ||
-      typeof value.reviewedAt !== 'string' || !Number.isFinite(Date.parse(value.reviewedAt)) ||
+      value.recipientCredentialId !== expectedRecipientCredentialId || typeof value.recipientCredentialId !== 'string' || value.recipientCredentialId.length > 128 ||
+      typeof value.reviewedAt !== 'string' || value.reviewedAt.length > 64 || !Number.isFinite(Date.parse(value.reviewedAt)) ||
       typeof value.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(value.signature)) {
     throw new Error('Bootstrap review receipt does not match the expected snapshot, peer, or credential.')
   }
@@ -219,6 +219,10 @@ export function verifySyncBootstrapReviewReceipt(input: {
     imported: value.imported as SyncBootstrapReviewReceipt['imported']
   }
   const message = canonicalPayload(payload)
+  if (message.byteLength > MAX_RECEIPT_BYTES) {
+    message.fill(0)
+    throw new Error('Bootstrap review receipt exceeds its size limit.')
+  }
   try {
     if (!verifyDeviceMessageForCredential(
       db, expected.recipientDeviceId, expectedRecipientCredentialId, message, value.signature as string
@@ -228,8 +232,6 @@ export function verifySyncBootstrapReviewReceipt(input: {
   } finally {
     message.fill(0)
   }
-  const receiptDigest = createHash('sha256').update(canonicalPayload(payload)).digest('hex')
-  if (!SHA256.test(receiptDigest)) throw new Error('Bootstrap review receipt digest could not be calculated.')
   return { ...payload, signature: value.signature as string }
 }
 
