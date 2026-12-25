@@ -1,24 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { KeyRound, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react'
-import DevicePairingPanel from './DevicePairingPanel'
-import LanKeyExchangePanel from './LanKeyExchangePanel'
 
 type Role = 'admin' | 'manager' | 'cashier'
 interface UserRow { id: number; username: string; role: Role; isActive: number; createdAt: string }
-interface DeviceRow {
-  deviceId: string
-  deviceName: string
-  registeredAt: string
-  lastSeenAt: string | null
-  deviceStatus: string
-  isLocalDevice: number
-  syncStatus: string | null
-  credentialId: string | null
-  credentialStatus: 'pending' | 'active' | 'revoked' | null
-  keyFingerprint: string | null
-  lastAuthenticatedAt: string | null
-}
-
 const descriptions: Record<Role, string> = {
   admin: 'Full access, including user accounts and system settings.',
   manager: 'Manage transactions, accounting, unpaid bills, and reports.',
@@ -27,7 +11,6 @@ const descriptions: Record<Role, string> = {
 
 export default function UserManagement(): React.JSX.Element {
   const [users, setUsers] = useState<UserRow[]>([])
-  const [devices, setDevices] = useState<DeviceRow[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -40,15 +23,11 @@ export default function UserManagement(): React.JSX.Element {
 
   const loadManagementData = useCallback(async (): Promise<void> => {
     try {
-      const [accounts, registeredDevices] = await Promise.all([
-        window.api.getUsers(),
-        window.api.getSyncDevices()
-      ])
+      const accounts = await window.api.getUsers()
       setUsers(accounts)
-      setDevices(registeredDevices)
       setError('')
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to load users and devices')
+      setError(reason instanceof Error ? reason.message : 'Unable to load users')
     } finally {
       setLoading(false)
     }
@@ -77,37 +56,6 @@ export default function UserManagement(): React.JSX.Element {
       await loadManagementData()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to update account') }
     finally { setBusy(false) }
-  }
-
-  const approveDevice = async (device: DeviceRow): Promise<void> => {
-    if (!device.credentialId || device.credentialStatus !== 'pending') return
-    setBusy(true); setError(''); setMessage('')
-    try {
-      await window.api.approveSyncDevice(device.credentialId)
-      setMessage(`Approved device: ${device.deviceName}`)
-      await loadManagementData()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to approve device')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const revokeRegisteredDevice = async (device: DeviceRow): Promise<void> => {
-    if (device.isLocalDevice === 1 || device.deviceStatus === 'revoked') return
-    if (!window.confirm(`Revoke access for "${device.deviceName}"? This cannot be undone.`)) return
-    const reason = window.prompt('Enter a reason for revoking this device:')
-    if (!reason?.trim()) return
-    setBusy(true); setError(''); setMessage('')
-    try {
-      await window.api.revokeSyncDevice({ deviceId: device.deviceId, reason: reason.trim() })
-      setMessage(`Revoked device: ${device.deviceName}`)
-      await loadManagementData()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to revoke device')
-    } finally {
-      setBusy(false)
-    }
   }
 
   const resetPassword = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -154,28 +102,7 @@ export default function UserManagement(): React.JSX.Element {
           </tbody></table></div>
         )}
       </section>
-      <section className="panel user-list-panel device-management-panel">
-        <div className="user-section-heading"><ShieldCheck size={18} /><h3>Registered devices</h3><span>{devices.length} total</span></div>
-        <p className="user-empty-state">Review devices registered on this computer. Use the pairing wizard below to add another computer; each side must approve its pending device.</p>
-        {loading ? <p className="user-empty-state">Loading devices…</p> : devices.length === 0 ? (
-          <p className="user-empty-state">No paired or registered devices.</p>
-        ) : (
-          <div className="user-table-wrap"><table className="user-table"><thead><tr><th>Device</th><th>Trust</th><th>Sync state</th><th>Last authenticated</th><th>Actions</th></tr></thead><tbody>
-            {devices.map((device) => <tr key={device.deviceId}>
-              <td><strong>{device.deviceName || 'Unnamed device'}</strong>{device.isLocalDevice === 1 && <span className="user-status-active"> This computer</span>}<small style={{ display: 'block', opacity: 0.7 }}>{device.deviceId}</small>{device.keyFingerprint && <small className="device-key-fingerprint">Key fingerprint: {device.keyFingerprint}</small>}</td>
-              <td><span className={device.deviceStatus === 'active' ? 'user-status-active' : 'user-status-disabled'}>{device.deviceStatus.replaceAll('_', ' ')}{device.credentialStatus ? ` · ${device.credentialStatus} key` : ''}</span></td>
-              <td>{device.syncStatus?.replaceAll('_', ' ') ?? 'Not synced'}</td>
-              <td>{device.lastAuthenticatedAt ? new Date(device.lastAuthenticatedAt).toLocaleString() : device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : '—'}</td>
-              <td><div className="user-row-actions">
-                {device.deviceStatus === 'pending_approval' && device.credentialStatus === 'pending' && device.credentialId && <button onClick={() => void approveDevice(device)} disabled={busy}>Approve</button>}
-                {device.isLocalDevice !== 1 && device.deviceStatus !== 'revoked' && <button onClick={() => void revokeRegisteredDevice(device)} disabled={busy}>Revoke</button>}
-              </div></td>
-            </tr>)}
-          </tbody></table></div>
-        )}
-      </section>
-      <DevicePairingPanel onRefresh={loadManagementData} />
-      <LanKeyExchangePanel />
+
       {resetId !== null && <div className="user-modal-backdrop"><form className="user-reset-modal" onSubmit={(event) => void resetPassword(event)}><h3>Reset account password</h3><p>Set a new password for {users.find((user) => user.id === resetId)?.username ?? 'this account'}.</p><label>New password<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={6} maxLength={128} required autoFocus /></label><div><button type="button" onClick={() => setResetId(null)} disabled={busy}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>Save password</button></div></form></div>}
     </div>
   )
