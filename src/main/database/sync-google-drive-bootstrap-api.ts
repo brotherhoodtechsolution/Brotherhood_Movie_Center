@@ -234,7 +234,6 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
     }
   }
   let sessionUrl: URL
-  try {
     const startUrl = new URL(DRIVE_UPLOAD_API + '/files')
     startUrl.searchParams.set('uploadType', 'resumable')
     startUrl.searchParams.set('fields', 'id,name,mimeType,size,appProperties,createdTime')
