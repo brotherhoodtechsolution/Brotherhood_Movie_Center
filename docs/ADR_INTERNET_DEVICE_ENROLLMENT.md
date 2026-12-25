@@ -1,98 +1,98 @@
-# ADR: Internet-only automatic device enrollment and synchronization
+# ADR: Google-account-only automatic enrollment and synchronization
 
-Status: design decision for implementation on `feature/internet-only-automatic-sync`
-Scope: future protocol; this ADR does not change runtime behavior.
+Status: revised product decision for `feature/internet-only-automatic-sync`
 
 ## Decision
 
-Use Google Drive as the sole synchronization relay. Remove LAN transport from the target product experience. Replace manual QR/fingerprint pairing with a one-time owner authorization for each new computer. After authorization, discovery, bootstrap (only when safe), journal exchange, acknowledgements, and retry are automatic.
+Use Google Drive as the only synchronization transport and the authenticated Google account as the sole device-enrollment authority. A computer that connects to the same verified Google account and can access the app's dedicated workspace joins automatically. There is no QR code, fingerprint comparison, peer selection, or owner approval for each new computer.
 
-Google Drive is a transport and rendezvous service, not the trust authority and not the live database.
+Google Drive is a relay and recovery store, not the live database. Each computer keeps its own local SQLite database.
 
-## Enrollment UX
+## Required user flow
 
-1. On a new computer, the user signs into the configured Google account and selects the same synchronization folder.
-2. The new computer creates a pending enrollment request containing a random device ID, app/protocol version, public signing key, public key-agreement key, creation time, and nonce. It signs the request with its device signing key.
-3. The already trusted owner computer discovers the request automatically and shows a single clear **Authorize this computer** action, including the computer's human-readable name and request time.
-4. The owner authorizes once. It publishes a signed authorization record bound to the exact request digest, folder identity, device ID, key fingerprints, and expiry.
-5. The new computer verifies the owner's signature and exact request binding. It then becomes enrolled. No QR code, manual fingerprint comparison, or repeated approval is required.
-6. Revocation is a single owner action and is distributed as a signed, monotonic revocation record.
+1. First computer connects Google Drive using the intended Google account. The app creates one app-owned workspace and initializes its metadata.
+2. A new computer connects using that same Google account. The app verifies the stable Google account subject/ID, discovers the existing workspace, and automatically restores the newest valid snapshot if its local business database is genuinely empty.
+3. Once initialized, both computers automatically exchange journal changes whenever internet is available.
+4. Offline changes stay in the durable local outbox and retry automatically after reconnection.
+5. The UI exposes only Google Drive connection and sync status, last successful sync, and actionable errors—not peer pairing or source/receiver workflows.
 
-Folder write access alone must never authorize a device. A malicious or accidentally shared folder member must not be able to enroll themselves merely by writing a file.
+## Account identity and trust
 
-## Cryptographic protocol
+- Obtain the Google account identity from a trusted Google-authenticated endpoint/token claim and validate issuer, audience, expiry, and signature as applicable. Never trust an email or account ID passed from the renderer.
+- Use Google's stable account subject/ID as the account identity. Email/display name may change and is for display only.
+- Bind the workspace metadata and all cloud records to that account subject and a stable workspace ID.
+- A different Google account must not be able to discover, join, read, or write the workspace merely by guessing its folder ID.
+- Do not treat a Drive filename, folder ID supplied by the renderer, or arbitrary file contents as proof of account ownership.
+- Make clear in product copy that anyone who can authenticate as the same Google account can add a computer and access the business sync data. Recommend Google two-step verification. Google account security is now the trust boundary.
+- Do not add a separate per-device approval screen; it would contradict the agreed simple user experience.
 
-- Retain Ed25519 for device signatures, with public-key fingerprints as cross-device key identities. Database credential UUIDs remain local implementation identifiers and must never be compared across devices.
-- Add a separately generated X25519 key-agreement key per device. Do not reuse Ed25519 private keys for key agreement.
-- Keep private signing and key-agreement keys encrypted by OS-backed secure storage. Fail closed if protected storage is unavailable.
-- Use an audited, standard HKDF-SHA-256 construction over X25519 shared secrets. Bind derived keys to protocol version, folder ID, both device IDs, both public-key fingerprints, and the enrollment authorization digest.
-- Use authenticated encryption (AES-256-GCM or ChaCha20-Poly1305) with unique nonces and authenticated context for every control/data envelope.
-- Sign canonical, versioned message bytes. Reject unknown versions, duplicate JSON keys, malformed encodings, oversized messages, stale timestamps, nonce reuse, replayed sequence numbers, and mismatched context.
-- Never store plaintext shared secrets, raw private keys, OAuth refresh tokens, or unencrypted session URLs in SQLite or Drive.
-- Never use a Google OAuth token as an encryption key or embed a shared master secret in the installer.
+## Encryption and honest security claims
 
-## Google Drive records
+- OAuth access/refresh tokens authorize API access; they are not encryption keys.
+- Protect local OAuth refresh tokens and private device keys with OS-backed secure storage.
+- Never embed a shared plaintext master key in the installer.
+- Use HTTPS for Google API calls and authenticated integrity-checked envelopes for data transfer.
+- The requirement "same Google account only, with no additional secret or approval" makes the Google account the recovery authority. OAuth does not expose an encryption secret to derive end-to-end encryption keys on a new computer. If encryption against Google or other holders of the account is required, a separate recovery secret or trusted key-recovery service is necessary. Do not claim end-to-end encryption without one.
+- Keep protocol versioning, signatures, anti-replay, bounds, and integrity validation. Any account-wide shared encryption key design must be separately threat-modeled before implementation.
 
-Use a dedicated app-owned folder and deterministic, bounded record names. Each record has a protocol version, type, sender device ID, recipient or audience, monotonic sequence, creation/expiry time, content digest, and signature. Validate all metadata and content after download; Drive filenames and metadata are not trusted.
+## Workspace and cloud record model
 
-Suggested record classes:
-- enrollment request
-- owner authorization
-- device revocation
-- encrypted key-establishment confirmation
-- bootstrap manifest/chunks
-- signed journal change package
-- acknowledgement and conflict/control message
+Create one deterministic app-owned workspace for each verified Google account subject. Use an ownership marker containing protocol version, account subject binding, workspace ID, creation time, and integrity metadata. Treat every downloaded object as untrusted until validated.
 
-Use immutable message IDs and digest-based idempotency. Do not treat Drive listing order as event order. Use signed monotonic per-device sequence numbers and a persisted replay ledger.
+Use bounded, versioned records for:
+- workspace metadata and latest snapshot manifest
+- snapshot chunks
+- journal change packages
+- acknowledgements and per-device cursors
+- conflict and recovery records
 
-## Automatic bootstrap safety
+Use immutable message IDs, digests, monotonic sequence numbers, and idempotent application. Do not rely on Drive listing order.
 
-- Automatically bootstrap only a newly authorized receiver whose business database and sync event history are genuinely empty.
-- Never overwrite or merge a snapshot into a non-empty receiver automatically.
-- Never allow an empty receiver to replace a populated source.
-- Require exactly one eligible source. If multiple sources exist, pause and ask the owner to choose; never guess.
-- Verify encrypted package digest, authenticated encryption, snapshot schema/version, source identity, authorization, and sequence baseline before committing the import transaction.
-- Keep imported data in a reviewable pending state until integrity checks pass. The user should not need to approve every routine synchronization change.
-- Preserve existing business data, journal, pending outbox, device identities, and backups during app upgrades.
+## Automatic restore rules
 
-## Automatic ongoing sync
+- Automatically restore only when the local business database and sync history are genuinely empty.
+- A database file's existence alone does not mean it contains business data; inspect the relevant business tables and sync state.
+- Never overwrite or automatically merge a full snapshot into a non-empty database.
+- Never allow an empty or stale computer to replace a populated/newer cloud workspace.
+- If no workspace exists, initialize one only when the account has no existing workspace marker. If multiple or inconsistent workspaces are found, stop and explain; do not guess.
+- Select the newest valid snapshot using signed sequence/version metadata, not file modified time.
+- Verify account/workspace binding, package digest, authenticated encryption/integrity, schema version, and sequence baseline before transactional import.
+- Make restore crash-safe and idempotent.
 
-- Each device writes local changes to the existing durable sync journal/outbox.
-- A background worker discovers authorized peers and exchanges encrypted, signed change packages through Drive.
-- Use bounded exponential backoff with jitter for transient network/provider failures. Resume after app restart and internet reconnection.
-- Acknowledge only after the receiver has durably committed the event. Retries must be idempotent.
-- Preserve per-device ordering and sequence continuity. Detect gaps and request missing ranges.
-- Conflicts are explicit and visible; never silently discard or overwrite a user's change.
-- Do not depend on a continuously running Main PC. Every authorized peer can relay its own changes while online.
+## Ongoing automatic synchronization
 
-## Migration and compatibility
+- Append local edits to the existing durable journal/outbox.
+- Discover account workspace state automatically at startup and on a bounded polling interval.
+- Exchange journal changes in both directions, with bounded payload sizes and per-device cursors.
+- Use exponential backoff with jitter for transient failures; resume after restart and internet reconnection.
+- Acknowledge only after durable local commit. Repeated delivery must not duplicate business records.
+- Detect missing sequence ranges and recover them; do not silently skip.
+- Preserve conflicting edits and present a clear recovery action. Never silently discard or overwrite.
+- Every computer can publish its own changes; no permanent central host is required.
 
-- Implement with additive SQLite migrations and versioned Drive records.
-- Preserve current data, device identities, credentials, journal, pending exports/imports, and recovery metadata.
-- Do not automatically delete legacy pairing/LAN records or rotate identities during upgrade.
-- Keep legacy transport disabled only after the new Drive protocol is proven and a compatibility migration exists. Retire old LAN and pairing code in a later, separately tested change.
-- Existing installations should migrate without re-entering business data.
+## Upgrade and compatibility
 
-## Implementation sequence and gates
+- Use additive migrations only. Preserve business records, device identities, credentials, sync journals, pending transfers, and backup files.
+- Do not reset existing identities or delete old pairing/LAN records during upgrade.
+- Keep old protocol paths available for recovery until account-based sync is proven.
+- Remove old pairing/LAN UI and runtime in a later, separately tested change after two-computer acceptance.
 
-1. Define canonical signed record schemas and strict parsers; add adversarial unit tests.
-2. Add X25519 identity storage using OS secure storage and recovery-safe additive migrations.
-3. Implement owner-signed one-time authorization, expiry, replay prevention, and revocation.
-4. Implement Drive registry discovery and encrypted control-message delivery.
-5. Implement safe empty-receiver bootstrap and crash/retry recovery.
-6. Connect automatic journal delivery, acknowledgements, backoff, and conflict reporting.
-7. Replace the pairing/LAN UI with Google Drive connection, pending authorization, enrolled devices, and automatic sync status.
-8. Retire legacy pairing/LAN paths only after compatibility and real-device acceptance tests.
+## Implementation order
 
-## Required tests before release
+1. Inspect current Google OAuth scopes, token validation, Drive file permissions, and folder discovery.
+2. Add trusted stable account-subject retrieval and account/workspace binding.
+3. Add automatic workspace discovery and safe empty-database restore.
+4. Add account-wide journal discovery/delivery, acknowledgements, retry, and conflict handling.
+5. Simplify UI to connect once and show automatic status.
+6. Retire legacy peer/LAN workflows only after tests and migration gates pass.
 
-- Two independently initialized databases with independently generated local credential UUIDs but matching public-key fingerprints.
-- Forged request, forged owner authorization, wrong folder ID, substituted public key, expired request, replay, duplicate, revoked device, stale sequence, tampered ciphertext, and malformed/oversized record.
-- Unauthorized Drive folder writer cannot enroll a device.
-- Empty receiver bootstrap succeeds once; repeated delivery is idempotent; non-empty receiver refuses bootstrap.
-- Offline edits resume after reconnect; duplicate delivery does not duplicate business records; acknowledgements follow durable commit.
-- Restart recovery during upload, download, import, and acknowledgement.
-- Upgrade test preserves real existing business records and pending outbox.
-- Windows packaged build and real Main PC ↔ clean Sandbox tests in both directions, including offline/reconnect.
-- No merge or release until all gates pass.
+## Acceptance tests
+
+- Same account on a new computer automatically discovers and restores the workspace without approval or peer selection.
+- Different account is denied even if it knows a folder ID or file name.
+- Changing the Google account on a populated computer does not overwrite or merge data silently.
+- Empty receiver restores the latest snapshot; repeated restore is idempotent.
+- Non-empty receiver never receives a destructive bootstrap.
+- Concurrent edits, duplicate delivery, offline/reconnect, restart recovery, sequence gaps, and conflicts are handled safely.
+- Existing installation upgrades preserve real business records and pending outbox changes.
+- Real Main PC ↔ clean Sandbox tests pass before release.
