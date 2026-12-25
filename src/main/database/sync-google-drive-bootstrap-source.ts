@@ -51,6 +51,15 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
   tombstones: number
 } }> {
   const sourceDeviceId = localDeviceId(input.db)
+  const sourceCredentials = input.db.prepare(`
+    SELECT credential_id FROM device_credentials
+    WHERE device_id = ? AND status = 'active'
+    ORDER BY activated_at DESC, credential_id DESC
+  `).all(sourceDeviceId) as { credential_id: string }[]
+  if (sourceCredentials.length !== 1) {
+    throw new Error('The source signing credential is missing or ambiguous; recovery review is required.')
+  }
+  const sourceCredentialId = sourceCredentials[0].credential_id
   if (!UUID.test(input.recipientDeviceId) || input.recipientDeviceId === sourceDeviceId) {
     throw new Error('Bootstrap recipient identity is invalid.')
   }
@@ -126,6 +135,7 @@ export async function createAndUploadGoogleDriveBootstrapPackage(input: {
       snapshotId: snapshot.snapshotId,
       sourceDeviceId,
       recipientDeviceId: input.recipientDeviceId,
+      sourceCredentialId,
       recipientCredentialId: recipientCredential.credential_id,
       sourceLastSequence: snapshot.sourceLastSequence,
       snapshotContentSha256: snapshot.contentSha256,
