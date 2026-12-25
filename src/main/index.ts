@@ -210,10 +210,8 @@ app.whenReady().then(async () => {
       syncStorageDirectory
     )
     console.log('Local device signing identity is ready:', signingIdentity.keyFingerprint)
-
-
   } catch (error) {
-    console.error('Device sync identity or LAN TLS trust anchor unavailable; synchronization remains disabled:', error)
+    console.error('Device sync identity unavailable; automatic synchronization remains disabled:', error)
   }
 
   void runAutomaticBackup().catch((error) => {
@@ -231,7 +229,6 @@ app.whenReady().then(async () => {
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
     safeStorage,
-    storageDirectory: syncStorageDirectory,
     onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
   })
   activeGoogleDriveSyncScheduler.start()
