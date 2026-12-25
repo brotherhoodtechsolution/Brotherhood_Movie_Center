@@ -60,7 +60,9 @@ import {
   ensureLocalDeviceSigningKey,
   type SecureStorageAdapter
 } from '../src/main/database/sync-device-key-storage.ts'
-import { recordSyncBootstrapExportManifest, markSyncBootstrapExportUploaded } from '../src/main/database/sync-bootstrap-review-ledger.ts'
+import { storeBootstrapPairingSecret } from '../src/main/database/sync-bootstrap-pairing-secret.ts'
+import { createAndUploadGoogleDriveBootstrapPackage } from '../src/main/database/sync-google-drive-bootstrap-source.ts'
+import { importNextGoogleDriveBootstrapPackage } from '../src/main/database/sync-google-drive-bootstrap-receiver.ts'
 import {
   advanceGoogleDriveBootstrapReceiverFinalization,
   advanceGoogleDriveBootstrapSourceFinalization,
@@ -69,13 +71,9 @@ import {
 
 const sourceDeviceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const recipientDeviceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-const snapshotId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+let snapshotId = ''
 const folderId = 'folder_123456789'
 const sourceLastSequence = 17
-const snapshotContentSha256 = '1'.repeat(64)
-const encryptedPackageSha256 = '2'.repeat(64)
-const transferSha256 = '4'.repeat(64)
-const imported = { businessDays: 2, transactions: 7, expenses: 3, payments: 4, tombstones: 1 }
 const refreshToken = 'refresh_token_value_long_enough_for_google_oauth'
 const accessToken = 'new_google_access_token_value_long_enough'
 
@@ -119,6 +117,7 @@ function createDriveTransport(): typeof fetch {
     bytes: Buffer
   }>()
   let nextId = 1
+  const sessions = new Map<string, { metadata: Record<string, unknown>; bytes: Buffer; total: number }>()
 
   return async (input, init) => {
     const url = new URL(String(input))
@@ -150,6 +149,41 @@ function createDriveTransport(): typeof fetch {
       return new Response(JSON.stringify({ files: matches }), {
         status: 200, headers: { 'content-type': 'application/json' }
       })
+    }
+
+    if (url.hostname === 'www.googleapis.com' && url.pathname === '/upload/drive/v3/files' && method === 'POST' && url.searchParams.get('uploadType') === 'resumable') {
+      const metadata = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const sessionId = 'session_' + String(nextId++).padStart(8, '0')
+      const total = Number(new Headers(init?.headers).get('x-upload-content-length'))
+      sessions.set(sessionId, { metadata, bytes: Buffer.alloc(0), total })
+      return new Response(null, { status: 200, headers: { location: 'https://www.googleapis.com/upload/' + sessionId } })
+    }
+
+    const sessionMatch = /^\\/upload\\/(session_[A-Za-z0-9_-]+)$/.exec(url.pathname)
+    if (url.hostname === 'www.googleapis.com' && sessionMatch && method === 'PUT') {
+      const session = sessions.get(sessionMatch[1])
+      if (!session) return new Response('expired', { status: 410 })
+      const range = new Headers(init?.headers).get('content-range') ?? ''
+      if (range.startsWith('bytes */')) {
+        return new Response(null, { status: 308, headers: session.bytes.length ? { range: 'bytes=0-' + (session.bytes.length - 1) } : {} })
+      }
+      const match = /^bytes (\\d+)-(\\d+)\\/(\\d+)$/.exec(range)
+      assert.ok(match, 'resumable upload must include a valid content range')
+      const start = Number(match[1]), end = Number(match[2]), total = Number(match[3])
+      assert.equal(start, session.bytes.length)
+      assert.equal(total, session.total)
+      const chunk = Buffer.from(init?.body as Uint8Array)
+      assert.equal(chunk.length, end - start + 1)
+      session.bytes = Buffer.concat([session.bytes, chunk])
+      if (session.bytes.length < session.total) {
+        return new Response(null, { status: 308, headers: { range: 'bytes=0-' + (session.bytes.length - 1) } })
+      }
+      assert.equal(session.bytes.length, session.total)
+      const id = 'drivefile_' + String(nextId++).padStart(8, '0')
+      const properties = session.metadata.appProperties as Record<string, string>
+      const storedMetadata = { ...session.metadata, id, size: String(session.bytes.length), createdTime: '2026-12-25T10:00:00.000Z', appProperties: properties }
+      files.set(id, { metadata: storedMetadata, bytes: Buffer.from(session.bytes) })
+      return new Response(JSON.stringify(storedMetadata), { status: 200, headers: { 'content-type': 'application/json' } })
     }
 
     if (url.hostname === 'www.googleapis.com' && url.pathname === '/upload/drive/v3/files' && method === 'POST') {
@@ -224,43 +258,40 @@ test('two migrated devices complete the signed Google Drive bootstrap handshake 
 
     sourceDb.prepare("INSERT OR IGNORE INTO sync_state(device_id, sync_status) VALUES (?, 'idle')")
       .run(recipientDeviceId)
-    recipientDb.prepare("INSERT OR IGNORE INTO sync_state(device_id, sync_status) VALUES (?, 'bootstrap_review_required')")
+    recipientDb.prepare("INSERT OR IGNORE INTO sync_state(device_id, sync_status) VALUES (?, 'idle')")
       .run(sourceDeviceId)
     sourceDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
       .run('idle', sourceDeviceId, recipientDeviceId)
     recipientDb.prepare('UPDATE sync_state SET sync_status = ? WHERE device_id IN (?, ?)')
-      .run('bootstrap_review_required', recipientDeviceId, sourceDeviceId)
+      .run('idle', recipientDeviceId, sourceDeviceId)
     sourceDb.prepare('UPDATE sync_device_counters SET next_sequence = ? WHERE device_id = ?')
       .run(sourceLastSequence, sourceDeviceId)
 
-    recordSyncBootstrapExportManifest(sourceDb, {
-      snapshotId,
-      sourceDeviceId,
-      recipientDeviceId,
-      sourceLastSequence,
-      snapshotContentSha256,
-      encryptedPackageSha256,
-      recipientCredentialId: recipientIdentity.credentialId,
-      transferSha256,
-      imported
-    })
-    markSyncBootstrapExportUploaded(sourceDb, snapshotId, transferSha256)
-
-    recipientDb.prepare(`
-      INSERT INTO sync_bootstrap_imports(
-        snapshot_id, source_device_id, source_last_sequence, content_sha256,
-        imported_business_days, imported_transactions, imported_expenses,
-        imported_payments, imported_tombstones, recipient_device_id,
-        encrypted_package_sha256, transfer_sha256, recipient_credential_id,
-        source_credential_id, review_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-    `).run(
-      snapshotId, sourceDeviceId, sourceLastSequence, snapshotContentSha256,
-      imported.businessDays, imported.transactions, imported.expenses,
-      imported.payments, imported.tombstones, recipientDeviceId,
-      encryptedPackageSha256, transferSha256, recipientIdentity.credentialId,
-      sourceIdentity.credentialId
+    const pairingSecret = Buffer.alloc(32, 42)
+    await storeBootstrapPairingSecret(
+      sourceDb, safeStorage, recipientDeviceId, recipientIdentity.keyFingerprint, pairingSecret, 'win32'
     )
+    await storeBootstrapPairingSecret(
+      recipientDb, safeStorage, sourceDeviceId, sourceIdentity.keyFingerprint, pairingSecret, 'win32'
+    )
+    pairingSecret.fill(0)
+
+    const uploaded = await createAndUploadGoogleDriveBootstrapPackage(sourceInput)
+    snapshotId = uploaded.snapshotId
+    assert.equal(uploaded.file.recipientDeviceId, recipientDeviceId)
+    assert.equal(uploaded.file.sourceDeviceId, sourceDeviceId)
+    assert.equal(uploaded.file.sourceLastSequence, sourceLastSequence)
+    assert.equal(getPeerReadiness(sourceDb, recipientDeviceId), 'pending')
+
+    const importedSnapshot = await importNextGoogleDriveBootstrapPackage(receiverInput)
+    assert.ok(importedSnapshot)
+    assert.equal(importedSnapshot.snapshotId, snapshotId)
+    assert.equal(importedSnapshot.businessDays, 0)
+    assert.equal(importedSnapshot.transactions, 0)
+    assert.equal(getPeerReadiness(recipientDb, sourceDeviceId), 'pending')
+    assert.equal((recipientDb.prepare(
+      'SELECT review_status FROM sync_bootstrap_imports WHERE snapshot_id = ?'
+    ).get(snapshotId) as { review_status: string }).review_status, 'pending')
 
     const base = {
       safeStorage,
