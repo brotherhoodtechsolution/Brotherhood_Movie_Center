@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto'
 import Database from 'better-sqlite3'
 import test from 'node:test'
 import {
@@ -64,7 +64,7 @@ function unsignedMessage(
 
 function signMessage(
   payload: Omit<SyncBootstrapFinalizationMessage, 'signature'>,
-  privateKey: ReturnType<typeof generateKeyPairSync>['privateKey']
+  privateKey: KeyObject
 ): SyncBootstrapFinalizationMessage {
   const canonical = Buffer.from(JSON.stringify({
     protocolVersion: 1,
