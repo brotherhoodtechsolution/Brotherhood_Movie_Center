@@ -97,7 +97,6 @@ test('automatic account workspace scheduler publishes queued changes and receive
     const scheduler = createGoogleDriveSyncScheduler({
       db,
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
-      storageDirectory: '/test-only',
       onError: error => errors.push(error),
       getAutomaticAccessToken: async () => 'fresh_google_access_token_for_test',
       publishCloudChange: async input => {
