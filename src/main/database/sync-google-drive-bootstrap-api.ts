@@ -233,7 +233,6 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
       contentSha256: digest
     }
   }
-  let sessionUrl: URL
     const startUrl = new URL(DRIVE_UPLOAD_API + '/files')
     startUrl.searchParams.set('uploadType', 'resumable')
     startUrl.searchParams.set('fields', 'id,name,mimeType,size,appProperties,createdTime')
@@ -251,7 +250,7 @@ export async function uploadGoogleDriveBootstrapPackage(input: {
     if (!start.ok) await checkResponse(start, 'resumable session creation')
     const location = start.headers.get('location')
     if (!location) throw new Error('Google Drive did not return a resumable upload session.')
-    sessionUrl = validateSessionUrl(location)
+    const sessionUrl = validateSessionUrl(location)
 
     let offset = 0
     let completed: GoogleDriveBootstrapFile | null = null
