@@ -76,7 +76,7 @@ export function createGoogleDriveOAuthRequest(
     response_type: 'code',
     scope: GOOGLE_DRIVE_OAUTH_SCOPE,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: 'consent select_account',
     ...(options.picker === false ? {} : {
       trigger_onepick: 'true',
       allow_folder_selection: 'true'
