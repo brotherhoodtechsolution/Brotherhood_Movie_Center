@@ -1159,7 +1159,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       </div>
       <div className="documents-setting-info">
         <span>Background sync status</span>
-        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
       </div>
       <div className="documents-setting-info">
         <span>Last successful sync</span>
