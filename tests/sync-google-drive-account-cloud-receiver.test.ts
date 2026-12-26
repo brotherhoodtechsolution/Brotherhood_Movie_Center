@@ -379,10 +379,10 @@ test('uses the durable Drive change feed and applies out-of-order changes across
         const url = new URL(String(input))
         if (url.pathname.endsWith('/changes')) {
           if (url.searchParams.get('pageToken') === 'saved-feed-token') {
-            return driveResponse({ changes: [{ fileId: references[0].fileId, removed: false, file: references[0] }], nextPageToken: 'feed-page-two' })
+            return driveResponse({ changes: [{ fileId: references[0].id, removed: false, file: references[0] }], nextPageToken: 'feed-page-two' })
           }
           assert.equal(url.searchParams.get('pageToken'), 'feed-page-two')
-          return driveResponse({ changes: [{ fileId: references[1].fileId, removed: false, file: references[1] }], newStartPageToken: 'advanced-feed-token' })
+          return driveResponse({ changes: [{ fileId: references[1].id, removed: false, file: references[1] }], newStartPageToken: 'advanced-feed-token' })
         }
         assert.notEqual(url.pathname, '/drive/v3/files', 'incremental sync must not rescan the full journal')
         const id = url.pathname.split('/').at(-1)
@@ -420,7 +420,7 @@ test('does not advance the Drive feed cursor when a page contains a sequence gap
       fetcher: async (input) => {
         const url = new URL(String(input))
         if (url.pathname.endsWith('/changes')) return driveResponse({
-          changes: [{ fileId: reference.fileId, removed: false, file: reference }],
+          changes: [{ fileId: reference.id, removed: false, file: reference }],
           newStartPageToken: 'unsafe-advanced-token'
         })
         return driveResponse(change)
@@ -446,7 +446,7 @@ test('keeps the old Drive feed cursor when downloading a page change fails', asy
       fetcher: async (input) => {
         const url = new URL(String(input))
         if (url.pathname.endsWith('/changes')) return driveResponse({
-          changes: [{ fileId: reference.fileId, removed: false, file: reference }],
+          changes: [{ fileId: reference.id, removed: false, file: reference }],
           newStartPageToken: 'must-not-be-saved'
         })
         throw new Error('simulated interrupted download')
