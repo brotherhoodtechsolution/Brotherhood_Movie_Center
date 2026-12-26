@@ -139,10 +139,7 @@ export function runGoogleDriveAccountSync(input: {
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
-      if (!input.dependencies?.receiveChanges || input.dependencies?.reconcileDeviceRegistry) {
-        if (!input.storageDirectory) {
-          throw new Error('Secure device-key storage is not configured. Automatic sync is paused until this computer can publish its own signed credential.')
-        }
+      if (input.storageDirectory) {
         const localRegistration = buildGoogleDriveAccountDeviceRegistration({
           db: input.db,
           workspaceId: input.workspaceId
