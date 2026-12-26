@@ -75,7 +75,20 @@ test('rejects pending incoming changes and unresolved conflicts', () => {
     assert.throws(() => createAccountCloudCheckpointV2({ db, workspaceId }), /unapplied incoming/)
     db.prepare("DELETE FROM sync_inbox")
     db.prepare("INSERT INTO sync_conflict_records(id, origin_device_id, change_id, entity_type, entity_sync_id, operation, local_version, incoming_version, local_payload, incoming_payload, reason, resolution_status) VALUES ('conflict-1', ?, 'change-2', 'transaction', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'UPDATE', 1, 2, '{}', '{}', 'version_mismatch', 'pending')").run(remoteId)
-    assert.throws(() => createAccountCloudCheckpointV2({ db, workspaceId }), /unresolved synchronization conflicts/)
+    assert.throws(() => createAccountCloudCheckpointV2({ db, workspaceId }), /unresolved synchronization conflict/)
+  } finally { db.close() }
+})
+
+test('rejects a source baseline that disagrees with the snapshot sequence', () => {
+  const db = fixture()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({ db, workspaceId })
+    checkpoint.originBaselines[0].highestContiguousSequence -= 1
+    checkpoint.contentSha256 = '0'.repeat(64)
+    assert.throws(
+      () => assertValidAccountCloudCheckpointV2(checkpoint),
+      /source baseline does not match/
+    )
   } finally { db.close() }
 })
 
