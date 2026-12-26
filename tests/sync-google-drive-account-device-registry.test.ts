@@ -29,7 +29,15 @@ function canonical(value: unknown): string {
   }
   throw new Error('unsupported test value')
 }
-function eventReference(event: GoogleDriveAccountDeviceRegistryEvent) {
+function eventReference(event: GoogleDriveAccountDeviceRegistryEvent): {
+  fileId: string
+  workspaceId: string
+  eventId: string
+  deviceId: string
+  registrationGeneration: number
+  eventType: GoogleDriveAccountDeviceRegistryEvent['eventType']
+  digest: string
+} {
   return {
     fileId: 'drive_event_file_' + event.deviceId.slice(0, 8) + '0000',
     workspaceId: event.workspaceId, eventId: event.eventId, deviceId: event.deviceId,
@@ -37,7 +45,13 @@ function eventReference(event: GoogleDriveAccountDeviceRegistryEvent) {
     digest: createHash('sha256').update(canonical(event), 'utf8').digest('hex')
   }
 }
-function reference(deviceId: string, fileId: string) {
+function reference(deviceId: string, fileId: string): {
+  fileId: string
+  workspaceId: string
+  deviceId: string
+  registrationGeneration: number
+  digest: string
+} {
   return { fileId, workspaceId, deviceId, registrationGeneration: 1, digest: 'a'.repeat(64) }
 }
 function fixture(): Database.Database {
@@ -64,7 +78,12 @@ function fixture(): Database.Database {
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   return db
 }
-function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]) {
+function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
+  list: () => Promise<ReturnType<typeof reference>[]>
+  download: (input: { reference: ReturnType<typeof reference> }) => Promise<GoogleDriveAccountDeviceRegistration>
+  listEvents: () => Promise<ReturnType<typeof eventReference>[]>
+  downloadEvent: (input: { reference: ReturnType<typeof eventReference> }) => Promise<GoogleDriveAccountDeviceRegistryEvent>
+} {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
   const events = registrations.map(item => buildGoogleDriveAccountDeviceRegisteredEvent({ registration: item }))
   const eventRefs = events.map(eventReference)
