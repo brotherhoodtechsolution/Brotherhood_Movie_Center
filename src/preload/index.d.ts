@@ -11,7 +11,7 @@ interface BrotherHoodAPI {
   login: (data: { username: string; password: string }) => Promise<{ success: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } }>
   logout: () => Promise<{ success: boolean }>
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
-  getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean; accountConnected: boolean; automaticWorkspaceConfigured: boolean; automaticSyncReady: boolean; workspaceId: string | null; syncState: string; lastSuccessfulSyncAt: string | null; lastSyncError: string | null; lastPublishedCount: number; lastReceivedCount: number; conflictCount: number; waitingForSequence: number; pendingReceiveCount: number; pendingConflictCount: number; pendingConflicts: { id: string; entityType: string; operation: 'INSERT' | 'UPDATE' | 'DELETE'; localVersion: number | null; incomingVersion: number; reason: string; detectedAt: string }[] }>
+  getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean; accountConnected: boolean; automaticWorkspaceConfigured: boolean; automaticSyncReady: boolean; workspaceId: string | null; syncState: string; lastSuccessfulSyncAt: string | null; lastSyncError: string | null; lastPublishedCount: number; lastReceivedCount: number; conflictCount: number; waitingForSequence: number; pendingReceiveCount: number; pendingPublishCount: number; pendingConflictCount: number; pendingConflicts: { id: string; entityType: string; operation: 'INSERT' | 'UPDATE' | 'DELETE'; localVersion: number | null; incomingVersion: number; reason: string; detectedAt: string }[] }>
   connectGoogleDriveAutomaticSync: () => Promise<{
     success: true; connected: true; workspaceId: string;
     initialSync:
@@ -22,7 +22,7 @@ interface BrotherHoodAPI {
   }>
   disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
   runGoogleDriveSync: () => Promise<{
-    mode: 'automatic'; publishedCount: number; receivedCount: number; pendingReceiveCount: number;
+    mode: 'automatic'; publishedCount: number; receivedCount: number; pendingReceiveCount: number; pendingPublishCount: number;
     conflictCount: number; waitingForSequence: number
   }>
   getOrders: () => Promise<{ id: number; customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string; status: 'pending' | 'accepted' | 'cancelled'; createdByName: string; createdAt: string; acceptedByName: string | null; acceptedAt: string | null }[]>
