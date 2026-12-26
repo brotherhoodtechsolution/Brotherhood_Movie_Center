@@ -65,7 +65,8 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
     assert.strictEqual(scheduledResult, manualResult)
     assert.deepEqual(scheduledResult, {
       mode: 'automatic', publishedCount: 0, receivedCount: 2,
-      conflictCount: 0, waitingForSequence: 0, acknowledgementCount: 0
+      conflictCount: 0, waitingForSequence: 0, acknowledgementCount: 0,
+      verifiedAcknowledgementCount: 0
     })
     assert.equal(publishCalls, 1)
     assert.equal(receiveCalls, 1)
@@ -278,12 +279,30 @@ test('publishes acknowledgements after receive processing and reports their coun
           assert.deepEqual(value, acknowledgement)
           order.push('publish')
           return { fileId: 'drive_ack_file_123456789', digest: 'a'.repeat(64) }
+        },
+        reconcileDeviceRegistry: async () => ({
+          registrations: [],
+          registeredDeviceIds: new Set([localId, acknowledgement.originDeviceId])
+        }),
+        verifyAcknowledgements: async ({ registeredDeviceIds }) => {
+          assert.ok(registeredDeviceIds.has(localId))
+          order.push('verify')
+          return [{
+            acknowledgingDeviceId: acknowledgement.originDeviceId,
+            originDeviceId: localId,
+            highestContiguousSequence: 3,
+            fileId: 'drive_ack_file_123456789',
+            digest: 'a'.repeat(64)
+          }]
         }
       }
     })
-    assert.deepEqual(order, ['receive', 'build', 'publish'])
+    assert.deepEqual(order, ['receive', 'build', 'publish', 'verify'])
     assert.equal(result.acknowledgementCount, 1)
+    assert.equal(result.verifiedAcknowledgementCount, 1)
     const saved = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_acknowledgement_count'").get() as { setting_value: string }
     assert.equal(saved.setting_value, '1')
+    const verified = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_verified_acknowledgement_count'").get() as { setting_value: string }
+    assert.equal(verified.setting_value, '1')
   } finally { db.close() }
 })
