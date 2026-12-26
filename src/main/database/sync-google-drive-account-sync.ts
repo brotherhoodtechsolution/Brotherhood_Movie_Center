@@ -86,6 +86,30 @@ function isLikelyNetworkUnavailable(error: unknown): boolean {
     /failed to fetch|network request failed|internet disconnected|temporarily unavailable|retry later|http (?:429|5\d\d)|ENETUNREACH|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)
 }
 
+/**
+ * A bounded outbox batch may leave valid local changes waiting for the next
+ * poll. That is normal progress, not a checkpoint failure: never capture a
+ * snapshot until every queued local event after the prior baseline is
+ * published, but also do not turn an ordinary backlog into an error state.
+ */
+function hasUnpublishedLocalCloudChanges(db: Database.Database, workspaceId: string): boolean {
+  const local = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!local?.setting_value) throw new Error('Local synchronization device identity is unavailable.')
+  return Boolean(db.prepare(`
+    SELECT 1 AS present
+    FROM sync_queue AS queue
+    LEFT JOIN sync_cloud_publications AS publication
+      ON publication.change_id = queue.id
+    LEFT JOIN sync_cloud_snapshot_source_baselines AS baseline
+      ON baseline.workspace_id = ? AND baseline.origin_device_id = queue.device_id
+    WHERE queue.device_id = ? AND publication.change_id IS NULL
+      AND (baseline.origin_device_id IS NULL OR queue.device_sequence > baseline.last_sequence)
+    LIMIT 1
+  `).get(workspaceId, local.setting_value))
+}
+
 function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
   const save = db.prepare(`
     INSERT INTO app_settings (setting_key, setting_value)
@@ -205,7 +229,7 @@ export function runGoogleDriveAccountSync(input: {
       // restore. Publish one immutable checkpoint for the new complete registry
       // only after journal replay has reached a clean state. Existing candidates
       // remain untouched; journal replay continues to cover later changes.
-      if (registry && syncCompletedCleanly) {
+      if (registry && syncCompletedCleanly && !hasUnpublishedLocalCloudChanges(input.db, input.workspaceId)) {
         const discover = input.dependencies?.discoverCheckpoints ?? discoverGoogleDriveAccountCheckpointV2Candidates
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
