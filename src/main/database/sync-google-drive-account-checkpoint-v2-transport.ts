@@ -171,7 +171,7 @@ export async function publishGoogleDriveAccountCheckpointV2Candidate(input: {
       name: fileName(workspaceId, checkpointId), mimeType: 'application/json', parents: ['appDataFolder'],
       appProperties: {
         productId: PRODUCT, protocolVersion: '2', recordType: 'account_checkpoint_candidate',
-        workspaceId, checkpointId, contentSha256, fileSha256
+        workspaceId, checkpointId, registryDigest: input.checkpoint.registryDigest, contentSha256, fileSha256
       }
     }
     const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
@@ -200,7 +200,8 @@ export async function publishGoogleDriveAccountCheckpointV2Candidate(input: {
         catch { throw new Error('Google Drive returned invalid checkpoint upload metadata.') }
         uploaded = parseReference(value, workspaceId, checkpointId)
       } finally { uploadedBytes.fill(0) }
-      if (uploaded.contentSha256 !== contentSha256 || uploaded.fileSha256 !== fileSha256 ||
+      if (uploaded.registryDigest !== input.checkpoint.registryDigest ||
+          uploaded.contentSha256 !== contentSha256 || uploaded.fileSha256 !== fileSha256 ||
           uploaded.size !== serialized.length) {
         throw new Error('Google Drive upload response does not match the submitted checkpoint.')
       }
@@ -228,7 +229,7 @@ export async function downloadGoogleDriveAccountCheckpointV2Candidate(input: {
   assertToken(input.accessToken)
   const ref = input.reference
   if (!UUID.test(ref.workspaceId) || !UUID.test(ref.checkpointId) ||
-      !DRIVE_ID.test(ref.fileId) || !SHA256.test(ref.fileSha256) ||
+      !DRIVE_ID.test(ref.fileId) || !SHA256.test(ref.registryDigest) || !SHA256.test(ref.fileSha256) ||
       !SHA256.test(ref.contentSha256) || !Number.isSafeInteger(ref.size) ||
       ref.size < 1 || ref.size > MAX_BYTES) {
     throw new Error('Google Drive checkpoint reference is invalid.')
@@ -251,7 +252,7 @@ export async function downloadGoogleDriveAccountCheckpointV2Candidate(input: {
     assertValidAccountCloudCheckpointV2(value)
     const checkpoint = value as AccountCloudCheckpointV2
     if (checkpoint.workspaceId !== ref.workspaceId || checkpoint.checkpointId !== ref.checkpointId ||
-        checkpoint.contentSha256 !== ref.contentSha256) {
+        checkpoint.registryDigest !== ref.registryDigest || checkpoint.contentSha256 !== ref.contentSha256) {
       throw new Error('Downloaded checkpoint content does not match its verified Drive metadata.')
     }
     return checkpoint
