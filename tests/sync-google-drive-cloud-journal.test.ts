@@ -92,7 +92,7 @@ test('captures an appDataFolder change-feed start token', async () => {
     fetcher: async (input) => {
       const url = new URL(String(input))
       assert.equal(url.pathname, '/drive/v3/changes/startPageToken')
-      assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
+      assert.equal(url.searchParams.has('spaces'), false)
       assert.equal(url.searchParams.get('fields'), 'startPageToken')
       return response({ startPageToken: 'opaque-start-token-123' })
     }
