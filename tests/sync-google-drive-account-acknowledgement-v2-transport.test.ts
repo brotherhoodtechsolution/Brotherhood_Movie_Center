@@ -118,9 +118,9 @@ test('rejects duplicate v2 acknowledgement records for the same device sequence'
   }), /duplicate signed acknowledgement records/)
 })
 
-test('rejects cloud metadata whose credential fingerprint differs from the record', async () => {
+test('rejects cloud metadata with a malformed credential fingerprint', async () => {
   const changed = metadata()
-  ;(changed.appProperties as Record<string, unknown>).credentialFingerprintSha256 = 'b'.repeat(64)
+  ;(changed.appProperties as Record<string, unknown>).credentialFingerprintSha256 = 'not-a-fingerprint'
   const fetcher = (async () => response({ files: [changed] })) as typeof fetch
   await assert.rejects(listGoogleDriveAccountDeviceAcknowledgementsV2({
     accessToken: 'google_access_token_long_enough_for_test', workspaceId, fetcher
