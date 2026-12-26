@@ -76,6 +76,31 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
   }
 })
 
+test('network failure reports offline while preserving local-first retry behavior', async () => {
+  const db = fixture()
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => { throw new TypeError('fetch failed') },
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    }), /fetch failed/)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    const message = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_error'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'offline')
+    assert.match(message.setting_value, /saved locally/)
+    assert.match(message.setting_value, /connection returns/)
+  } finally {
+    db.close()
+  }
+})
+
 test('a cycle with conflicts does not update the last successful sync timestamp', async () => {
   const db = fixture()
   const previousSuccess = '2026-12-20T10:00:00.000Z'
