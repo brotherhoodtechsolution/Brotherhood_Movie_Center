@@ -29,6 +29,14 @@ function fixture(): Database.Database {
   db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 4, 'idle')").run(remoteId)
   db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
   db.prepare("INSERT INTO sync_cloud_account_device_registrations(workspace_id, device_id, registration_generation, device_name, protocol_version, supported_entity_types, registered_at, last_seen_at, status) VALUES (?, ?, 1, 'Sandbox', 1, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', 'active')").run(workspaceId, remoteId, entityTypes)
+  const publication = db.prepare(`
+    INSERT INTO sync_cloud_publications(change_id, origin_device_id, device_sequence, drive_file_id, content_digest)
+    VALUES (?, ?, ?, ?, ?)
+  `)
+  for (let sequence = 1; sequence <= 13; sequence += 1) {
+    publication.run(sequence.toString(16).padStart(32, '0'), localId, sequence,
+      `drive-file-${sequence.toString().padStart(4, '0')}`, 'a'.repeat(64))
+  }
   return db
 }
 
@@ -41,6 +49,33 @@ test('captures independent per-origin baselines in one checkpoint', () => {
       { originDeviceId: remoteId, registrationGeneration: 1, highestContiguousSequence: 4 }
     ])
     assertValidAccountCloudCheckpointV2(checkpoint)
+  } finally { db.close() }
+})
+
+test('blocks checkpoint capture when any local journal sequence is not published', () => {
+  const db = fixture()
+  try {
+    db.prepare('DELETE FROM sync_cloud_publications WHERE origin_device_id = ? AND device_sequence = 7').run(localId)
+    assert.throws(
+      () => createAccountCloudCheckpointV2({ db, workspaceId }),
+      /every local journal event.*published and verified/
+    )
+  } finally { db.close() }
+})
+
+test('uses the previous immutable snapshot baseline when checking new local publications', () => {
+  const db = fixture()
+  try {
+    db.prepare(`
+      INSERT INTO sync_cloud_snapshot_source_baselines(workspace_id, origin_device_id, last_sequence)
+      VALUES (?, ?, 10)
+    `).run(workspaceId, localId)
+    db.prepare('DELETE FROM sync_cloud_publications WHERE origin_device_id = ? AND device_sequence <= 10').run(localId)
+    const checkpoint = createAccountCloudCheckpointV2({ db, workspaceId })
+    assert.equal(
+      checkpoint.originBaselines.find(item => item.originDeviceId === localId)?.highestContiguousSequence,
+      13
+    )
   } finally { db.close() }
 })
 
