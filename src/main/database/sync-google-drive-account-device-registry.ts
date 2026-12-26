@@ -85,6 +85,16 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   if (!generations.has(localId)) {
     throw new Error('This computer is not registered in the Google account workspace. Reconnect the account before syncing.')
   }
+  const savedRegistrations = input.db.prepare(`
+    SELECT device_id, registration_generation
+    FROM sync_cloud_account_device_registrations
+    WHERE workspace_id = ?
+  `).all(input.workspaceId) as { device_id: string; registration_generation: number }[]
+  for (const saved of savedRegistrations) {
+    if (generations.get(saved.device_id) !== saved.registration_generation) {
+      throw new Error('The cloud account registry is missing a previously known computer registration. Sync is paused for account recovery.')
+    }
+  }
   const now = new Date().toISOString()
   const persist = input.db.transaction(() => {
     const insert = input.db.prepare(`
