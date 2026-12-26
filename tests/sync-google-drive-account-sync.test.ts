@@ -710,3 +710,57 @@ test('account sync uses the bounded parallel outbox publisher before receiving r
     db.close()
   }
 })
+
+test('reuses a recently verified immutable checkpoint instead of downloading it on every poll', async () => {
+  const db = fixture()
+  let downloadCalls = 0
+  const registryDigest = 'c'.repeat(64)
+  const candidate = {
+    fileId: 'drive_checkpoint_file_0000000001',
+    workspaceId,
+    checkpointId: '33333333-3333-4333-8333-333333333333',
+    registryDigest,
+    fileSha256: 'a'.repeat(64),
+    contentSha256: 'b'.repeat(64),
+    size: 1024
+  }
+  const dependencies = {
+    getAccessToken: async () => 'access-token',
+    publishChange: async () => ({ status: 'idle' as const }),
+    receiveChanges: async () => ({
+      discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+    }),
+    reconcileDeviceRegistry: async () => ({
+      registrations: [] as never[],
+      registeredDeviceIds: new Set([localId]),
+      registryDigest
+    }),
+    verifyAcknowledgements: async () => [],
+    discoverCheckpoints: async () => [candidate] as never[],
+    downloadCheckpoint: async () => {
+      downloadCalls += 1
+      return {
+        registryDigest,
+        checkpointId: candidate.checkpointId,
+        workspaceId
+      } as never
+    }
+  }
+  try {
+    await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies
+    })
+    await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies
+    })
+    assert.equal(downloadCalls, 1)
+  } finally {
+    db.close()
+  }
+})
