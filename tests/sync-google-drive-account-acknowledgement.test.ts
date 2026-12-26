@@ -26,7 +26,7 @@ function addOrigin(db: Database.Database, options: {
   const sequence = options.sequence ?? 4
   db.prepare('INSERT INTO devices VALUES (?, ?)').run(originId, options.status ?? 'cloud')
   db.prepare('INSERT INTO sync_state VALUES (?, ?, ?)').run(originId, options.stateSequence ?? sequence, options.state ?? 'idle')
-  db.prepare('INSERT INTO sync_cloud_receive_cursors VALUES (?, ?, ?)').run(workspaceId, originId, sequence)
+  db.prepare('INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, ?)').run(workspaceId, originId, sequence)
 }
 
 test('builds an acknowledgement from a matching durable idle cursor', () => {
@@ -71,7 +71,7 @@ test('does not acknowledge local device cursors or sequence zero', () => {
   try {
     db.prepare('INSERT INTO devices VALUES (?, ?)').run(localId, 'active')
     db.prepare('INSERT INTO sync_state VALUES (?, 5, ?)').run(localId, 'idle')
-    db.prepare('INSERT INTO sync_cloud_receive_cursors VALUES (?, ?, 5)').run(workspaceId, localId)
+    db.prepare('INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 5)').run(workspaceId, localId)
     assert.deepEqual(buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId }), [])
     addOrigin(db, { sequence: 0 })
     assert.deepEqual(buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId }), [])
