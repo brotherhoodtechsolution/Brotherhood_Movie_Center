@@ -3,12 +3,12 @@ import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { publishNextGoogleDriveCloudChange, publishGoogleDriveCloudChangesBatch } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
-import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
-import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
+import { buildLocalGoogleDriveAccountDeviceAcknowledgementsV2 } from './sync-google-drive-account-acknowledgement-v2-service.ts'
+import { publishGoogleDriveAccountDeviceAcknowledgementV2 } from './sync-google-drive-account-acknowledgement-v2-transport.ts'
+import { verifyGoogleDriveAccountAcknowledgementsV2 } from './sync-google-drive-account-acknowledgement-v2-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
-import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
 
@@ -28,9 +28,9 @@ type SyncDependencies = {
   publishChange?: typeof publishNextGoogleDriveCloudChange
   publishChangesBatch?: typeof publishGoogleDriveCloudChangesBatch
   receiveChanges?: typeof receiveGoogleDriveAccountCloudChanges
-  buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
-  publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
-  verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
+  buildAcknowledgementsV2?: typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2
+  publishAcknowledgementV2?: typeof publishGoogleDriveAccountDeviceAcknowledgementV2
+  verifyAcknowledgementsV2?: typeof verifyGoogleDriveAccountAcknowledgementsV2
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
@@ -252,22 +252,44 @@ export function runGoogleDriveAccountSync(input: {
         db: input.db, accessToken, workspaceId: input.workspaceId,
         ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
-      const acknowledgements = (input.dependencies?.buildAcknowledgements ?? buildGoogleDriveAccountDeviceAcknowledgements)({
-        db: input.db, workspaceId: input.workspaceId
-      })
+      const canCreateSignedAcknowledgements = Boolean(
+        registry && registry.credentialBindings && input.storageDirectory
+      )
+      const acknowledgements = canCreateSignedAcknowledgements
+        ? await (input.dependencies?.buildAcknowledgementsV2 ?? buildLocalGoogleDriveAccountDeviceAcknowledgementsV2)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory!,
+            workspaceId: input.workspaceId,
+            registrations: registry!.registrations,
+            credentialBindings: registry!.credentialBindings!,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+        : input.dependencies?.buildAcknowledgementsV2
+          ? await input.dependencies.buildAcknowledgementsV2({
+              db: input.db,
+              safeStorage: input.safeStorage,
+              storageDirectory: input.storageDirectory ?? '',
+              workspaceId: input.workspaceId,
+              registrations: registry?.registrations ?? [],
+              credentialBindings: registry?.credentialBindings ?? [],
+              ...(input.platform ? { platform: input.platform } : {})
+            })
+          : []
       let acknowledgementCount = 0
       for (const acknowledgement of acknowledgements) {
-        await (input.dependencies?.publishAcknowledgement ?? publishGoogleDriveAccountDeviceAcknowledgement)({
+        await (input.dependencies?.publishAcknowledgementV2 ?? publishGoogleDriveAccountDeviceAcknowledgementV2)({
           accessToken, acknowledgement
         })
         acknowledgementCount += 1
       }
-      const verifiedAcknowledgements = registeredDeviceIds
-        ? await (input.dependencies?.verifyAcknowledgements ?? verifyGoogleDriveAccountAcknowledgements)({
+      const verifiedAcknowledgements = registry?.credentialBindings
+        ? await (input.dependencies?.verifyAcknowledgementsV2 ?? verifyGoogleDriveAccountAcknowledgementsV2)({
             db: input.db,
             accessToken,
             workspaceId: input.workspaceId,
-            registeredDeviceIds
+            registrations: registry.registrations,
+            credentialBindings: registry.credentialBindings
           })
         : []
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
