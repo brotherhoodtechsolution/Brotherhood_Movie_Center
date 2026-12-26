@@ -179,3 +179,20 @@ test('automatic workspace reconnect does not create a replacement when the saved
   }), /saved Google Drive workspace was not found/)
   assert.equal(uploads, 0)
 })
+
+
+test('a delayed overlapping connection cannot replace the workspace saved by the first connection', async () => {
+  const { assertGoogleDriveAutomaticWorkspaceMatchesSaved } = await import('../src/main/database/sync-google-drive-automatic-workspace.ts')
+  const otherWorkspaceId = '44444444-4444-4444-8444-444444444444'
+  // Both requests may discover a workspace before either acquires the settings gate.
+  const firstRequestWorkspace = workspaceId
+  const delayedRequestWorkspace = otherWorkspaceId
+  let savedWorkspace: string | undefined
+  assert.doesNotThrow(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace, firstRequestWorkspace))
+  savedWorkspace = firstRequestWorkspace
+  // The delayed request must re-check the current value after it obtains the gate.
+  assert.throws(
+    () => assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace, delayedRequestWorkspace),
+    /already connected to a different Google Drive workspace/
+  )
+})
