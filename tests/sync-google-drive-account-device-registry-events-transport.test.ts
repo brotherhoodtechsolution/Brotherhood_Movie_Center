@@ -136,5 +136,5 @@ test('rejects duplicate event identities and tampered event content', async () =
       eventType: 'device_registered', digest
     },
     fetcher: async () => response({ ...event, occurredAt: '2026-12-27T12:00:00.000Z' })
-  }), /identity or digest/)
+  }), /listing reference or digest/)
 })
