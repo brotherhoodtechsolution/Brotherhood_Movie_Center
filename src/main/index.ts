@@ -10,7 +10,6 @@ import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
-import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
 import { waitForGoogleDriveAccountChanges } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 
@@ -200,20 +199,6 @@ app.whenReady().then(async () => {
 
   initializeDatabase(database)
   runMigrations(database)
-
-  // Keep the per-installation signing private key outside SQLite and backups.
-  // If OS-backed encryption is unavailable, leave synchronization disabled.
-  const syncStorageDirectory = join(app.getPath('userData'), 'BrotherHoodMovieCenter', 'secure-sync')
-  try {
-    const signingIdentity = await ensureLocalDeviceSigningKey(
-      database,
-      safeStorage,
-      syncStorageDirectory
-    )
-    console.log('Local device signing identity is ready:', signingIdentity.keyFingerprint)
-  } catch (error) {
-    console.error('Device sync identity unavailable; automatic synchronization remains disabled:', error)
-  }
 
   void runAutomaticBackup().catch((error) => {
     console.error('Automatic database backup failed:', error)
