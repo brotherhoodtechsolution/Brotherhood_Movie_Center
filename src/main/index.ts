@@ -17,7 +17,7 @@ import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-sch
 app.setName('Brotherhood Tech Solution')
 
 // Keep unpackaged development runs isolated from the installed application's
-// userData, including device signing keys and LAN TLS trust material.
+// userData, including the local database and synchronization settings.
 // Packaged production builds retain the existing userData location.
 if (!app.isPackaged) {
   app.setPath(
