@@ -98,6 +98,9 @@ function readOriginBaselines(
     registration_generation: number
     protocol_version: number
     status: string
+    device_name: string
+    supported_entity_types: string
+    registered_at: string
   }>
   if (registrations.length === 0) {
     throw new Error('Checkpoint capture requires a reconciled account device registry.')
