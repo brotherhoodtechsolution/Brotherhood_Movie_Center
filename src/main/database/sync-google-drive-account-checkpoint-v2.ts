@@ -66,7 +66,8 @@ function countRecords(db: Database.Database, sql: string, ...parameters: string[
 
 function readOriginBaselines(
   db: Database.Database,
-  workspaceId: string
+  workspaceId: string,
+  verifiedRegistryDigest?: string
 ): { originBaselines: AccountCloudCheckpointOriginBaseline[]; registryDigest: string } {
   const local = db.prepare(`
     SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'
@@ -204,7 +205,10 @@ function readOriginBaselines(
   if (countRecords(db, "SELECT COUNT(*) AS count FROM sync_conflict_records WHERE resolution_status = 'pending'") > 0) {
     throw new Error('Checkpoint capture is blocked by unresolved synchronization conflicts.')
   }
-  const registryDigest = digest(registrations.map(registration => ({
+  if (verifiedRegistryDigest !== undefined && !/^[a-f0-9]{64}$/.test(verifiedRegistryDigest)) {
+    throw new Error('The verified account device registry digest is invalid.')
+  }
+  const registryDigest = verifiedRegistryDigest ?? digest(registrations.map(registration => ({
     workspaceId,
     deviceId: registration.device_id,
     registrationGeneration: registration.registration_generation,
@@ -287,6 +291,8 @@ export function createAccountCloudCheckpointV2(input: {
   db: Database.Database
   workspaceId: string
   createdAt?: string
+  /** Digest returned by the complete cloud registry and signed-credential verification in this sync cycle. */
+  verifiedRegistryDigest?: string
 }): AccountCloudCheckpointV2 {
   assertUuid(input.workspaceId, 'workspace ID')
   const createdAt = input.createdAt ?? new Date().toISOString()
@@ -295,7 +301,7 @@ export function createAccountCloudCheckpointV2(input: {
   }
 
   const capture = input.db.transaction(() => {
-    const { originBaselines, registryDigest } = readOriginBaselines(input.db, input.workspaceId)
+    const { originBaselines, registryDigest } = readOriginBaselines(input.db, input.workspaceId, input.verifiedRegistryDigest)
     const snapshot = createSyncBootstrapSnapshot(input.db)
     return {
       protocolVersion: 2 as const,
