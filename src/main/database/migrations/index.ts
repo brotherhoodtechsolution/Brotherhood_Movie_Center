@@ -25,6 +25,7 @@ import { syncBootstrapExportRecoveryMigration } from './022_sync_bootstrap_expor
 import { syncBootstrapFinalizationDeliveryMigration } from './023_sync_bootstrap_finalization_delivery.ts'
 import { googleDriveCloudPublicationLedgerMigration } from './024_google_drive_cloud_publication_ledger.ts'
 import { googleDriveCloudSnapshotImportMigration } from './025_google_drive_cloud_snapshot_import.ts'
+import { googleDriveAccountDeviceRegistryMigration } from './026_google_drive_account_device_registry.ts'
 
 export interface Migration {
   version: number
@@ -57,7 +58,8 @@ const migrations: Migration[] = [
   syncBootstrapExportRecoveryMigration,
   syncBootstrapFinalizationDeliveryMigration,
   googleDriveCloudPublicationLedgerMigration,
-  googleDriveCloudSnapshotImportMigration
+  googleDriveCloudSnapshotImportMigration,
+  googleDriveAccountDeviceRegistryMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
