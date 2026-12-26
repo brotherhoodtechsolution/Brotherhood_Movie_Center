@@ -15,6 +15,11 @@ import {
 import { verifyGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry-verifier.ts'
 import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-drive-account-device-registry-event-builder.ts'
 import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
+import {
+  downloadGoogleDriveAccountDeviceCredentialBinding,
+  listGoogleDriveAccountDeviceCredentialBindings,
+  type GoogleDriveAccountDeviceCredentialBindingReference
+} from './sync-google-drive-account-device-credential-binding-transport.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const HASH = /^[a-f0-9]{64}$/
@@ -25,6 +30,8 @@ type RegistryDependencies = {
   listEvents: typeof listGoogleDriveAccountDeviceRegistryEvents
   downloadEvent: typeof downloadGoogleDriveAccountDeviceRegistryEvent
   publishEvent: typeof publishGoogleDriveAccountDeviceRegistryEvent
+  listCredentialBindings: typeof listGoogleDriveAccountDeviceCredentialBindings
+  downloadCredentialBinding: typeof downloadGoogleDriveAccountDeviceCredentialBinding
 }
 
 function canonical(value: unknown): string {
@@ -91,6 +98,8 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   const listEvents = input.dependencies?.listEvents ?? listGoogleDriveAccountDeviceRegistryEvents
   const downloadEvent = input.dependencies?.downloadEvent ?? downloadGoogleDriveAccountDeviceRegistryEvent
   const publishEvent = input.dependencies?.publishEvent ?? publishGoogleDriveAccountDeviceRegistryEvent
+  const listCredentialBindings = input.dependencies?.listCredentialBindings ?? listGoogleDriveAccountDeviceCredentialBindings
+  const downloadCredentialBinding = input.dependencies?.downloadCredentialBinding ?? downloadGoogleDriveAccountDeviceCredentialBinding
 
   const references: GoogleDriveAccountDeviceRegistrationReference[] = await list({
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
@@ -161,6 +170,64 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
 
   const verified = verifyGoogleDriveAccountDeviceRegistry({
     workspaceId: input.workspaceId, registrations, events
+  })
+
+  // A registration is not a trusted signing identity until its own computer
+  // has published one immutable, self-signed Ed25519 binding. Never synthesize
+  // bindings for remote devices or infer a public key from journal signatures.
+  const credentialReferences: GoogleDriveAccountDeviceCredentialBindingReference[] =
+    await listCredentialBindings({
+      accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
+    })
+  const registrationsByKey = new Map(registrations.map(registration => [
+    registration.deviceId + ':' + registration.registrationGeneration, registration
+  ]))
+  const credentialReferencesByKey = new Map<string, GoogleDriveAccountDeviceCredentialBindingReference>()
+  for (const reference of credentialReferences) {
+    const key = reference.deviceId + ':' + reference.registrationGeneration
+    if (!registrationsByKey.has(key)) {
+      throw new Error('A cloud device credential refers to an unknown account registration. Sync is paused.')
+    }
+    if (credentialReferencesByKey.has(key)) {
+      throw new Error('Multiple signed credentials exist for one account registration. Sync is paused.')
+    }
+    if (reference.workspaceId !== input.workspaceId) {
+      throw new Error('A cloud device credential belongs to a different account workspace. Sync is paused.')
+    }
+    credentialReferencesByKey.set(key, reference)
+  }
+  const verifiedCredentialDigests: Array<{
+    deviceId: string
+    registrationGeneration: number
+    bindingId: string
+    digest: string
+  }> = []
+  for (const [key, registration] of registrationsByKey) {
+    const reference = credentialReferencesByKey.get(key)
+    if (!reference) {
+      throw new Error('A registered computer has not published its signed device credential. Update and reconnect that computer before account synchronization can continue.')
+    }
+    const binding = await downloadCredentialBinding({
+      accessToken: input.accessToken, reference, registration, fetcher
+    })
+    if (binding.workspaceId !== registration.workspaceId ||
+        binding.deviceId !== registration.deviceId ||
+        binding.registrationGeneration !== registration.registrationGeneration ||
+        binding.bindingId !== reference.bindingId) {
+      throw new Error('A signed device credential does not match its exact account registration. Sync is paused.')
+    }
+    verifiedCredentialDigests.push({
+      deviceId: registration.deviceId,
+      registrationGeneration: registration.registrationGeneration,
+      bindingId: binding.bindingId,
+      digest: reference.digest
+    })
+  }
+  verifiedCredentialDigests.sort((a, b) =>
+    a.deviceId.localeCompare(b.deviceId) || a.registrationGeneration - b.registrationGeneration)
+  const completeRegistryDigest = digest({
+    registryDigest: verified.registryDigest,
+    credentialBindings: verifiedCredentialDigests
   })
   const localId = localDeviceId(input.db)
   if (input.requireLocalDevice !== false && !verified.activeDeviceIds.has(localId)) {
@@ -286,6 +353,6 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   return {
     registrations,
     registeredDeviceIds: verified.activeDeviceIds,
-    registryDigest: verified.registryDigest
+    registryDigest: completeRegistryDigest
   }
 }
