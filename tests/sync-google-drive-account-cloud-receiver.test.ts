@@ -214,7 +214,7 @@ test('refuses to apply journal events from a computer absent from the verified a
 
 test('restored checkpoint cursor skips covered journal history and applies only the next sequence', async () => {
   const db = dbFixture()
-  const changes = [1, 2, 3, 4, 5].map(validCloudChange)
+  const changes = [1, 2, 3, 4, 5].map(sequence => validCloudChange(sequence))
   const references = changes.map(cloudReference)
   const appliedSequences: number[] = []
   try {
