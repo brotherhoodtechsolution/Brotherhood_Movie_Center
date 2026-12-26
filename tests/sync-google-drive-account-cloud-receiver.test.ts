@@ -517,13 +517,13 @@ test('retries safely after an interruption that occurs after a durable partial r
       }
       return driveResponse(changes[index])
     }
-    const applyChange = (change: IncomingSyncChange): { status: 'applied'; changeId: string; lastSequence: number } => {
+    function applyChange(change: IncomingSyncChange): { status: 'applied'; changeId: string; lastSequence: number } {
       applied.push(change.deviceSequence)
       db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
         .run(change.deviceSequence, workspaceId, remoteId)
       db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
         .run(change.deviceSequence, remoteId)
-      return { status: 'applied' as const, changeId: change.changeId, lastSequence: change.deviceSequence }
+      return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
     }
 
     await assert.rejects(receiveGoogleDriveAccountCloudChanges({
