@@ -20,6 +20,7 @@ export interface GoogleDriveAccountSyncResult {
   publishedCount: number
   receivedCount: number
   pendingReceiveCount: number
+  pendingPublishCount: number
   conflictCount: number
   waitingForSequence: number
   acknowledgementCount: number
@@ -138,13 +139,13 @@ function isLikelyNetworkUnavailable(error: unknown): boolean {
  * snapshot until every queued local event after the prior baseline is
  * published, but also do not turn an ordinary backlog into an error state.
  */
-function hasUnpublishedLocalCloudChanges(db: Database.Database, workspaceId: string): boolean {
+function countUnpublishedLocalCloudChanges(db: Database.Database, workspaceId: string): number {
   const local = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
   ).get() as { setting_value: string } | undefined
   if (!local?.setting_value) throw new Error('Local synchronization device identity is unavailable.')
-  return Boolean(db.prepare(`
-    SELECT 1 AS present
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count
     FROM sync_queue AS queue
     LEFT JOIN sync_cloud_publications AS publication
       ON publication.change_id = queue.id
@@ -152,8 +153,11 @@ function hasUnpublishedLocalCloudChanges(db: Database.Database, workspaceId: str
       ON baseline.workspace_id = ? AND baseline.origin_device_id = queue.device_id
     WHERE queue.device_id = ? AND publication.change_id IS NULL
       AND (baseline.origin_device_id IS NULL OR queue.device_sequence > baseline.last_sequence)
-    LIMIT 1
-  `).get(workspaceId, local.setting_value))
+  `).get(workspaceId, local.setting_value) as { count: number }
+  if (!Number.isSafeInteger(row.count) || row.count < 0) {
+    throw new Error('The pending local cloud publication count is invalid.')
+  }
+  return row.count
 }
 
 function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
@@ -261,7 +265,9 @@ export function runGoogleDriveAccountSync(input: {
         ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
       const pendingReceiveCount = received.pendingCount ?? 0
-      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 && pendingReceiveCount === 0
+      const pendingPublishCount = countUnpublishedLocalCloudChanges(input.db, input.workspaceId)
+      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 &&
+        pendingReceiveCount === 0 && pendingPublishCount === 0
       const credentialBindings = registry?.credentialBindings
       let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
       if (syncCompletedCleanly && registry && credentialBindings && input.storageDirectory) {
@@ -306,7 +312,7 @@ export function runGoogleDriveAccountSync(input: {
       // restore. Publish one immutable checkpoint for the new complete registry
       // only after journal replay has reached a clean state. Existing candidates
       // remain untouched; journal replay continues to cover later changes.
-      if (registry && syncCompletedCleanly && !hasUnpublishedLocalCloudChanges(input.db, input.workspaceId)) {
+      if (registry && syncCompletedCleanly) {
         const discover = input.dependencies?.discoverCheckpoints ?? discoverGoogleDriveAccountCheckpointV2Candidates
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
@@ -360,6 +366,7 @@ export function runGoogleDriveAccountSync(input: {
         publishedCount,
         receivedCount: received.applied,
         pendingReceiveCount,
+        pendingPublishCount,
         conflictCount: received.conflicts,
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
@@ -369,12 +376,13 @@ export function runGoogleDriveAccountSync(input: {
       saveSyncStatus(input.db, {
         google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0
           ? 'attention'
-          : pendingReceiveCount > 0 ? 'syncing' : 'idle',
+          : pendingReceiveCount > 0 || pendingPublishCount > 0 ? 'syncing' : 'idle',
         ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
         google_drive_auto_last_error: '',
         google_drive_auto_last_published_count: String(publishedCount),
         google_drive_auto_last_received_count: String(received.applied),
         google_drive_auto_last_pending_receive_count: String(pendingReceiveCount),
+        google_drive_auto_last_pending_publish_count: String(pendingPublishCount),
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
         google_drive_auto_last_acknowledgement_count: String(acknowledgementCount),
