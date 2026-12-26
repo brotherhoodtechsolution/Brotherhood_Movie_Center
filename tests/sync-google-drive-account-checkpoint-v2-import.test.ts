@@ -33,21 +33,32 @@ function sourceDatabase(): Database.Database {
   db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 4, 'idle')").run(remoteId)
   db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
   db.prepare("INSERT INTO sync_cloud_account_device_registrations(workspace_id, device_id, registration_generation, device_name, protocol_version, supported_entity_types, registered_at, last_seen_at, status) VALUES (?, ?, 1, 'Sandbox', 1, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', 'active')").run(workspaceId, remoteId, entityTypes)
-  const localSequence = (db.prepare(
-    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
-  ).get(sourceId) as { next_sequence: number }).next_sequence
+  db.prepare(`
+    INSERT INTO sync_cloud_snapshot_source_baselines(
+      workspace_id, origin_device_id, snapshot_id, last_sequence
+    ) VALUES (?, ?, ?, 13)
+  `).run(workspaceId, sourceId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
+  const localChanges = db.prepare(`
+    SELECT id, origin_device_id, device_sequence
+    FROM sync_queue
+    WHERE device_id = ? AND origin_device_id = ? AND device_sequence > 13
+    ORDER BY device_sequence
+  `).all(sourceId, sourceId) as {
+    id: string
+    origin_device_id: string
+    device_sequence: number
+  }[]
   const publish = db.prepare(`
     INSERT INTO sync_cloud_publications(
       change_id, origin_device_id, device_sequence, drive_file_id, content_digest
     ) VALUES (?, ?, ?, ?, ?)
   `)
-  for (let sequence = 1; sequence <= localSequence; sequence += 1) {
-    const suffix = sequence.toString(16).padStart(12, '0')
+  for (const change of localChanges) {
     publish.run(
-      `00000000-0000-4000-8000-${suffix}`,
-      sourceId,
-      sequence,
-      `drive_published_change_${sequence.toString().padStart(10, '0')}`,
+      change.id,
+      change.origin_device_id,
+      change.device_sequence,
+      `drive_published_change_${change.device_sequence.toString().padStart(10, '0')}`,
       'a'.repeat(64)
     )
   }
