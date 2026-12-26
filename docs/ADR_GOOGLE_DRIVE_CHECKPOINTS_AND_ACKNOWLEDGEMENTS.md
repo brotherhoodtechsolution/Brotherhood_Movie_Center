@@ -146,3 +146,25 @@ The next work must reconcile the complete cloud registry, validate each
 acknowledgement against actual origin publication-ledger sequences, and define
 audited retirement/re-enrolment. No device is auto-retired and no cloud journal
 history is deleted.
+
+## Acknowledgement verification implementation update (2026-12-26)
+
+The account sync coordinator now verifies the latest acknowledgement from each
+registered computer for its own origin journal. It downloads and checks the
+acknowledgement body against the Drive reference, requires the acknowledging
+installation to exist in the reconciled account device registry, and checks
+the claimed sequence against the local post-upload-verified publication
+ledger.
+
+For a source snapshot, the immutable per-workspace source baseline is the
+starting sequence. Every later sequence claimed by an acknowledgement must
+have a matching local publication-ledger row with no gap. Acknowledgements
+older than the current snapshot baseline are verified but do not count as
+proof for the current journal suffix. Invalid, unregistered, or ahead-of-ledger
+acknowledgements pause verification. The coordinator records only a count of
+verified acknowledgements for diagnostics.
+
+This verifier is read-only. It does not delete journal files, retire devices,
+resolve conflicts, advance cursors, or grant retention eligibility by itself.
+Checkpoint publication and independent retention eligibility remain future
+work and deletion stays disabled.
