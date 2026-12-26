@@ -619,3 +619,74 @@ test('persists each Drive feed page before requesting the next page and resumes 
     db.close()
   }
 })
+
+
+test('drains a staged backlog in bounded batches without advancing the feed cursor early', async () => {
+  const db = dbFixture()
+  const total = 10_001
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    saveFeedToken(db, 'backlog-start-token')
+    db.prepare(`
+      INSERT INTO sync_cloud_receive_feed_windows (
+        workspace_id, scan_kind, start_page_token, next_page_token, final_page_token, phase
+      ) VALUES (?, 'change_feed', 'backlog-start-token', '', 'backlog-advanced-token', 'applying')
+    `).run(workspaceId)
+    const insert = db.prepare(`
+      INSERT INTO sync_cloud_receive_feed_staging (
+        workspace_id, file_id, change_id, origin_device_id, device_sequence, content_digest
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    const stage = db.transaction(() => {
+      for (let sequence = 1; sequence <= total; sequence += 1) {
+        const change = validCloudChange(sequence)
+        const reference = cloudReference(change)
+        const app = reference.appProperties as Record<string, string>
+        insert.run(workspaceId, String(reference.id), String(app.changeId), remoteId, sequence, app.digest)
+      }
+    })
+    stage()
+
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      const fileId = new URL(String(input)).pathname.split('/').at(-1) ?? ''
+      const sequence = Number(fileId.split('_').at(-1))
+      if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > total) {
+        throw new Error('Unexpected staged backlog download.')
+      }
+      return driveResponse(validCloudChange(sequence))
+    }
+    const applyChange = (change: IncomingSyncChange): { status: 'applied'; changeId: string; lastSequence: number } => {
+      db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+        .run(change.deviceSequence, workspaceId, remoteId)
+      db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+        .run(change.deviceSequence, remoteId)
+      return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+    }
+
+    const first = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher, applyChange
+    })
+    assert.equal(first.applied, 10_000)
+    assert.equal(readFeedToken(db), 'backlog-start-token')
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
+        .get(workspaceId) as { count: number }).count,
+      1
+    )
+
+    const second = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher, applyChange
+    })
+    assert.equal(second.applied, 1)
+    assert.equal(readFeedToken(db), 'backlog-advanced-token')
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?')
+        .get(workspaceId) as { count: number }).count,
+      0
+    )
+  } finally {
+    db.close()
+  }
+})
