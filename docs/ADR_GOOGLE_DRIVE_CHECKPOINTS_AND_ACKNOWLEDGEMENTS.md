@@ -90,3 +90,36 @@ Deletion must be idempotent and restartable. A crash during cleanup may leave ex
 - No overwrite of non-empty local business data.
 - No acknowledgement past a gap or conflict.
 - No claim that a Drive file listing alone proves a complete or consistent journal.
+
+## Current implementation audit (2026-12-26)
+
+The current account receiver already has a durable per-workspace/per-origin cursor in
+`sync_cloud_receive_cursors`. The cursor and `sync_state.last_server_sequence`
+are checked for equality before applying a change, and both advance inside the
+same sync-apply transaction after an applied change or a recorded conflict.
+This is a sound basis for an acknowledgement, but a conflict cursor is not a
+successful acknowledgement: it must block retention for that origin until the
+conflict is resolved and a safe recovery point is established.
+
+The existing `sync-google-drive-acknowledgement.ts` module is a legacy,
+peer-directed receipt format. It depends on approved peer transport keys,
+LAN frame encryption/signatures, and an expected peer/change tuple. It is
+not an account-workspace acknowledgement protocol and must not be reused
+or wired into the new internet-only flow. Its test file only verifies that
+legacy format. Keep it and its historic schema/data until a complete migration
+and reference audit proves deletion is safe.
+
+The existing `devices` and `sync_state` tables are also shared with historic
+sync paths. Account cloud origins are currently inserted with status `cloud`.
+A future registry migration must add account-workspace registration as a
+separate keyed record rather than repurposing or rewriting these shared rows.
+It must also preserve installations already restored from a snapshot.
+
+The current Drive journal transport lists only `recordType=change` records.
+Registration and acknowledgement records therefore need an explicit,
+versioned record contract and independent validation; they must not be
+smuggled into the change payload or counted as business changes.
+
+No retention or deletion implementation is authorized by this audit. The
+first acknowledgement implementation must be additive, tested with a
+transactional cursor fixture, and read-only with respect to Drive history.
