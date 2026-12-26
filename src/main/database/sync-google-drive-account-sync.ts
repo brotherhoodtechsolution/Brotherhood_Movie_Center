@@ -19,6 +19,32 @@ type SyncDependencies = {
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
+type AccountChangeGate = { promise: Promise<void>; release: () => void }
+const accountChangeGates = new WeakMap<Database.Database, AccountChangeGate>()
+
+/**
+ * Prevents new scheduled/manual cycles from starting while account credentials
+ * or workspace settings are being replaced. Existing work is allowed to finish.
+ */
+export async function pauseGoogleDriveAccountSync(db: Database.Database): Promise<() => void> {
+  const existing = accountChangeGates.get(db)
+  if (existing) {
+    await existing.promise
+    return pauseGoogleDriveAccountSync(db)
+  }
+  let releaseGate!: () => void
+  const promise = new Promise<void>((resolve) => { releaseGate = resolve })
+  const gate: AccountChangeGate = {
+    promise,
+    release: () => {
+      if (accountChangeGates.get(db) === gate) accountChangeGates.delete(db)
+      releaseGate()
+    }
+  }
+  accountChangeGates.set(db, gate)
+  await waitForGoogleDriveAccountSync(db)
+  return gate.release
+}
 
 export async function waitForGoogleDriveAccountSync(db: Database.Database): Promise<void> {
   const active = activeCycles.get(db)
@@ -49,6 +75,8 @@ export function runGoogleDriveAccountSync(input: {
   platform?: NodeJS.Platform
   dependencies?: SyncDependencies
 }): Promise<GoogleDriveAccountSyncResult> {
+  const gate = accountChangeGates.get(input.db)
+  if (gate) return gate.promise.then(() => runGoogleDriveAccountSync(input))
   const active = activeCycles.get(input.db)
   if (active) return active
 
