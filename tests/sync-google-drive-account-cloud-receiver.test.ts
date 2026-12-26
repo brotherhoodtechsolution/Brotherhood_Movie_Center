@@ -517,7 +517,7 @@ test('retries safely after an interruption that occurs after a durable partial r
       }
       return driveResponse(changes[index])
     }
-    const applyChange = (change: IncomingSyncChange) => {
+    const applyChange = (change: IncomingSyncChange): { status: 'applied'; changeId: string; lastSequence: number } => {
       applied.push(change.deviceSequence)
       db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
         .run(change.deviceSequence, workspaceId, remoteId)
