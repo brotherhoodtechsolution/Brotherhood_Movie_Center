@@ -116,5 +116,42 @@ test('automatic account workspace scheduler publishes queued changes and receive
     assert.deepEqual(published, [workspaceId, workspaceId])
     assert.deepEqual(received, [workspaceId])
     assert.deepEqual(errors, [])
+    const status = db.prepare(`
+      SELECT setting_key, setting_value FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_sync_state', 'google_drive_auto_last_success_at',
+        'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count')
+    `).all() as { setting_key: string; setting_value: string }[]
+    const saved = new Map(status.map(item => [item.setting_key, item.setting_value]))
+    assert.equal(saved.get('google_drive_auto_sync_state'), 'idle')
+    assert.ok(saved.get('google_drive_auto_last_success_at'))
+    assert.equal(saved.get('google_drive_auto_last_published_count'), '1')
+    assert.equal(saved.get('google_drive_auto_last_received_count'), '0')
   } finally { db.close() }
+})
+
+
+test('automatic account scheduler records a recoverable error state when cloud sync fails', async () => {
+  const db = createSettingsDatabase()
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+  setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+  setting.run('google_drive_auto_sync_ready', 'true')
+  const errors: unknown[] = []
+  try {
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      onError: error => errors.push(error),
+      getAutomaticAccessToken: async () => { throw new Error('Google authorization expired') }
+    })
+    await scheduler.runNow()
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    const lastError = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_error'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'error')
+    assert.equal(lastError.setting_value, 'Google authorization expired')
+    assert.equal(errors.length, 1)
+  } finally {
+    db.close()
+  }
 })
