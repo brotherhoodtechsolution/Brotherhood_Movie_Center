@@ -380,7 +380,7 @@ export function importSyncBootstrapSnapshot(
       origins.add(baseline.originDeviceId)
     }
     const source = accountWorkspaceContext.originBaselines.find(item => item.originDeviceId === snapshot.sourceDeviceId)
-    if (!source || source.highestContiguousSequence !== snapshot.sourceLastSequence - 1) {
+    if (!source || source.highestContiguousSequence !== snapshot.sourceLastSequence) {
       throw new Error('Account checkpoint source baseline does not match its snapshot sequence.')
     }
   }
