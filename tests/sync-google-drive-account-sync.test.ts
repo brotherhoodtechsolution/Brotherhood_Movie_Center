@@ -15,6 +15,10 @@ function fixture(): Database.Database {
     INSERT INTO app_settings VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
     INSERT INTO app_settings VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
     INSERT INTO app_settings VALUES ('google_drive_auto_sync_ready', 'true');
+    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
+    CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
+    CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
   `)
   return db
 }
@@ -61,7 +65,7 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
     assert.strictEqual(scheduledResult, manualResult)
     assert.deepEqual(scheduledResult, {
       mode: 'automatic', publishedCount: 0, receivedCount: 2,
-      conflictCount: 0, waitingForSequence: 0
+      conflictCount: 0, waitingForSequence: 0, acknowledgementCount: 0
     })
     assert.equal(publishCalls, 1)
     assert.equal(receiveCalls, 1)
@@ -241,4 +245,45 @@ test('scheduled/manual sync waits while Google account settings are being change
     resume()
     db.close()
   }
+})
+
+test('publishes acknowledgements after receive processing and reports their count', async () => {
+  const db = fixture()
+  const order: string[] = []
+  const acknowledgement = {
+    protocolVersion: 1 as const, workspaceId,
+    acknowledgingDeviceId: localId,
+    originDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    highestContiguousSequence: 3,
+    createdAt: '2026-12-26T12:00:00.000Z'
+  }
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 1, applied: 1, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        buildAcknowledgements: () => {
+          order.push('build')
+          return [acknowledgement]
+        },
+        publishAcknowledgement: async ({ accessToken, acknowledgement: value }) => {
+          assert.equal(accessToken, 'access-token')
+          assert.deepEqual(value, acknowledgement)
+          order.push('publish')
+          return { fileId: 'drive_ack_file_123456789', digest: 'a'.repeat(64) }
+        }
+      }
+    })
+    assert.deepEqual(order, ['receive', 'build', 'publish'])
+    assert.equal(result.acknowledgementCount, 1)
+    const saved = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_acknowledgement_count'").get() as { setting_value: string }
+    assert.equal(saved.setting_value, '1')
+  } finally { db.close() }
 })
