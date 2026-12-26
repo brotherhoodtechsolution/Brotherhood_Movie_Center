@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { reconcileGoogleDriveAccountDeviceRegistry } from '../src/main/database/sync-google-drive-account-device-registry.ts'
 import { buildGoogleDriveAccountDeviceRegisteredEvent } from '../src/main/database/sync-google-drive-account-device-registry-event-builder.ts'
 import type { GoogleDriveAccountDeviceRegistration } from '../src/main/database/sync-google-drive-account-device-registration.ts'
 import type { GoogleDriveAccountDeviceRegistryEvent } from '../src/main/database/sync-google-drive-account-device-registry-events-transport.ts'
+import { createGoogleDriveAccountDeviceCredentialBinding } from '../src/main/database/sync-google-drive-account-device-credential-binding.ts'
+import {
+  type GoogleDriveAccountDeviceCredentialBindingReference,
+  listGoogleDriveAccountDeviceCredentialBindings,
+  downloadGoogleDriveAccountDeviceCredentialBinding
+} from '../src/main/database/sync-google-drive-account-device-credential-binding-transport.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
 const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -16,6 +22,7 @@ const local: GoogleDriveAccountDeviceRegistration = {
   supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
   registeredAt: '2026-12-26T12:00:00.000Z'
 }
+const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const remote: GoogleDriveAccountDeviceRegistration = {
   ...local, deviceId: remoteId, deviceName: 'Sandbox Computer'
 }
@@ -89,10 +96,33 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
   listEvents: () => Promise<ReturnType<typeof eventReference>[]>
   downloadEvent: (input: { reference: ReturnType<typeof eventReference> }) => Promise<GoogleDriveAccountDeviceRegistryEvent>
   publishEvent: (input: { event: GoogleDriveAccountDeviceRegistryEvent }) => Promise<ReturnType<typeof eventReference>>
+  listCredentialBindings: typeof listGoogleDriveAccountDeviceCredentialBindings
+  downloadCredentialBinding: typeof downloadGoogleDriveAccountDeviceCredentialBinding
 } {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
   const events = registrations.map(item => buildGoogleDriveAccountDeviceRegisteredEvent({ registration: item }))
   const eventRefs = events.map(eventReference)
+  const credentialEntries = registrations.map(async (registration, index) => {
+    const pair = generateKeyPairSync('ed25519')
+    const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    const binding = await createGoogleDriveAccountDeviceCredentialBinding({
+      registration,
+      publicKeyDerBase64,
+      createdAt: registration.registeredAt,
+      signMessage: async message => cryptoSign(
+        null, Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(message)]), pair.privateKey
+      ).toString('base64url')
+    })
+    const credentialReference: GoogleDriveAccountDeviceCredentialBindingReference = {
+      fileId: 'drive_credential_file_' + index.toString().padStart(10, '0'),
+      workspaceId: registration.workspaceId,
+      deviceId: registration.deviceId,
+      registrationGeneration: registration.registrationGeneration,
+      bindingId: binding.bindingId,
+      digest: createHash('sha256').update(canonical(binding), 'utf8').digest('hex')
+    }
+    return { reference: credentialReference, binding }
+  })
   return {
     list: async () => refs,
     download: async ({ reference: ref }: { reference: typeof refs[number] }) => {
@@ -109,9 +139,19 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
     publishEvent: async ({ event }: { event: GoogleDriveAccountDeviceRegistryEvent }) => {
       const existing = events.find(candidate => candidate.eventId === event.eventId)
       if (!existing) events.push(event)
-      const reference = eventReference(event)
-      if (!eventRefs.some(candidate => candidate.eventId === event.eventId)) eventRefs.push(reference)
-      return reference
+      const ref = eventReference(event)
+      if (!eventRefs.some(candidate => candidate.eventId === event.eventId)) eventRefs.push(ref)
+      return ref
+    },
+    listCredentialBindings: async () => (await Promise.all(credentialEntries)).map(entry => entry.reference),
+    downloadCredentialBinding: async ({ reference: ref, registration }: Parameters<typeof downloadGoogleDriveAccountDeviceCredentialBinding>[0]) => {
+      const entry = (await Promise.all(credentialEntries)).find(candidate =>
+        candidate.reference.fileId === ref.fileId && candidate.reference.deviceId === registration.deviceId)
+      if (!entry) throw new Error('missing test device credential')
+      if (entry.reference.digest !== ref.digest || entry.reference.bindingId !== ref.bindingId) {
+        throw new Error('test credential reference mismatch')
+      }
+      return entry.binding
     }
   }
 }
