@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
-import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from '../src/main/database/sync-google-drive-account-sync.ts'
+import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync, waitForGoogleDriveAccountChanges } from '../src/main/database/sync-google-drive-account-sync.ts'
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
@@ -194,6 +194,23 @@ test('failed account sync records an error and permits a later retry', async () 
     state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
     assert.equal(state.setting_value, 'idle')
   } finally {
+    db.close()
+  }
+})
+
+test('shutdown waits for an in-progress Google account settings change', async () => {
+  const db = fixture()
+  const resume = await pauseGoogleDriveAccountSync(db)
+  let finished = false
+  try {
+    const waiting = waitForGoogleDriveAccountChanges(db).then(() => { finished = true })
+    await Promise.resolve()
+    assert.equal(finished, false)
+    resume()
+    await waiting
+    assert.equal(finished, true)
+  } finally {
+    resume()
     db.close()
   }
 })
