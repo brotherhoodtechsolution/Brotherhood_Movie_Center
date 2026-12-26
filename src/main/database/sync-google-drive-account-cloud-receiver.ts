@@ -145,6 +145,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     // still be sorted and checked as one contiguous per-origin sequence.
     let pageToken: string | undefined = savedFeedToken.setting_value
     for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (!pageToken) break
       let pageResult
       try {
         pageResult = await listGoogleDriveCloudChangesPage({
