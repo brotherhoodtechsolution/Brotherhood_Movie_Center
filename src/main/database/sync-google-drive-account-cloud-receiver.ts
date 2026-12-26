@@ -22,6 +22,7 @@ export interface GoogleDriveCloudReceiveResult {
   conflicts: number
   waitingForSequence: number
   skippedOwnChanges: number
+  pendingCount?: number
 }
 
 function localDeviceId(db: Database.Database): string {
@@ -215,7 +216,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
       if (page === MAX_PAGES - 1) {
         const staged = input.db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
           .get(input.workspaceId) as { count: number }
-        return { discovered: staged.count, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+        return { discovered: staged.count, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: staged.count }
       }
     }
   }
@@ -228,7 +229,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   const references = input.db.prepare('SELECT file_id AS fileId, change_id AS changeId, origin_device_id AS originDeviceId, device_sequence AS deviceSequence, content_digest AS digest FROM sync_cloud_receive_feed_staging WHERE workspace_id = ? ORDER BY origin_device_id, device_sequence LIMIT ?')
     .all(input.workspaceId, MAX_RECORDS) as GoogleDriveCloudChangeReference[]
   const result: GoogleDriveCloudReceiveResult = {
-    discovered: references.length, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+    discovered: references.length, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: 0
   }
   const byOrigin = new Map<string, GoogleDriveCloudChangeReference[]>()
   for (const ref of references) {
@@ -305,6 +306,6 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     }
     return remaining.count
   })
-  finish()
+  result.pendingCount = finish()
   return result
 }
