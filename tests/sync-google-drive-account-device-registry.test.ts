@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { reconcileGoogleDriveAccountDeviceRegistry } from '../src/main/database/sync-google-drive-account-device-registry.ts'
+import { buildGoogleDriveAccountDeviceRegisteredEvent } from '../src/main/database/sync-google-drive-account-device-registry-event-builder.ts'
 import type { GoogleDriveAccountDeviceRegistration } from '../src/main/database/sync-google-drive-account-device-registration.ts'
+import type { GoogleDriveAccountDeviceRegistryEvent } from '../src/main/database/sync-google-drive-account-device-registry-events-transport.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
 const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const remoteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-const digest = 'a'.repeat(64)
 const local: GoogleDriveAccountDeviceRegistration = {
   protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
   deviceName: 'Main Computer',
@@ -17,14 +19,26 @@ const local: GoogleDriveAccountDeviceRegistration = {
 const remote: GoogleDriveAccountDeviceRegistration = {
   ...local, deviceId: remoteId, deviceName: 'Sandbox Computer'
 }
-function reference(deviceId: string, fileId: string): {
-  fileId: string
-  workspaceId: string
-  deviceId: string
-  registrationGeneration: number
-  digest: string
-} {
-  return { fileId, workspaceId, deviceId, registrationGeneration: 1, digest }
+function canonical(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (typeof value === 'object' && value !== null) {
+    const row = value as Record<string, unknown>
+    return '{' + Object.keys(row).sort().map(key => JSON.stringify(key) + ':' + canonical(row[key])).join(',') + '}'
+  }
+  throw new Error('unsupported test value')
+}
+function eventReference(event: GoogleDriveAccountDeviceRegistryEvent) {
+  return {
+    fileId: 'drive_event_file_' + event.deviceId.slice(0, 8) + '0000',
+    workspaceId: event.workspaceId, eventId: event.eventId, deviceId: event.deviceId,
+    registrationGeneration: event.registrationGeneration, eventType: event.eventType,
+    digest: createHash('sha256').update(canonical(event), 'utf8').digest('hex')
+  }
+}
+function reference(deviceId: string, fileId: string) {
+  return { fileId, workspaceId, deviceId, registrationGeneration: 1, digest: 'a'.repeat(64) }
 }
 function fixture(): Database.Database {
   const db = new Database(':memory:')
@@ -38,31 +52,43 @@ function fixture(): Database.Database {
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retired', 'recovery-required')),
       PRIMARY KEY(workspace_id, device_id, registration_generation)
     );
+    CREATE TABLE sync_cloud_account_device_registry_events (
+      workspace_id TEXT NOT NULL, event_id TEXT NOT NULL, device_id TEXT NOT NULL,
+      registration_generation INTEGER NOT NULL, event_type TEXT NOT NULL,
+      event_digest TEXT NOT NULL, event_payload_json TEXT NOT NULL,
+      occurred_at TEXT NOT NULL, verified_at TEXT NOT NULL,
+      PRIMARY KEY(workspace_id, event_id),
+      UNIQUE(workspace_id, device_id, registration_generation, event_type)
+    );
   `)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   return db
 }
-function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
-  list: () => Promise<ReturnType<typeof reference>[]>
-  download: (input: { reference: ReturnType<typeof reference> }) => Promise<GoogleDriveAccountDeviceRegistration>
-} {
+function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]) {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
+  const events = registrations.map(item => buildGoogleDriveAccountDeviceRegisteredEvent({ registration: item }))
+  const eventRefs = events.map(eventReference)
   return {
     list: async () => refs,
     download: async ({ reference: ref }: { reference: typeof refs[number] }) => {
       const item = registrations.find(candidate => candidate.deviceId === ref.deviceId)
       if (!item) throw new Error('missing test registration')
       return item
+    },
+    listEvents: async () => eventRefs,
+    downloadEvent: async ({ reference: ref }: { reference: typeof eventRefs[number] }) => {
+      const event = events.find(candidate => candidate.eventId === ref.eventId)
+      if (!event) throw new Error('missing test event')
+      return event
     }
   }
 }
 
-test('reconciles and persists all verified account device registrations', async () => {
+test('reconciles registrations only after verifying and persisting their immutable events', async () => {
   const db = fixture()
   try {
     const result = await reconcileGoogleDriveAccountDeviceRegistry({
-      db, accessToken: 'access-token', workspaceId,
-      dependencies: dependencies([local, remote])
+      db, accessToken: 'access-token', workspaceId, dependencies: dependencies([local, remote])
     })
     assert.deepEqual([...result.registeredDeviceIds].sort(), [localId, remoteId].sort())
     assert.equal(result.registrations.length, 2)
@@ -72,6 +98,33 @@ test('reconciles and persists all verified account device registrations', async 
       { device_id: localId, status: 'active' },
       { device_id: remoteId, status: 'active' }
     ])
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 2)
+  } finally { db.close() }
+})
+
+test('fails closed when a cloud registration has no immutable registration event', async () => {
+  const db = fixture()
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: { ...dependencies([local]), listEvents: async () => [] }
+    }), /missing its immutable registration event/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
+test('rejects an event whose downloaded content does not match its cloud digest', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: {
+        ...deps,
+        downloadEvent: async ({ reference: ref }) => ({ ...await deps.downloadEvent({ reference: ref }), occurredAt: '2026-12-27T00:00:00.000Z' })
+      }
+    }), /does not match its cloud reference or content digest/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
 
@@ -79,9 +132,8 @@ test('does not accept a cloud registry that omits this computer', async () => {
   const db = fixture()
   try {
     await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
-      db, accessToken: 'access-token', workspaceId,
-      dependencies: dependencies([remote])
-    }), /not registered/)
+      db, accessToken: 'access-token', workspaceId, dependencies: dependencies([remote])
+    }), /not an active registered member/)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
@@ -108,8 +160,7 @@ test('rejects a cloud registry that removes a previously known computer', async 
   `).run(workspaceId, remoteId, remote.deviceName, JSON.stringify(remote.supportedEntityTypes), remote.registeredAt, remote.registeredAt)
   try {
     await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
-      db, accessToken: 'access-token', workspaceId,
-      dependencies: dependencies([local])
+      db, accessToken: 'access-token', workspaceId, dependencies: dependencies([local])
     }), /missing a previously known computer registration/)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 1)
   } finally { db.close() }
@@ -125,8 +176,7 @@ test('does not silently reactivate a locally retired registration', async () => 
   `).run(workspaceId, localId, local.deviceName, JSON.stringify(local.supportedEntityTypes), local.registeredAt, local.registeredAt)
   try {
     await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
-      db, accessToken: 'access-token', workspaceId,
-      dependencies: dependencies([local])
+      db, accessToken: 'access-token', workspaceId, dependencies: dependencies([local])
     }), /conflicts with the verified cloud registry/)
     const row = db.prepare('SELECT status FROM sync_cloud_account_device_registrations WHERE device_id = ?').get(localId) as { status: string }
     assert.equal(row.status, 'retired')
@@ -139,7 +189,7 @@ test('rejects a downloaded registration with a mismatched workspace', async () =
     await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
       db, accessToken: 'access-token', workspaceId,
       dependencies: {
-        list: async () => [reference(localId, 'drive_device_file_0000000000')],
+        ...dependencies([local]),
         download: async () => ({ ...local, workspaceId: '44444444-4444-4444-8444-444444444444' })
       }
     }), /does not match its cloud reference/)
