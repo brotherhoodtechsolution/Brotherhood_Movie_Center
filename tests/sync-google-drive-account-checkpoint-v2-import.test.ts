@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import Database from 'better-sqlite3'
+import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
+import { createAccountCloudCheckpointV2 } from '../src/main/database/sync-google-drive-account-checkpoint-v2.ts'
+import { importGoogleDriveAccountCheckpointV2 } from '../src/main/database/sync-google-drive-account-checkpoint-v2-import.ts'
+
+const workspaceId = '33333333-3333-4333-8333-333333333333'
+const sourceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const remoteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const entityTypes = JSON.stringify([
+  'bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'
+])
+
+function database(): Database.Database {
+  const db = new Database(':memory:')
+  initializeDatabase(db)
+  runMigrations(db)
+  return db
+}
+
+function sourceDatabase(): Database.Database {
+  const db = database()
+  const originalId = (db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string }).setting_value
+  db.prepare('UPDATE devices SET id = ?, status = \'active\' WHERE id = ?').run(sourceId, originalId)
+  db.prepare('UPDATE sync_state SET device_id = ? WHERE device_id = ?').run(sourceId, originalId)
+  db.prepare('UPDATE sync_device_counters SET device_id = ?, next_sequence = 13 WHERE device_id = ?').run(sourceId, originalId)
+  db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(sourceId)
+  db.prepare("UPDATE business_profile SET business_name = 'Brotherhood Cinema' WHERE id = 1").run()
+  db.prepare("INSERT INTO sync_cloud_account_device_registrations(workspace_id, device_id, registration_generation, device_name, protocol_version, supported_entity_types, registered_at, last_seen_at, status) VALUES (?, ?, 1, 'Main', 1, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', 'active')").run(workspaceId, sourceId, entityTypes)
+  db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Sandbox', 'cloud')").run(remoteId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 4, 'idle')").run(remoteId)
+  db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
+  db.prepare("INSERT INTO sync_cloud_account_device_registrations(workspace_id, device_id, registration_generation, device_name, protocol_version, supported_entity_types, registered_at, last_seen_at, status) VALUES (?, ?, 1, 'Sandbox', 1, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', 'active')").run(workspaceId, remoteId, entityTypes)
+  return db
+}
+
+test('imports a v2 checkpoint and all origin baselines atomically', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db: source, workspaceId, createdAt: '2026-12-26T12:00:00.000Z'
+    })
+    const imported = importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64)
+    })
+    assert.equal(imported.checkpointId, checkpoint.checkpointId)
+    assert.equal(imported.importedOriginCount, 2)
+    assert.equal((receiver.prepare('SELECT business_name FROM business_profile WHERE id = 1').get() as { business_name: string }).business_name, 'Brotherhood Cinema')
+    assert.deepEqual(
+      receiver.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? ORDER BY origin_device_id')
+        .all(workspaceId),
+      [
+        { origin_device_id: sourceId, last_applied_sequence: 12 },
+        { origin_device_id: remoteId, last_applied_sequence: 4 }
+      ]
+    )
+    assert.deepEqual(
+      receiver.prepare('SELECT device_id, last_server_sequence, sync_status FROM sync_state WHERE device_id IN (?, ?) ORDER BY device_id')
+        .all(sourceId, remoteId),
+      [
+        { device_id: sourceId, last_server_sequence: 12, sync_status: 'idle' },
+        { device_id: remoteId, last_server_sequence: 4, sync_status: 'idle' }
+      ]
+    )
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('rejects a checkpoint whose origin vector does not cover the verified registry', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({ db: source, workspaceId })
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [{ deviceId: sourceId, registrationGeneration: 1 }],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64)
+    }), /does not cover every registered computer/)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_cursors').get() as { count: number }).count, 0)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('never overwrites a receiver that already has business data', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  receiver.prepare("UPDATE business_profile SET business_name = 'Existing Receiver Data' WHERE id = 1").run()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({ db: source, workspaceId })
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64)
+    }), /already has business profile data/)
+    assert.equal((receiver.prepare('SELECT business_name FROM business_profile WHERE id = 1').get() as { business_name: string }).business_name, 'Existing Receiver Data')
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
