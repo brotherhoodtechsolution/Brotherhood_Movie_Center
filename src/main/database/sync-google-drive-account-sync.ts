@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
-import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
+import { publishNextGoogleDriveCloudChange, publishGoogleDriveCloudChangesBatch } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
@@ -26,6 +26,7 @@ export interface GoogleDriveAccountSyncResult {
 type SyncDependencies = {
   getAccessToken?: typeof getGoogleDriveAutomaticAccessToken
   publishChange?: typeof publishNextGoogleDriveCloudChange
+  publishChangesBatch?: typeof publishGoogleDriveCloudChangesBatch
   receiveChanges?: typeof receiveGoogleDriveAccountCloudChanges
   buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
@@ -194,12 +195,21 @@ export function runGoogleDriveAccountSync(input: {
             })
       const registeredDeviceIds = registry?.registeredDeviceIds
       let publishedCount = 0
-      for (let index = 0; index < 20; index += 1) {
-        const publication = await (input.dependencies?.publishChange ?? publishNextGoogleDriveCloudChange)({
-          db: input.db, accessToken, workspaceId: input.workspaceId
+      if (input.dependencies?.publishChange) {
+        // Preserve the single-record injection seam used by focused coordinator tests.
+        for (let index = 0; index < 20; index += 1) {
+          const publication = await input.dependencies.publishChange({
+            db: input.db, accessToken, workspaceId: input.workspaceId
+          })
+          if (publication.status === 'idle') break
+          publishedCount += 1
+        }
+      } else {
+        const batch = await (input.dependencies?.publishChangesBatch ?? publishGoogleDriveCloudChangesBatch)({
+          db: input.db, accessToken, workspaceId: input.workspaceId,
+          limit: 20, concurrency: 4
         })
-        if (publication.status === 'idle') break
-        publishedCount += 1
+        publishedCount = batch.publishedCount
       }
       const received = await (input.dependencies?.receiveChanges ?? receiveGoogleDriveAccountCloudChanges)({
         db: input.db, accessToken, workspaceId: input.workspaceId,
