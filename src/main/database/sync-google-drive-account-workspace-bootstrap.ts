@@ -12,7 +12,10 @@ import {
   discoverGoogleDriveAccountCheckpointV2Candidates,
   downloadGoogleDriveAccountCheckpointV2Candidate
 } from './sync-google-drive-account-checkpoint-v2-transport.ts'
-import { selectDominantAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-selection.ts'
+import {
+  selectDominantAccountCloudCheckpointV2,
+  type AccountCloudCheckpointSelectionCandidate
+} from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { importGoogleDriveAccountCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-import.ts'
 
 function recordPublishedSnapshotBaseline(
@@ -101,7 +104,7 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
       reference => reference.registryDigest === registry.registryDigest
     )
     if (compatibleReferences.length > 0) {
-      const candidates = []
+      const candidates: AccountCloudCheckpointSelectionCandidate[] = []
       for (const reference of compatibleReferences) {
         const checkpoint = await downloadGoogleDriveAccountCheckpointV2Candidate({
           accessToken, reference, fetcher
