@@ -123,3 +123,26 @@ smuggled into the change payload or counted as business changes.
 No retention or deletion implementation is authorized by this audit. The
 first acknowledgement implementation must be additive, tested with a
 transactional cursor fixture, and read-only with respect to Drive history.
+
+## Account device registry implementation update (2026-12-26)
+
+Migration 026 adds a separate local account-workspace registry keyed by
+workspace, device, and registration generation. It does not repurpose the
+legacy shared `devices` table. A stable registration builder persists the
+installation's initial device name, protocol version, supported entity types,
+and registration timestamp. A retired or modified registration fails closed;
+the builder does not silently reactivate it or change its identity.
+
+The Drive transport publishes deterministic immutable registration files in
+`appDataFolder`, verifies upload metadata and downloaded content digests,
+supports idempotent retries, and provides bounded listing and verified
+download. The account connection flow publishes this computer's registration
+only after the initial snapshot has been safely published or restored. If
+registration publication fails, account setup remains not-ready and the user
+can retry connection; the app does not start normal background sync.
+
+This is the first registration layer, not yet a complete registry authority.
+The next work must reconcile the complete cloud registry, validate each
+acknowledgement against actual origin publication-ledger sequences, and define
+audited retirement/re-enrolment. No device is auto-retired and no cloud journal
+history is deleted.
