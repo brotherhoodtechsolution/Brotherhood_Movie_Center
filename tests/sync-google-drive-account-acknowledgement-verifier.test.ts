@@ -11,6 +11,7 @@ const workspaceId = '33333333-3333-4333-8333-333333333333'
 const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const remoteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const otherId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const otherOriginId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const token = 'google_access_token_long_enough_for_test'
 const digest = 'a'.repeat(64)
 
@@ -82,9 +83,9 @@ test('verifies the latest registered device acknowledgement against contiguous p
   try {
     const result = await verifyGoogleDriveAccountAcknowledgements({
       db, accessToken: token, workspaceId,
-      registeredDeviceIds: new Set([localId, remoteId]),
+      registeredDeviceIds: new Set([localId, remoteId, otherId, otherOriginId]),
       dependencies: {
-        list: async () => [older, latest, reference(otherId, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 9, '3')],
+        list: async () => [older, latest, reference(otherId, otherOriginId, 9, '3')],
         download: async ({ reference: ref }) => {
           downloads += 1
           assert.deepEqual(ref, latest)
