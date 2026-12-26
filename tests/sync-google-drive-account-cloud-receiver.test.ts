@@ -210,3 +210,48 @@ test('refuses to apply journal events from a computer absent from the verified a
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM sync_cloud_receive_cursors').get() as { n: number }).n, 0)
   } finally { db.close() }
 })
+
+
+test('restored checkpoint cursor skips covered journal history and applies only the next sequence', async () => {
+  const db = dbFixture()
+  const changes = [1, 2, 3, 4, 5].map(validCloudChange)
+  const references = changes.map(cloudReference)
+  const appliedSequences: number[] = []
+  try {
+    // Model a v2 checkpoint import: the remote origin's durable cursor and
+    // sync state already include all changes through sequence four.
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'restored cloud origin', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 4, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
+
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
+        const fileId = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.id === fileId)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        appliedSequences.push(change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, remoteId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+
+    assert.deepEqual(appliedSequences, [5])
+    assert.equal(result.discovered, 5)
+    assert.equal(result.applied, 1)
+    assert.equal(result.waitingForSequence, 0)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 5)
+    assert.equal((db.prepare('SELECT last_server_sequence FROM sync_state WHERE device_id = ?')
+      .get(remoteId) as { last_server_sequence: number }).last_server_sequence, 5)
+  } finally { db.close() }
+})
