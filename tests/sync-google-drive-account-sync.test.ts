@@ -469,3 +469,86 @@ test('production account sync refuses to run without secure signing-key storage'
   }
 })
 
+
+test('publishes this computer signed credential before registry reconciliation and journal work', async () => {
+  const db = fixture()
+  const order: string[] = []
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      storageDirectory: 'secure-sync-test',
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishLocalCredentialBinding: async input => {
+          assert.equal(input.storageDirectory, 'secure-sync-test')
+          assert.equal(input.registration.deviceId, localId)
+          order.push('credential')
+        },
+        reconcileDeviceRegistry: async () => {
+          order.push('registry')
+          return {
+            registrations: [],
+            registeredDeviceIds: new Set([localId]),
+            registryDigest: 'c'.repeat(64)
+          }
+        },
+        publishChange: async () => {
+          order.push('publish')
+          return { status: 'idle' as const }
+        },
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 0, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        buildAcknowledgements: () => [],
+        verifyAcknowledgements: async () => []
+      }
+    })
+    assert.deepEqual(order, ['credential', 'registry', 'publish', 'receive'])
+    assert.equal(result.conflictCount, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('a failed local credential publication blocks registry and journal synchronization', async () => {
+  const db = fixture()
+  let registryCalls = 0
+  let publishCalls = 0
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      storageDirectory: 'secure-sync-test',
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishLocalCredentialBinding: async () => {
+          throw new Error('local credential publication failed')
+        },
+        reconcileDeviceRegistry: async () => {
+          registryCalls += 1
+          return {
+            registrations: [],
+            registeredDeviceIds: new Set([localId]),
+            registryDigest: 'c'.repeat(64)
+          }
+        },
+        publishChange: async () => {
+          publishCalls += 1
+          return { status: 'idle' as const }
+        },
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    }), /local credential publication failed/)
+    assert.equal(registryCalls, 0)
+    assert.equal(publishCalls, 0)
+  } finally {
+    db.close()
+  }
+})
+
