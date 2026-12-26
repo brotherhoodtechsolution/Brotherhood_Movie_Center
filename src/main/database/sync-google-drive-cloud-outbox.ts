@@ -74,6 +74,32 @@ export function mapLocalQueueRowToCloudChange(
   }
 }
 
+function saveCloudPublication(
+  db: Database.Database,
+  change: GoogleDriveCloudChange,
+  reference: GoogleDriveCloudChangeReference
+): void {
+  const save = db.transaction(() => {
+    db.prepare(`
+      INSERT OR IGNORE INTO sync_cloud_publications(
+        change_id, origin_device_id, device_sequence, drive_file_id, content_digest
+      ) VALUES (?, ?, ?, ?, ?)
+    `).run(change.changeId, change.originDeviceId, change.deviceSequence, reference.fileId, reference.digest)
+    const stored = db.prepare(`
+      SELECT origin_device_id, device_sequence, drive_file_id, content_digest
+      FROM sync_cloud_publications WHERE change_id = ?
+    `).get(change.changeId) as {
+      origin_device_id: string; device_sequence: number; drive_file_id: string; content_digest: string
+    } | undefined
+    if (!stored || stored.origin_device_id !== change.originDeviceId ||
+        stored.device_sequence !== change.deviceSequence || stored.drive_file_id !== reference.fileId ||
+        stored.content_digest !== reference.digest) {
+      throw new Error('The cloud publication ledger conflicts with the verified Google Drive record.')
+    }
+  })
+  save()
+}
+
 export type GoogleDriveCloudOutboxResult =
   | { status: 'idle' }
   | { status: 'published'; changeId: string; reference: GoogleDriveCloudChangeReference }
@@ -113,24 +139,75 @@ export async function publishNextGoogleDriveCloudChange(input: {
     change,
     ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
-  const save = input.db.transaction(() => {
-    input.db.prepare(`
-      INSERT OR IGNORE INTO sync_cloud_publications(
-        change_id, origin_device_id, device_sequence, drive_file_id, content_digest
-      ) VALUES (?, ?, ?, ?, ?)
-    `).run(change.changeId, change.originDeviceId, change.deviceSequence, reference.fileId, reference.digest)
-    const stored = input.db.prepare(`
-      SELECT origin_device_id, device_sequence, drive_file_id, content_digest
-      FROM sync_cloud_publications WHERE change_id = ?
-    `).get(change.changeId) as {
-      origin_device_id: string; device_sequence: number; drive_file_id: string; content_digest: string
-    } | undefined
-    if (!stored || stored.origin_device_id !== change.originDeviceId ||
-        stored.device_sequence !== change.deviceSequence || stored.drive_file_id !== reference.fileId ||
-        stored.content_digest !== reference.digest) {
-      throw new Error('The cloud publication ledger conflicts with the verified Google Drive record.')
-    }
-  })
-  save()
+  saveCloudPublication(input.db, change, reference)
   return { status: 'published', changeId: change.changeId, reference }
+}
+
+/**
+ * Publishes a bounded sequence-ordered batch with limited parallel uploads.
+ * Every record is still individually downloaded and verified before its local
+ * publication ledger entry is committed. Failed records remain retryable.
+ */
+export async function publishGoogleDriveCloudChangesBatch(input: {
+  db: Database.Database
+  accessToken: string
+  workspaceId: string
+  fetcher?: typeof fetch
+  limit?: number
+  concurrency?: number
+  publish?: typeof publishGoogleDriveCloudChange
+}): Promise<{ publishedCount: number }> {
+  const deviceId = readLocalDeviceId(input.db)
+  if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
+  const limit = input.limit ?? 20
+  const concurrency = input.concurrency ?? 4
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    throw new Error('Cloud outbox batch limits are invalid.')
+  }
+  const rows = input.db.prepare(`
+    SELECT q.id, q.origin_device_id, q.device_sequence, q.protocol_version,
+      q.entity_type, q.entity_sync_id, q.operation, q.entity_version,
+      q.payload, q.created_at
+    FROM sync_queue q
+    LEFT JOIN sync_cloud_publications p ON p.change_id = q.id
+    LEFT JOIN sync_cloud_snapshot_source_baselines b
+      ON b.workspace_id = ? AND b.origin_device_id = q.device_id
+    WHERE q.device_id = ? AND p.change_id IS NULL
+      AND (b.origin_device_id IS NULL OR q.device_sequence > b.last_sequence)
+    ORDER BY q.device_sequence ASC
+    LIMIT ?
+  `).all(input.workspaceId, deviceId, limit) as LocalQueueRow[]
+  const changes = rows.map(row => mapLocalQueueRowToCloudChange(row, input.workspaceId, deviceId))
+  if (changes.length === 0) return { publishedCount: 0 }
+
+  const publish = input.publish ?? publishGoogleDriveCloudChange
+  let nextIndex = 0
+  let publishedCount = 0
+  let firstError: unknown
+  const worker = async (): Promise<void> => {
+    while (firstError === undefined) {
+      const index = nextIndex
+      nextIndex += 1
+      if (index >= changes.length) return
+      const change = changes[index]
+      try {
+        const reference = await publish({
+          accessToken: input.accessToken,
+          change,
+          ...(input.fetcher ? { fetcher: input.fetcher } : {})
+        })
+        saveCloudPublication(input.db, change, reference)
+        publishedCount += 1
+      } catch (error) {
+        if (firstError === undefined) firstError = error
+      }
+    }
+  }
+  await Promise.all(Array.from(
+    { length: Math.min(concurrency, changes.length) },
+    () => worker()
+  ))
+  if (firstError !== undefined) throw firstError
+  return { publishedCount }
 }
