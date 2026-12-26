@@ -96,7 +96,10 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const rows = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
+      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready',
+        'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error',
+        'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count',
+        'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count')
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
@@ -105,7 +108,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       accountConnected: Boolean(settings.get('google_drive_auto_refresh_token_encrypted')),
       automaticWorkspaceConfigured: Boolean(settings.get('google_drive_auto_workspace_file_id') && settings.get('google_drive_auto_workspace_id') && settings.get('google_drive_auto_sync_ready') === 'true'),
       automaticSyncReady: settings.get('google_drive_auto_sync_ready') === 'true',
-      workspaceId: settings.get('google_drive_auto_workspace_id') ?? null
+      workspaceId: settings.get('google_drive_auto_workspace_id') ?? null,
+      syncState: settings.get('google_drive_auto_sync_state') ?? 'idle',
+      lastSuccessfulSyncAt: settings.get('google_drive_auto_last_success_at') ?? null,
+      lastSyncError: settings.get('google_drive_auto_last_error') ?? null,
+      lastPublishedCount: Number(settings.get('google_drive_auto_last_published_count') ?? 0),
+      lastReceivedCount: Number(settings.get('google_drive_auto_last_received_count') ?? 0),
+      conflictCount: Number(settings.get('google_drive_auto_last_conflict_count') ?? 0),
+      waitingForSequence: Number(settings.get('google_drive_auto_last_waiting_count') ?? 0)
     }
   })
 
