@@ -20,6 +20,11 @@ type SyncDependencies = {
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
 
+export async function waitForGoogleDriveAccountSync(db: Database.Database): Promise<void> {
+  const active = activeCycles.get(db)
+  if (active) await active.catch(() => undefined)
+}
+
 function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
   const save = db.prepare(`
     INSERT INTO app_settings (setting_key, setting_value)
