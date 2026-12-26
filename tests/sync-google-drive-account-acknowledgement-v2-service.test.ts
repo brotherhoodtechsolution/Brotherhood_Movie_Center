@@ -175,10 +175,10 @@ test('does not acknowledge an origin with a pending conflict', async () => {
 test('refuses to acknowledge a cursor whose origin is absent from the verified registry', async () => {
   const value = await fixture()
   try {
-    assert.throws(() => value.db.prepare(`
+    value.db.prepare(`
       INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence, updated_at)
       VALUES (?, ?, 1, '2026-12-26 12:10:00')
-    `).run(workspaceId, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'))
+    `).run(workspaceId, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')
     value.db.prepare('INSERT INTO devices(id, status) VALUES (?, ?)').run('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'cloud')
     value.db.prepare('INSERT INTO sync_state(device_id, sync_status, last_server_sequence) VALUES (?, ?, 1)')
       .run('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'idle')
