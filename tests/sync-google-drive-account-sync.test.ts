@@ -76,6 +76,36 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
   }
 })
 
+test('a cycle with conflicts does not update the last successful sync timestamp', async () => {
+  const db = fixture()
+  const previousSuccess = '2026-12-20T10:00:00.000Z'
+  db.prepare(`
+    INSERT INTO app_settings(setting_key, setting_value)
+    VALUES ('google_drive_auto_last_success_at', ?)
+  `).run(previousSuccess)
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 1, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    })
+    assert.equal(result.conflictCount, 1)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    const lastSuccess = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_success_at'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'attention')
+    assert.equal(lastSuccess.setting_value, previousSuccess)
+  } finally {
+    db.close()
+  }
+})
+
 test('scheduler shutdown waits for a manual cloud sync cycle before database close', async () => {
   const db = fixture()
   const tokenGate = deferred<string>()
