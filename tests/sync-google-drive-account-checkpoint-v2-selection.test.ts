@@ -35,7 +35,7 @@ function candidate(localSequence: number, remoteSequence: number, checkpointId: 
     protocolVersion: 1,
     snapshotId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
     sourceDeviceId: localId,
-    sourceLastSequence: localSequence + 1,
+    sourceLastSequence: localSequence,
     createdAt,
     profile: {
       syncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
