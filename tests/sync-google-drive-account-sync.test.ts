@@ -269,11 +269,15 @@ test('publishes acknowledgements after receive processing and reports their coun
   const db = fixture()
   const order: string[] = []
   const acknowledgement = {
-    protocolVersion: 1 as const, workspaceId,
+    protocolVersion: 2 as const, workspaceId,
     acknowledgingDeviceId: localId,
+    registrationGeneration: 1,
+    credentialBindingId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    credentialFingerprintSha256: 'a'.repeat(64),
     originDeviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     highestContiguousSequence: 3,
-    createdAt: '2026-12-26T12:00:00.000Z'
+    createdAt: '2026-12-26T12:00:00.000Z',
+    signatureBase64Url: 'A'.repeat(86)
   }
   try {
     const result = await runGoogleDriveAccountSync({
@@ -287,18 +291,26 @@ test('publishes acknowledgements after receive processing and reports their coun
           order.push('receive')
           return { discovered: 1, applied: 1, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
         },
-        buildAcknowledgements: () => {
+        buildAcknowledgementsV2: async input => {
+          assert.equal(input.workspaceId, workspaceId)
           order.push('build')
           return [acknowledgement]
         },
-        publishAcknowledgement: async ({ accessToken, acknowledgement: value }) => {
+        publishAcknowledgementV2: async ({ accessToken, acknowledgement: value }) => {
           assert.equal(accessToken, 'access-token')
           assert.deepEqual(value, acknowledgement)
           order.push('publish')
-          return { fileId: 'drive_ack_file_123456789', digest: 'a'.repeat(64) }
+          return { fileId: 'drive_ack_v2_file_123456', digest: 'a'.repeat(64) }
         },
         reconcileDeviceRegistry: async () => ({
-          registrations: [],
+          registrations: [
+            { protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1, deviceName: 'Main', supportedEntityTypes: [], registeredAt: '2026-12-26T10:00:00.000Z' },
+            { protocolVersion: 1, workspaceId, deviceId: acknowledgement.originDeviceId, registrationGeneration: 1, deviceName: 'Remote', supportedEntityTypes: [], registeredAt: '2026-12-26T10:00:00.000Z' }
+          ],
+          credentialBindings: [{
+            registration: { protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1, deviceName: 'Main', supportedEntityTypes: [], registeredAt: '2026-12-26T10:00:00.000Z' },
+            binding: { bindingId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', keyFingerprintSha256: 'a'.repeat(64) } as never
+          }],
           registeredDeviceIds: new Set([localId, acknowledgement.originDeviceId]),
           registryDigest: 'f'.repeat(64)
         }),
@@ -314,14 +326,16 @@ test('publishes acknowledgements after receive processing and reports their coun
             workspaceId
           } as never
         },
-        verifyAcknowledgements: async ({ registeredDeviceIds }) => {
-          assert.ok(registeredDeviceIds.has(localId))
+        verifyAcknowledgementsV2: async ({ registrations }) => {
+          assert.equal(registrations.length, 2)
           order.push('verify')
           return [{
             acknowledgingDeviceId: acknowledgement.originDeviceId,
+            registrationGeneration: 1,
+            credentialBindingId: acknowledgement.credentialBindingId,
             originDeviceId: localId,
             highestContiguousSequence: 3,
-            fileId: 'drive_ack_file_123456789',
+            fileId: 'drive_ack_v2_file_123456',
             digest: 'a'.repeat(64)
           }]
         }
