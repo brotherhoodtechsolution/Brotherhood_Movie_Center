@@ -50,6 +50,9 @@ function validateCandidate(
   }
   assertValidAccountCloudCheckpointV2(candidate.checkpoint)
   const checkpoint = candidate.checkpoint
+  if (checkpoint.registryDigest !== candidate.registryDigest) {
+    throw new Error('Checkpoint content and Drive registry metadata disagree.')
+  }
   if (checkpoint.workspaceId !== workspaceId) {
     throw new Error('Checkpoint candidate belongs to a different account workspace.')
   }
