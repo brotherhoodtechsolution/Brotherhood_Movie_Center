@@ -131,6 +131,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   lastReceivedCount: number
   conflictCount: number
   waitingForSequence: number
+  pendingReceiveCount: number
   pendingConflictCount: number
   pendingConflicts: {
     id: string
@@ -141,7 +142,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     reason: string
     detectedAt: string
   }[]
-}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflictCount: 0, pendingConflicts: [] })
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
 
 
   useEffect(() => {
@@ -1165,7 +1166,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       )}
       <div className="documents-setting-info">
         <span>Background sync status</span>
-        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? (googleDriveSyncStatus.pendingReceiveCount > 0 ? `Receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : 'Synchronizing…') : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
       </div>
       <div className="documents-setting-info">
         <span>Last successful sync</span>
