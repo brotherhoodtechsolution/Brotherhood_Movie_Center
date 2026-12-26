@@ -36,3 +36,12 @@ export function listPendingGoogleDriveSyncConflicts(
     LIMIT ?
   `).all(limit) as PendingGoogleDriveSyncConflict[]
 }
+
+export function countPendingGoogleDriveSyncConflicts(db: Database.Database): number {
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM sync_conflict_records
+    WHERE resolution_status = 'pending'
+  `).get() as { count: number }
+  return row.count
+}
