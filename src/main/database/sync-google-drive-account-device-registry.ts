@@ -145,27 +145,19 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     verifiedEventReferences.push({ reference, event })
   }
 
-  // Upgrade registrations created by earlier app versions. The full cloud
-  // listing is already verified and paginated; publish only missing deterministic
-  // registration events. Existing contradictory events are never repaired here.
+  // Upgrade registrations created by earlier app versions. Build missing
+  // deterministic events in memory first; do not mutate Drive until the complete
+  // registry and every device's signed credential have passed verification.
   const registeredEventKeys = new Set(events
     .filter(event => event.eventType === 'device_registered')
     .map(event => event.deviceId + ':' + event.registrationGeneration))
+  const pendingBackfillEvents: GoogleDriveAccountDeviceRegistryEvent[] = []
   for (const registration of registrations) {
     const key = registration.deviceId + ':' + registration.registrationGeneration
     if (registeredEventKeys.has(key)) continue
     const event = buildGoogleDriveAccountDeviceRegisteredEvent({ registration })
-    const reference = await publishEvent({
-      accessToken: input.accessToken, event, fetcher
-    })
-    if (reference.workspaceId !== input.workspaceId || reference.eventId !== event.eventId ||
-        reference.deviceId !== event.deviceId ||
-        reference.registrationGeneration !== event.registrationGeneration ||
-        reference.eventType !== event.eventType || reference.digest !== digest(event)) {
-      throw new Error('Backfilled account registration event does not match its immutable cloud identity.')
-    }
     events.push(event)
-    verifiedEventReferences.push({ reference, event })
+    pendingBackfillEvents.push(event)
     registeredEventKeys.add(key)
   }
 
@@ -225,6 +217,22 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       digest: reference.digest
     })
   }
+  // Only publish legacy event backfills after all remote signing identities
+  // have been validated. A missing or tampered credential must not cause a
+  // partially upgraded cloud registry as a side effect of a failed sync.
+  for (const event of pendingBackfillEvents) {
+    const reference = await publishEvent({
+      accessToken: input.accessToken, event, fetcher
+    })
+    if (reference.workspaceId !== input.workspaceId || reference.eventId !== event.eventId ||
+        reference.deviceId !== event.deviceId ||
+        reference.registrationGeneration !== event.registrationGeneration ||
+        reference.eventType !== event.eventType || reference.digest !== digest(event)) {
+      throw new Error('Backfilled account registration event does not match its immutable cloud identity.')
+    }
+    verifiedEventReferences.push({ reference, event })
+  }
+
   verifiedCredentialDigests.sort((a, b) =>
     a.deviceId.localeCompare(b.deviceId) || a.registrationGeneration - b.registrationGeneration)
   const completeRegistryDigest = digest({
