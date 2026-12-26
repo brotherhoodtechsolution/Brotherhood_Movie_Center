@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
-import { runGoogleDriveAccountSync } from './sync-google-drive-account-sync.ts'
+import { runGoogleDriveAccountSync, waitForGoogleDriveAccountSync } from './sync-google-drive-account-sync.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
@@ -107,7 +107,13 @@ export function createGoogleDriveSyncScheduler(input: {
     stop: async () => {
       if (timer) clearInterval(timer)
       timer = null
-      await activeRun
+      try {
+        await activeRun
+      } finally {
+        // A manual IPC-triggered cycle is shared with this scheduler but may not
+        // be represented by activeRun. Wait for it before the database closes.
+        await waitForGoogleDriveAccountSync(input.db)
+      }
     },
     isRunning: () => timer !== null,
     runNow
