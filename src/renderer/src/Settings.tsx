@@ -1121,6 +1121,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <h4>Automatic account sync</h4>
       <p>Use the same Google account on every computer. No folder selection, device pairing, QR code, or manual send/receive step is needed for the new account-based sync.</p>
       <p>Google sign-in credentials are protected by this computer&apos;s operating-system secure storage. Keep two-step verification enabled on your Google account.</p>
+      <p>To switch to a different Google account, disconnect this computer first. Disconnecting removes only this computer&apos;s saved connection; it does not delete cloud data or local business records.</p>
       <div className="sync-readiness-note">
         <strong>How it works</strong>
         <p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account. Later changes are exchanged automatically while the application is running and the internet is available.</p>
