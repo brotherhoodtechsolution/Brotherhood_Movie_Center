@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { receiveGoogleDriveAccountCloudChanges } from '../src/main/database/sync-google-drive-account-cloud-receiver.ts'
+import { googleDriveCloudReceiveStagingMigration } from '../src/main/database/migrations/028_google_drive_cloud_receive_staging.ts'
 import type { IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
@@ -19,6 +20,7 @@ function dbFixture(): Database.Database {
     CREATE TABLE sync_peer_delivery_state(peer_device_id TEXT PRIMARY KEY, bootstrap_status TEXT NOT NULL DEFAULT 'pending');
     CREATE TRIGGER cloud_peer AFTER INSERT ON devices WHEN NEW.id <> (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id') BEGIN INSERT OR IGNORE INTO sync_peer_delivery_state(peer_device_id) VALUES (NEW.id); END;
   `)
+  googleDriveCloudReceiveStagingMigration.up(db)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   return db
 }
