@@ -92,12 +92,12 @@ function canonical(value: unknown): unknown {
   return value
 }
 
-function validCloudChange(sequence: number): Record<string, unknown> {
+function validCloudChange(sequence: number, originDeviceId = remoteId): Record<string, unknown> {
   return {
     protocolVersion: 1,
     workspaceId,
     changeId: sequence.toString(16).padStart(32, '0'),
-    originDeviceId: remoteId,
+    originDeviceId,
     deviceSequence: sequence,
     entityType: 'business_profile',
     entitySyncId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
@@ -118,7 +118,7 @@ function cloudReference(change: Record<string, unknown>): Record<string, unknown
     trashed: false,
     appProperties: {
       productId: 'brotherhood-movie-center', workspaceId, recordType: 'change',
-      changeId: change.changeId, originDeviceId: remoteId,
+      changeId: change.changeId, originDeviceId: String(change.originDeviceId),
       deviceSequence: String(sequence), digest
     }
   }
@@ -253,5 +253,73 @@ test('restored checkpoint cursor skips covered journal history and applies only 
       .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 5)
     assert.equal((db.prepare('SELECT last_server_sequence FROM sync_state WHERE device_id = ?')
       .get(remoteId) as { last_server_sequence: number }).last_server_sequence, 5)
+  } finally { db.close() }
+})
+
+
+test('replays multiple registered origins independently from their checkpoint cursors', async () => {
+  const db = dbFixture()
+  const secondRemoteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const changes = [
+    validCloudChange(2, secondRemoteId),
+    validCloudChange(3, remoteId),
+    validCloudChange(1, remoteId),
+    validCloudChange(1, secondRemoteId),
+    validCloudChange(2, remoteId)
+  ]
+  const references = changes.map(cloudReference)
+  const applied: string[] = []
+  try {
+    for (const [origin, baseline] of [[remoteId, 2], [secondRemoteId, 1]] as const) {
+      db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'restored cloud origin', 'cloud')").run(origin)
+      db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, ?, 'idle')").run(origin, baseline)
+      db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, ?)").run(workspaceId, origin, baseline)
+    }
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId, secondRemoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
+        const fileId = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.id === fileId)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        applied.push(change.originDeviceId + ':' + change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, change.originDeviceId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, change.originDeviceId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.deepEqual(applied, [remoteId + ':3', secondRemoteId + ':2'])
+    assert.equal(result.discovered, 5)
+    assert.equal(result.applied, 2)
+    assert.equal(result.waitingForSequence, 0)
+    assert.deepEqual(
+      db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? ORDER BY origin_device_id')
+        .all(workspaceId),
+      [
+        { origin_device_id: remoteId, last_applied_sequence: 3 },
+        { origin_device_id: secondRemoteId, last_applied_sequence: 2 }
+      ]
+    )
+  } finally { db.close() }
+})
+
+test('rejects a restored origin whose cursor disagrees with its sync state even when all cloud changes are covered', async () => {
+  const db = dbFixture()
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'restored cloud origin', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 3, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId]),
+      fetcher: async () => driveResponse({ files: [ref(remoteId, 2)] })
+    }), /cursor and synchronization state disagree/)
   } finally { db.close() }
 })
