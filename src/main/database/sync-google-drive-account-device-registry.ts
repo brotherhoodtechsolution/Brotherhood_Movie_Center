@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import {
   downloadGoogleDriveAccountDeviceRegistration,
@@ -5,12 +6,36 @@ import {
   type GoogleDriveAccountDeviceRegistrationReference
 } from './sync-google-drive-account-device-registration-transport.ts'
 import type { GoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
+import {
+  downloadGoogleDriveAccountDeviceRegistryEvent,
+  listGoogleDriveAccountDeviceRegistryEvents,
+  type GoogleDriveAccountDeviceRegistryEvent,
+  type GoogleDriveAccountDeviceRegistryEventReference
+} from './sync-google-drive-account-device-registry-events-transport.ts'
+import { verifyGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry-verifier.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const HASH = /^[a-f0-9]{64}$/
 
 type RegistryDependencies = {
   list: typeof listGoogleDriveAccountDeviceRegistrations
   download: typeof downloadGoogleDriveAccountDeviceRegistration
+  listEvents: typeof listGoogleDriveAccountDeviceRegistryEvents
+  downloadEvent: typeof downloadGoogleDriveAccountDeviceRegistryEvent
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (typeof value === 'object' && value !== null) {
+    const row = value as Record<string, unknown>
+    return '{' + Object.keys(row).sort().map(key => JSON.stringify(key) + ':' + canonical(row[key])).join(',') + '}'
+  }
+  throw new Error('Account device registry contains an unsupported value.')
+}
+function digest(value: unknown): string {
+  return createHash('sha256').update(canonical(value), 'utf8').digest('hex')
 }
 
 function localDeviceId(db: Database.Database): string {
@@ -41,9 +66,9 @@ function sameRegistration(
 }
 
 /**
- * Downloads and reconciles the complete account registration set before the
- * receiver is allowed to accept journal events from other installations.
- * Unknown generations and contradictory local records fail closed.
+ * Reconciles registrations and their immutable event history before any
+ * journal publication, receipt, acknowledgement, or checkpoint work begins.
+ * Incomplete or contradictory history fails closed.
  */
 export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   db: Database.Database
@@ -56,6 +81,9 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
   const download = input.dependencies?.download ?? downloadGoogleDriveAccountDeviceRegistration
+  const listEvents = input.dependencies?.listEvents ?? listGoogleDriveAccountDeviceRegistryEvents
+  const downloadEvent = input.dependencies?.downloadEvent ?? downloadGoogleDriveAccountDeviceRegistryEvent
+
   const references: GoogleDriveAccountDeviceRegistrationReference[] = await list({
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
   })
@@ -70,9 +98,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     if (reference.registrationGeneration !== 1) {
       throw new Error('This account device registration generation is not supported yet. Sync is paused for safe recovery.')
     }
-    const registration = await download({
-      accessToken: input.accessToken, reference, fetcher
-    })
+    const registration = await download({ accessToken: input.accessToken, reference, fetcher })
     if (registration.workspaceId !== input.workspaceId ||
         registration.deviceId !== reference.deviceId ||
         registration.registrationGeneration !== reference.registrationGeneration) {
@@ -81,10 +107,76 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     registrations.push(registration)
   }
 
-  const localId = localDeviceId(input.db)
-  if (!generations.has(localId)) {
-    throw new Error('This computer is not registered in the Google account workspace. Reconnect the account before syncing.')
+  const eventReferences: GoogleDriveAccountDeviceRegistryEventReference[] = await listEvents({
+    accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
+  })
+  const events: GoogleDriveAccountDeviceRegistryEvent[] = []
+  const verifiedEventReferences: Array<{ reference: GoogleDriveAccountDeviceRegistryEventReference; event: GoogleDriveAccountDeviceRegistryEvent }> = []
+  for (const reference of eventReferences) {
+    const event = await downloadEvent({ accessToken: input.accessToken, reference, fetcher })
+    if (reference.workspaceId !== input.workspaceId ||
+        reference.eventId !== event.eventId ||
+        reference.deviceId !== event.deviceId ||
+        reference.registrationGeneration !== event.registrationGeneration ||
+        reference.eventType !== event.eventType ||
+        !HASH.test(reference.digest) ||
+        digest(event) !== reference.digest) {
+      throw new Error('Downloaded account registry event does not match its cloud reference or content digest.')
+    }
+    events.push(event)
+    verifiedEventReferences.push({ reference, event })
   }
+
+  const verified = verifyGoogleDriveAccountDeviceRegistry({
+    workspaceId: input.workspaceId, registrations, events
+  })
+  const localId = localDeviceId(input.db)
+  if (!verified.activeDeviceIds.has(localId)) {
+    throw new Error('This computer is not an active registered member of the Google account workspace. Sync is paused.')
+  }
+
+  // Persist the verified immutable event mirror before deriving local registry
+  // state. Any pre-existing local mismatch is a recovery condition.
+  const now = new Date().toISOString()
+  const persistEvents = input.db.transaction(() => {
+    const insert = input.db.prepare(`
+      INSERT OR IGNORE INTO sync_cloud_account_device_registry_events (
+        workspace_id, event_id, device_id, registration_generation, event_type,
+        event_digest, event_payload_json, occurred_at, verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const read = input.db.prepare(`
+      SELECT device_id, registration_generation, event_type, event_digest,
+        event_payload_json, occurred_at
+      FROM sync_cloud_account_device_registry_events
+      WHERE workspace_id = ? AND event_id = ?
+    `)
+    for (const { reference, event } of verifiedEventReferences) {
+      const payload = canonical(event)
+      insert.run(input.workspaceId, event.eventId, event.deviceId,
+        event.registrationGeneration, event.eventType, reference.digest,
+        payload, event.occurredAt, now)
+      const stored = read.get(input.workspaceId, event.eventId) as {
+        device_id: string; registration_generation: number; event_type: string
+        event_digest: string; event_payload_json: string; occurred_at: string
+      } | undefined
+      if (!stored || stored.device_id !== event.deviceId ||
+          stored.registration_generation !== event.registrationGeneration ||
+          stored.event_type !== event.eventType || stored.event_digest !== reference.digest ||
+          stored.event_payload_json !== payload || stored.occurred_at !== event.occurredAt) {
+        throw new Error('A saved immutable account registry event conflicts with verified cloud history. Sync is paused for recovery.')
+      }
+    }
+  })
+  persistEvents()
+
+  // Retirement changes the set of valid origins. Until retired-origin journal
+  // draining and checkpoint-vector handling are implemented, stop rather than
+  // silently excluding a computer whose history may still be needed.
+  if (verified.devices.some(device => device.status === 'retired')) {
+    throw new Error('This account contains a retired computer. Safe retired-device history handling is not yet available; automatic sync is paused for recovery.')
+  }
+
   const savedRegistrations = input.db.prepare(`
     SELECT device_id, registration_generation
     FROM sync_cloud_account_device_registrations
@@ -95,8 +187,8 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       throw new Error('The cloud account registry is missing a previously known computer registration. Sync is paused for account recovery.')
     }
   }
-  const now = new Date().toISOString()
-  const persist = input.db.transaction(() => {
+
+  const persistRegistrations = input.db.transaction(() => {
     const insert = input.db.prepare(`
       INSERT OR IGNORE INTO sync_cloud_account_device_registrations (
         workspace_id, device_id, registration_generation, device_name,
@@ -115,19 +207,12 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       WHERE workspace_id = ? AND device_id = ? AND registration_generation = ?
     `)
     for (const registration of registrations) {
-      insert.run(
-        input.workspaceId, registration.deviceId, registration.registrationGeneration,
+      insert.run(input.workspaceId, registration.deviceId, registration.registrationGeneration,
         registration.deviceName, registration.protocolVersion,
-        JSON.stringify(registration.supportedEntityTypes), registration.registeredAt, now
-      )
-      const stored = read.get(
-        input.workspaceId, registration.deviceId, registration.registrationGeneration
-      ) as {
-        device_name: string
-        protocol_version: number
-        supported_entity_types: string
-        registered_at: string
-        status: string
+        JSON.stringify(registration.supportedEntityTypes), registration.registeredAt, now)
+      const stored = read.get(input.workspaceId, registration.deviceId, registration.registrationGeneration) as {
+        device_name: string; protocol_version: number; supported_entity_types: string
+        registered_at: string; status: string
       } | undefined
       if (!stored || !sameRegistration(stored, registration)) {
         throw new Error('A saved account device registration conflicts with the verified cloud registry. Sync is paused for recovery.')
@@ -135,9 +220,6 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       touch.run(now, input.workspaceId, registration.deviceId, registration.registrationGeneration)
     }
   })
-  persist()
-  return {
-    registrations,
-    registeredDeviceIds: new Set(registrations.map(item => item.deviceId))
-  }
+  persistRegistrations()
+  return { registrations, registeredDeviceIds: verified.activeDeviceIds }
 }
