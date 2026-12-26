@@ -166,6 +166,12 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     if (!cursorExists) {
       ensureCloudOrigin(input.db, input.workspaceId, originDeviceId, changes[0].deviceSequence)
     }
+    const registeredOrigin = input.db.prepare(
+      'SELECT status FROM devices WHERE id = ?'
+    ).get(originDeviceId) as { status: string } | undefined
+    if (!registeredOrigin || registeredOrigin.status !== 'cloud') {
+      throw new Error('Account cloud origin is missing its cloud-device identity. Sync is paused for recovery.')
+    }
     let cursor = readCursor(input.db, input.workspaceId, originDeviceId)
     const originState = input.db.prepare(
       'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
