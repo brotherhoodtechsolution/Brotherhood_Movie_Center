@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { receiveGoogleDriveAccountCloudChanges } from '../src/main/database/sync-google-drive-account-cloud-receiver.ts'
+import type { IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
 const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
