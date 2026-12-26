@@ -12,8 +12,8 @@ function fixture(): Database.Database {
   googleDriveCloudReceiveStagingMigration.up(db)
   db.prepare(`
     INSERT INTO sync_cloud_receive_feed_windows (
-      workspace_id, start_page_token, next_page_token, phase
-    ) VALUES (?, 'start-token', 'next-token', 'collecting')
+      workspace_id, scan_kind, start_page_token, next_page_token, phase
+    ) VALUES (?, 'change_feed', 'start-token', 'next-token', 'collecting')
   `).run(workspaceId)
   return db
 }
