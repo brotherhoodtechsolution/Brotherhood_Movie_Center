@@ -1,20 +1,11 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { runGoogleDriveAccountSync } from './sync-google-drive-account-sync.ts'
+import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
+import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
+import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 
 const DEFAULT_INTERVAL_MS = 60_000
-
-function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
-  const save = db.prepare(`
-    INSERT INTO app_settings (setting_key, setting_value)
-    VALUES (?, ?)
-    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
-  `)
-  const transaction = db.transaction(() => {
-    for (const [key, value] of Object.entries(values)) save.run(key, value)
-  })
-  transaction()
-}
 
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
