@@ -6,6 +6,8 @@ import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-accou
 import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
+import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
@@ -29,6 +31,7 @@ type SyncDependencies = {
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
+  publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
   createCheckpoint?: typeof createAccountCloudCheckpointV2
@@ -104,6 +107,7 @@ export function runGoogleDriveAccountSync(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
   workspaceId: string
+  storageDirectory?: string
   platform?: NodeJS.Platform
   dependencies?: SyncDependencies
 }): Promise<GoogleDriveAccountSyncResult> {
@@ -135,6 +139,23 @@ export function runGoogleDriveAccountSync(input: {
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
+      if (!input.dependencies?.receiveChanges || input.dependencies?.reconcileDeviceRegistry) {
+        if (!input.storageDirectory) {
+          throw new Error('Secure device-key storage is not configured. Automatic sync is paused until this computer can publish its own signed credential.')
+        }
+        const localRegistration = buildGoogleDriveAccountDeviceRegistration({
+          db: input.db,
+          workspaceId: input.workspaceId
+        })
+        await (input.dependencies?.publishLocalCredentialBinding ?? publishLocalGoogleDriveAccountDeviceCredentialBinding)({
+          db: input.db,
+          safeStorage: input.safeStorage,
+          storageDirectory: input.storageDirectory,
+          accessToken,
+          registration: localRegistration,
+          ...(input.platform ? { platform: input.platform } : {})
+        })
+      }
       const registry = input.dependencies?.reconcileDeviceRegistry
         ? await input.dependencies.reconcileDeviceRegistry({
             db: input.db, accessToken, workspaceId: input.workspaceId
