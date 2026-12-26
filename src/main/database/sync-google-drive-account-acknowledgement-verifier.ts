@@ -7,6 +7,7 @@ import {
 import type { GoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const DRIVE_ID = /^[A-Za-z0-9_-]{10,256}$/
 
 type Dependencies = {
   list: typeof listGoogleDriveAccountDeviceAcknowledgements
@@ -96,14 +97,20 @@ export async function verifyGoogleDriveAccountAcknowledgements(input: {
     if (reference.workspaceId !== input.workspaceId ||
         !UUID.test(reference.acknowledgingDeviceId) ||
         !UUID.test(reference.originDeviceId) ||
+        reference.acknowledgingDeviceId === reference.originDeviceId ||
+        !DRIVE_ID.test(reference.fileId) ||
+        !/^[a-f0-9]{64}$/.test(reference.digest) ||
         !Number.isSafeInteger(reference.highestContiguousSequence) ||
         reference.highestContiguousSequence < 1) {
       throw new Error('Google Drive acknowledgement listing contains an invalid reference. Retention is paused.')
     }
-    if (reference.originDeviceId !== localId) continue
     if (!input.registeredDeviceIds.has(reference.acknowledgingDeviceId) ||
-        reference.acknowledgingDeviceId === localId) {
-      throw new Error('An unregistered computer published an acknowledgement. Retention is paused for account recovery.')
+        !input.registeredDeviceIds.has(reference.originDeviceId)) {
+      throw new Error('An acknowledgement references a computer outside the verified account registry. Retention is paused for account recovery.')
+    }
+    if (reference.originDeviceId !== localId) continue
+    if (reference.acknowledgingDeviceId === localId) {
+      throw new Error('This computer cannot acknowledge its own journal. Retention is paused.')
     }
     const prior = latestByDevice.get(reference.acknowledgingDeviceId)
     if (!prior || reference.highestContiguousSequence > prior.highestContiguousSequence) {
