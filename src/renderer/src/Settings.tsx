@@ -131,7 +131,16 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   lastReceivedCount: number
   conflictCount: number
   waitingForSequence: number
-}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0 })
+  pendingConflicts: {
+    id: string
+    entityType: string
+    operation: 'INSERT' | 'UPDATE' | 'DELETE'
+    localVersion: number | null
+    incomingVersion: number
+    reason: string
+    detectedAt: string
+  }[]
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflicts: [] })
 
 
   useEffect(() => {
@@ -485,7 +494,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
       setGoogleDriveWorkspaceReady(false)
-      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0 })
+      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflicts: [] })
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
@@ -1159,6 +1168,25 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <p className="database-error" role="alert">
           {googleDriveSyncStatus.lastSyncError || `${googleDriveSyncStatus.conflictCount} conflict(s); ${googleDriveSyncStatus.waitingForSequence} change(s) waiting for an earlier sequence.`}
         </p>
+      )}
+      {googleDriveSyncStatus.pendingConflicts.length > 0 && (
+        <div className="sync-conflict-review" role="alert">
+          <h4>Changes need review</h4>
+          <p>Automatic sync has paused the affected computer's change sequence to protect existing records. No conflicting record was silently overwritten. Review these items before relying on both computers being fully synchronized.</p>
+          {googleDriveSyncStatus.pendingConflicts.map((conflict) => (
+            <div className="documents-setting-info" key={conflict.id}>
+              <span>
+                {conflict.entityType.replaceAll('_', ' ')} · {conflict.operation.toLowerCase()} · {new Date(conflict.detectedAt).toLocaleString()}
+                <br />
+                Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}
+              </span>
+              <strong>{conflict.reason}</strong>
+            </div>
+          ))}
+          {googleDriveSyncStatus.conflictCount > googleDriveSyncStatus.pendingConflicts.length && (
+            <p>Only the latest {googleDriveSyncStatus.pendingConflicts.length} pending conflicts are shown here.</p>
+          )}
+        </div>
       )}
       <div className="documents-setting-info">
         <span>Last cycle changes</span>
