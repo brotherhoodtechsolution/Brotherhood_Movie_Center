@@ -40,6 +40,7 @@ function hash(value: unknown): string {
 const snapshot = { ...snapshotBody, contentSha256: hash(snapshotBody) }
 const checkpointBody: Omit<AccountCloudCheckpointV2, 'contentSha256'> = {
   protocolVersion: 2, checkpointId, workspaceId,
+  registryDigest: 'f'.repeat(64),
   createdAt: '2026-12-26T10:05:00.000Z',
   snapshot,
   originBaselines: [{
