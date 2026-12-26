@@ -80,7 +80,7 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
     const [scheduledResult, manualResult] = await Promise.all([scheduled, manual])
     assert.strictEqual(scheduledResult, manualResult)
     assert.deepEqual(scheduledResult, {
-      mode: 'automatic', publishedCount: 0, receivedCount: 2,
+      mode: 'automatic', publishedCount: 0, receivedCount: 2, pendingReceiveCount: 0,
       conflictCount: 0, waitingForSequence: 0, acknowledgementCount: 0,
       verifiedAcknowledgementCount: 0,
       checkpointPublished: false
@@ -148,6 +148,34 @@ test('a cycle with conflicts does not update the last successful sync timestamp'
     const lastSuccess = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_success_at'").get() as { setting_value: string }
     assert.equal(state.setting_value, 'attention')
     assert.equal(lastSuccess.setting_value, previousSuccess)
+  } finally {
+    db.close()
+  }
+})
+
+test('keeps background status synchronizing while staged incoming changes remain', async () => {
+  const db = fixture()
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 10_000, applied: 10_000, conflicts: 0,
+          waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: 37
+        })
+      }
+    })
+    assert.equal(result.pendingReceiveCount, 37)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    const pending = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_pending_receive_count'").get() as { setting_value: string }
+    const lastSuccess = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_success_at'").get() as { setting_value: string } | undefined
+    assert.equal(state.setting_value, 'syncing')
+    assert.equal(pending.setting_value, '37')
+    assert.equal(lastSuccess, undefined)
   } finally {
     db.close()
   }
