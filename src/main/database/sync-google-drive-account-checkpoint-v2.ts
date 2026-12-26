@@ -88,6 +88,49 @@ function readOriginBaselines(
     throw new Error('Checkpoint capture requires a valid local device sequence counter.')
   }
 
+  // A checkpoint contains the complete local business state. Its local origin
+  // baseline must therefore never move past an event that has not been durably
+  // published to Drive. Otherwise a bounded outbox batch could leave events
+  // unpublished while the snapshot silently marks them as already covered.
+  const priorSnapshot = db.prepare(`
+    SELECT last_sequence FROM sync_cloud_snapshot_source_baselines
+    WHERE workspace_id = ? AND origin_device_id = ?
+  `).get(workspaceId, localId) as { last_sequence: number } | undefined
+  const priorBaseline = priorSnapshot?.last_sequence ?? 0
+  if (!Number.isSafeInteger(priorBaseline) || priorBaseline < 0 ||
+      priorBaseline > counter.next_sequence) {
+    throw new Error('Checkpoint capture found an invalid prior local snapshot baseline.')
+  }
+  const publicationCoverage = db.prepare(`
+    SELECT COUNT(*) AS count, MIN(device_sequence) AS minimum, MAX(device_sequence) AS maximum
+    FROM sync_cloud_publications
+    WHERE origin_device_id = ? AND device_sequence > ? AND device_sequence <= ?
+  `).get(localId, priorBaseline, counter.next_sequence) as {
+    count: number
+    minimum: number | null
+    maximum: number | null
+  }
+  const expectedPublishedCount = counter.next_sequence - priorBaseline
+  if (!Number.isSafeInteger(publicationCoverage.count) ||
+      publicationCoverage.count !== expectedPublishedCount ||
+      (expectedPublishedCount > 0 &&
+        (publicationCoverage.minimum !== priorBaseline + 1 ||
+         publicationCoverage.maximum !== counter.next_sequence))) {
+    throw new Error('Checkpoint capture is blocked until every local journal event after the previous snapshot has been published and verified.')
+  }
+  const unpublishedLocalChange = db.prepare(`
+    SELECT 1 AS present
+    FROM sync_queue AS queue
+    LEFT JOIN sync_cloud_publications AS publication
+      ON publication.change_id = queue.id
+    WHERE queue.device_id = ? AND queue.device_sequence > ?
+      AND queue.device_sequence <= ? AND publication.change_id IS NULL
+    LIMIT 1
+  `).get(localId, priorBaseline, counter.next_sequence)
+  if (unpublishedLocalChange) {
+    throw new Error('Checkpoint capture is blocked by unpublished local journal changes.')
+  }
+
   const registrations = db.prepare(`
     SELECT device_id, registration_generation, protocol_version, status,
       device_name, supported_entity_types, registered_at
