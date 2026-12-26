@@ -139,11 +139,11 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   let window = readWindow()
   if (!window) {
     if (savedFeedToken?.setting_value) {
-      input.db.prepare('INSERT INTO sync_cloud_receive_feed_windows (workspace_id, scan_kind, start_page_token, next_page_token, phase) VALUES (?, \\'change_feed\\', ?, ?, \\'collecting\\')')
+      input.db.prepare('INSERT INTO sync_cloud_receive_feed_windows (workspace_id, scan_kind, start_page_token, next_page_token, phase) VALUES (?, \'change_feed\', ?, ?, \'collecting\')')
         .run(input.workspaceId, savedFeedToken.setting_value, savedFeedToken.setting_value)
     } else {
       const initialToken = await getGoogleDriveCloudChangesStartPageToken({ accessToken: input.accessToken, fetcher })
-      input.db.prepare('INSERT INTO sync_cloud_receive_feed_windows (workspace_id, scan_kind, start_page_token, next_page_token, phase) VALUES (?, \\'initial_journal\\', ?, \\'\\', \\'collecting\\')')
+      input.db.prepare('INSERT INTO sync_cloud_receive_feed_windows (workspace_id, scan_kind, start_page_token, next_page_token, phase) VALUES (?, \'initial_journal\', ?, \'\', \'collecting\')')
         .run(input.workspaceId, initialToken)
     }
     window = readWindow()
@@ -164,10 +164,10 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
         }
       }
       if (nextPageToken !== null) {
-        input.db.prepare('UPDATE sync_cloud_receive_feed_windows SET next_page_token = ?, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND phase = \\'collecting\\'')
+        input.db.prepare('UPDATE sync_cloud_receive_feed_windows SET next_page_token = ?, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND phase = \'collecting\'')
           .run(nextPageToken, input.workspaceId)
       } else {
-        input.db.prepare('UPDATE sync_cloud_receive_feed_windows SET next_page_token = \\'\\', final_page_token = ?, phase = \\'applying\\', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND phase = \\'collecting\\'')
+        input.db.prepare('UPDATE sync_cloud_receive_feed_windows SET next_page_token = \'\', final_page_token = ?, phase = \'applying\', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND phase = \'collecting\'')
           .run(finalPageToken, input.workspaceId)
       }
     })
