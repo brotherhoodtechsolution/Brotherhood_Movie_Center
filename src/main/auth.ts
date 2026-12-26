@@ -209,6 +209,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       await runGoogleDriveAccountSync({
         db,
         safeStorage: options.safeStorage,
+        storageDirectory: options.storageDirectory,
         workspaceId: workspace.workspaceId
       })
     } catch {
@@ -240,6 +241,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const summary = await runGoogleDriveAccountSync({
       db,
       safeStorage: options.safeStorage,
+      storageDirectory: options.storageDirectory,
       workspaceId
     })
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
