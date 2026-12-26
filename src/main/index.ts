@@ -210,7 +210,10 @@ app.whenReady().then(async () => {
   }, 60 * 60 * 1000)
 
   // Register authentication before application data handlers.
-  registerAuthHandlers({ safeStorage })
+  registerAuthHandlers({
+    safeStorage,
+    storageDirectory: join(app.getPath('userData'), 'secure-sync')
+  })
 
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
