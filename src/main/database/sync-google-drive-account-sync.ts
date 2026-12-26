@@ -182,7 +182,8 @@ export function runGoogleDriveAccountSync(input: {
         google_drive_auto_last_received_count: String(received.applied),
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
-        google_drive_auto_last_acknowledgement_count: String(acknowledgementCount)
+        google_drive_auto_last_acknowledgement_count: String(acknowledgementCount),
+        google_drive_auto_last_verified_acknowledgement_count: String(verifiedAcknowledgements.length)
       })
       return result
     } catch (error) {
