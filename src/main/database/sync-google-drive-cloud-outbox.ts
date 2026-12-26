@@ -184,9 +184,10 @@ export async function publishGoogleDriveCloudChangesBatch(input: {
   const publish = input.publish ?? publishGoogleDriveCloudChange
   let nextIndex = 0
   let publishedCount = 0
+  let failed = false
   let firstError: unknown
   const worker = async (): Promise<void> => {
-    while (firstError === undefined) {
+    while (!failed) {
       const index = nextIndex
       nextIndex += 1
       if (index >= changes.length) return
@@ -200,7 +201,10 @@ export async function publishGoogleDriveCloudChangesBatch(input: {
         saveCloudPublication(input.db, change, reference)
         publishedCount += 1
       } catch (error) {
-        if (firstError === undefined) firstError = error
+        if (!failed) {
+          failed = true
+          firstError = error
+        }
       }
     }
   }
@@ -208,6 +212,6 @@ export async function publishGoogleDriveCloudChangesBatch(input: {
     { length: Math.min(concurrency, changes.length) },
     () => worker()
   ))
-  if (firstError !== undefined) throw firstError
+  if (failed) throw firstError
   return { publishedCount }
 }
