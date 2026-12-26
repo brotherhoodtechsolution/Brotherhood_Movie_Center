@@ -113,6 +113,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   workspaceId: string
   fetcher?: typeof fetch
   applyChange?: (change: IncomingSyncChange, workspaceId: string) => SyncApplyResult
+  registeredDeviceIds?: ReadonlySet<string>
 }): Promise<GoogleDriveCloudReceiveResult> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const localId = localDeviceId(input.db)
@@ -144,6 +145,9 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   }
   const byOrigin = new Map<string, GoogleDriveCloudChangeReference[]>()
   for (const ref of references.values()) {
+    if (ref.originDeviceId !== localId && input.registeredDeviceIds && !input.registeredDeviceIds.has(ref.originDeviceId)) {
+      throw new Error('Cloud journal contains a change from an unregistered computer. Automatic sync is paused for account recovery.')
+    }
     if (ref.originDeviceId === localId) {
       result.skippedOwnChanges += 1
       continue
