@@ -292,12 +292,17 @@ export async function ensureLocalDeviceSigningKey(
 const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const MAX_SIGNED_MESSAGE_BYTES = 1024 * 1024
 
-function signaturePayload(message: Uint8Array): Buffer {
+type DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:' | 'BMC-ACCOUNT-ACKNOWLEDGEMENT-V2:'
+
+function signaturePayload(message: Uint8Array, context: DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:'): Buffer {
   if (!(message instanceof Uint8Array) || message.byteLength === 0 ||
       message.byteLength > MAX_SIGNED_MESSAGE_BYTES) {
     throw new Error('Device signature message must contain between 1 byte and 1 MiB.')
   }
-  return Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(message)])
+  const prefix = context === 'BMC-DEVICE-SIGNATURE-V1:'
+    ? SIGNATURE_CONTEXT
+    : Buffer.from(context, 'utf8')
+  return Buffer.concat([prefix, Buffer.from(message)])
 }
 
 /**
@@ -309,7 +314,8 @@ export async function signLocalDeviceMessage(
   safeStorage: SecureStorageAdapter,
   storageDirectory: string,
   message: Uint8Array,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  context: DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:'
 ): Promise<string> {
   await assertSecureStorageAvailable(safeStorage, platform)
   const deviceId = getLocalDeviceId(db)
@@ -332,7 +338,7 @@ export async function signLocalDeviceMessage(
       encryptedPrivateKeyBase64: loaded.rotatedCiphertext
     }, true)
   }
-  const payload = signaturePayload(message)
+  const payload = signaturePayload(message, context)
   try {
     return cryptoSign(null, payload, loaded.privateKey).toString('base64url')
   } finally {
