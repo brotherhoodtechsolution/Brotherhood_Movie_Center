@@ -201,7 +201,7 @@ function parseAcknowledgementReference(value: unknown, workspaceId: string): Goo
   if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id) || file.mimeType !== 'application/json' ||
       typeof ackDevice !== 'string' || !UUID.test(ackDevice) ||
       typeof originDevice !== 'string' || !UUID.test(originDevice) || ackDevice === originDevice ||
-      !/^\\d{1,16}$/.test(String(app.highestContiguousSequence)) || !Number.isSafeInteger(sequence) || sequence < 1 ||
+      !/^\d{1,16}$/.test(String(app.highestContiguousSequence)) || !Number.isSafeInteger(sequence) || sequence < 1 ||
       file.name !== PREFIX + ackDevice + '-' + originDevice + '-' + sequence + '.json' ||
       app.productId !== PRODUCT || app.workspaceId !== workspaceId || app.recordType !== 'acknowledgement' ||
       typeof app.digest !== 'string' || !/^[a-f0-9]{64}$/.test(app.digest) ||
