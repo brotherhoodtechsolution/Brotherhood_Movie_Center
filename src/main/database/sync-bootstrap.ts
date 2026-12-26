@@ -77,10 +77,17 @@ interface BootstrapBody {
 export interface SyncBootstrapSnapshot extends BootstrapBody {
   contentSha256: string
 }
+export interface SyncAccountWorkspaceOriginBaseline {
+  originDeviceId: string
+  registrationGeneration: number
+  highestContiguousSequence: number
+}
 export interface SyncAccountWorkspaceImportContext {
   workspaceId: string
   driveFileId: string
   fileSha256: string
+  /** Present only for protocol-v2 checkpoints; v1 snapshot behavior remains unchanged. */
+  originBaselines?: readonly SyncAccountWorkspaceOriginBaseline[]
 }
 export interface SyncBootstrapImportTransportContext {
   encryptedPackageSha256: string
@@ -357,6 +364,26 @@ export function importSyncBootstrapSnapshot(
       !/^[a-f0-9]{64}$/.test(accountWorkspaceContext.fileSha256))) {
     throw new Error('Account-workspace snapshot context is invalid.')
   }
+  if (accountWorkspaceContext?.originBaselines) {
+    if (!Array.isArray(accountWorkspaceContext.originBaselines) ||
+        accountWorkspaceContext.originBaselines.length < 1 || accountWorkspaceContext.originBaselines.length > 10_000) {
+      throw new Error('Account checkpoint origin baseline vector is invalid.')
+    }
+    const origins = new Set<string>()
+    for (const baseline of accountWorkspaceContext.originBaselines) {
+      assertUuid(baseline.originDeviceId, 'account checkpoint origin')
+      if (origins.has(baseline.originDeviceId) ||
+          !Number.isSafeInteger(baseline.registrationGeneration) || baseline.registrationGeneration < 1 ||
+          !Number.isSafeInteger(baseline.highestContiguousSequence) || baseline.highestContiguousSequence < 0) {
+        throw new Error('Account checkpoint origin baseline is invalid or duplicated.')
+      }
+      origins.add(baseline.originDeviceId)
+    }
+    const source = accountWorkspaceContext.originBaselines.find(item => item.originDeviceId === snapshot.sourceDeviceId)
+    if (!source || source.highestContiguousSequence !== snapshot.sourceLastSequence - 1) {
+      throw new Error('Account checkpoint source baseline does not match its snapshot sequence.')
+    }
+  }
   const localIdentity = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
   ).get() as { setting_value: string } | undefined
@@ -365,6 +392,9 @@ export function importSyncBootstrapSnapshot(
   ).get(localIdentity.setting_value) as { next_sequence: number } | undefined : undefined
   if (!localIdentity?.setting_value || !localCounter) {
     throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
+  }
+  if (accountWorkspaceContext?.originBaselines?.some(item => item.originDeviceId === localIdentity.setting_value)) {
+    throw new Error('Account checkpoint origin vector contains the receiving computer.')
   }
   if (localIdentity.setting_value === snapshot.sourceDeviceId) throw new Error('A computer cannot bootstrap from its own snapshot.')
   if (transportContext && (!/^[0-9a-f]{64}$/.test(transportContext.encryptedPackageSha256) ||
@@ -393,14 +423,21 @@ export function importSyncBootstrapSnapshot(
   }
 
   if (accountWorkspaceContext) {
-    const existingSource = db.prepare('SELECT status FROM devices WHERE id = ?')
-      .get(snapshot.sourceDeviceId) as { status: string } | undefined
-    const existingCursor = db.prepare(`
-      SELECT 1 AS present FROM sync_cloud_receive_cursors
-      WHERE workspace_id = ? AND origin_device_id = ?
-    `).get(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId)
-    if (existingSource || existingCursor) {
-      throw new Error('The snapshot source already has local device or cursor state. Account-workspace restore is paused for safety.')
+    const origins = accountWorkspaceContext.originBaselines ?? [{
+      originDeviceId: snapshot.sourceDeviceId,
+      registrationGeneration: 1,
+      highestContiguousSequence: snapshot.sourceLastSequence
+    }]
+    for (const origin of origins) {
+      const existingSource = db.prepare('SELECT status FROM devices WHERE id = ?')
+        .get(origin.originDeviceId) as { status: string } | undefined
+      const existingCursor = db.prepare(`
+        SELECT 1 AS present FROM sync_cloud_receive_cursors
+        WHERE workspace_id = ? AND origin_device_id = ?
+      `).get(accountWorkspaceContext.workspaceId, origin.originDeviceId)
+      if (existingSource || existingCursor) {
+        throw new Error('An account checkpoint origin already has local device or cursor state. Restore is paused for safety.')
+      }
     }
   } else {
     // Pairing registers the source device before bootstrap. Preserve that approved
@@ -509,19 +546,36 @@ export function importSyncBootstrapSnapshot(
       `).run(snapshot.snapshotId, accountWorkspaceContext.workspaceId,
         accountWorkspaceContext.driveFileId, snapshot.sourceDeviceId,
         snapshot.sourceLastSequence, snapshot.contentSha256, accountWorkspaceContext.fileSha256)
-      db.prepare(`
-        INSERT OR IGNORE INTO devices(id, device_name, status)
-        VALUES (?, 'Google Drive account device', 'cloud')
-      `).run(snapshot.sourceDeviceId)
-      db.prepare(`
-        INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
-        VALUES (?, ?, 'idle')
-        ON CONFLICT(device_id) DO NOTHING
-      `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
-      db.prepare(`
-        INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
-        VALUES (?, ?, ?)
-      `).run(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+      if (accountWorkspaceContext.originBaselines) {
+        for (const baseline of accountWorkspaceContext.originBaselines) {
+          db.prepare(`
+            INSERT INTO devices(id, device_name, status)
+            VALUES (?, 'Google Drive account device', 'cloud')
+          `).run(baseline.originDeviceId)
+          db.prepare(`
+            INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
+            VALUES (?, ?, 'idle')
+          `).run(baseline.originDeviceId, baseline.highestContiguousSequence)
+          db.prepare(`
+            INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
+            VALUES (?, ?, ?)
+          `).run(accountWorkspaceContext.workspaceId, baseline.originDeviceId, baseline.highestContiguousSequence)
+        }
+      } else {
+        db.prepare(`
+          INSERT OR IGNORE INTO devices(id, device_name, status)
+          VALUES (?, 'Google Drive account device', 'cloud')
+        `).run(snapshot.sourceDeviceId)
+        db.prepare(`
+          INSERT INTO sync_state(device_id, last_server_sequence, sync_status)
+          VALUES (?, ?, 'idle')
+          ON CONFLICT(device_id) DO NOTHING
+        `).run(snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+        db.prepare(`
+          INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
+          VALUES (?, ?, ?)
+        `).run(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId, snapshot.sourceLastSequence)
+      }
     } else {
       const manifest = db.prepare(`
         INSERT INTO sync_bootstrap_imports(
