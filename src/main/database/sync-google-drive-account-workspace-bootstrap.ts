@@ -45,6 +45,19 @@ export type GoogleDriveAccountWorkspaceBootstrapResult =
       businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number
     } }
 
+export function assertAccountCheckpointRegistryCompatibility(
+  checkpointRegistryDigests: readonly string[],
+  verifiedRegistryDigest: string
+): void {
+  if (checkpointRegistryDigests.length > 0 &&
+      !checkpointRegistryDigests.includes(verifiedRegistryDigest)) {
+    throw new Error(
+      'Cloud checkpoints exist, but none match the complete verified device registry. ' +
+      'Automatic restore is paused; the app will not fall back to an older single-computer snapshot.'
+    )
+  }
+}
+
 export function hasGoogleDriveBootstrapBusinessHistory(db: Database.Database): boolean {
   const history = db.prepare(`
     SELECT
@@ -103,12 +116,10 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const compatibleReferences = checkpointReferences.filter(
       reference => reference.registryDigest === registry.registryDigest
     )
-    if (compatibleReferences.length === 0) {
-      throw new Error(
-        'Cloud checkpoints exist, but none match the complete verified device registry. ' +
-        'Automatic restore is paused; the app will not fall back to an older single-computer snapshot.'
-      )
-    }
+    assertAccountCheckpointRegistryCompatibility(
+      checkpointReferences.map(reference => reference.registryDigest),
+      registry.registryDigest
+    )
     if (compatibleReferences.length > 0) {
       const candidates: AccountCloudCheckpointSelectionCandidate[] = []
       for (const reference of compatibleReferences) {
