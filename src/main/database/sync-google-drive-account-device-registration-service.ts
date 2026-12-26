@@ -8,8 +8,10 @@ import {
 import {
   publishGoogleDriveAccountDeviceRegistration
 } from './sync-google-drive-account-device-registration-transport.ts'
+import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-drive-account-device-registry-event-builder.ts'
+import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
 
-/** Ensures this installation has an immutable registration in the account workspace. */
+/** Ensures this installation has an immutable registration and matching history event. */
 export async function registerGoogleDriveAccountDevice(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
@@ -34,6 +36,10 @@ export async function registerGoogleDriveAccountDevice(input: {
     accessToken,
     registration,
     ...(input.fetcher ? { fetcher: input.fetcher } : {})
+  })
+  const event = buildGoogleDriveAccountDeviceRegisteredEvent({ registration })
+  await publishGoogleDriveAccountDeviceRegistryEvent({
+    accessToken, event, ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
   return { registration, ...published }
 }
