@@ -3,6 +3,8 @@ import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
+import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
+import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 
 export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
@@ -10,12 +12,15 @@ export interface GoogleDriveAccountSyncResult {
   receivedCount: number
   conflictCount: number
   waitingForSequence: number
+  acknowledgementCount: number
 }
 
 type SyncDependencies = {
   getAccessToken?: typeof getGoogleDriveAutomaticAccessToken
   publishChange?: typeof publishNextGoogleDriveCloudChange
   receiveChanges?: typeof receiveGoogleDriveAccountCloudChanges
+  buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
+  publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
@@ -129,12 +134,23 @@ export function runGoogleDriveAccountSync(input: {
       const received = await (input.dependencies?.receiveChanges ?? receiveGoogleDriveAccountCloudChanges)({
         db: input.db, accessToken, workspaceId: input.workspaceId
       })
+      const acknowledgements = (input.dependencies?.buildAcknowledgements ?? buildGoogleDriveAccountDeviceAcknowledgements)({
+        db: input.db, workspaceId: input.workspaceId
+      })
+      let acknowledgementCount = 0
+      for (const acknowledgement of acknowledgements) {
+        await (input.dependencies?.publishAcknowledgement ?? publishGoogleDriveAccountDeviceAcknowledgement)({
+          accessToken, acknowledgement
+        })
+        acknowledgementCount += 1
+      }
       const result: GoogleDriveAccountSyncResult = {
         mode: 'automatic',
         publishedCount,
         receivedCount: received.applied,
         conflictCount: received.conflicts,
-        waitingForSequence: received.waitingForSequence
+        waitingForSequence: received.waitingForSequence,
+        acknowledgementCount
       }
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       saveSyncStatus(input.db, {
@@ -144,7 +160,8 @@ export function runGoogleDriveAccountSync(input: {
         google_drive_auto_last_published_count: String(publishedCount),
         google_drive_auto_last_received_count: String(received.applied),
         google_drive_auto_last_conflict_count: String(received.conflicts),
-        google_drive_auto_last_waiting_count: String(received.waitingForSequence)
+        google_drive_auto_last_waiting_count: String(received.waitingForSequence),
+        google_drive_auto_last_acknowledgement_count: String(acknowledgementCount)
       })
       return result
     } catch (error) {
