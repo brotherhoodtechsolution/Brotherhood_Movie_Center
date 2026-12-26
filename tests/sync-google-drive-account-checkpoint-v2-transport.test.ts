@@ -3,7 +3,8 @@ import test from 'node:test'
 import { createHash } from 'node:crypto'
 import {
   publishGoogleDriveAccountCheckpointV2Candidate,
-  downloadGoogleDriveAccountCheckpointV2Candidate
+  downloadGoogleDriveAccountCheckpointV2Candidate,
+  discoverGoogleDriveAccountCheckpointV2Candidates
 } from '../src/main/database/sync-google-drive-account-checkpoint-v2-transport.ts'
 import type { AccountCloudCheckpointV2 } from '../src/main/database/sync-google-drive-account-checkpoint-v2.ts'
 import type { SyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
@@ -146,4 +147,73 @@ test('does not accept a candidate ID already stored with different content', asy
   }), /already exists with different content/)
   assert.equal(uploadCount, 1)
   assert.equal(reference.checkpointId, checkpointId)
+})
+
+function checkpointReference(id: string, candidateId: string): Record<string, unknown> {
+  return {
+    id,
+    name: 'bmc-account-checkpoint-v2-' + workspaceId + '-' + candidateId + '.json',
+    mimeType: 'application/json',
+    size: '1024',
+    trashed: false,
+    appProperties: {
+      productId: 'brotherhood-movie-center',
+      protocolVersion: '2',
+      recordType: 'account_checkpoint_candidate',
+      workspaceId,
+      checkpointId: candidateId,
+      registryDigest: 'f'.repeat(64),
+      contentSha256: 'e'.repeat(64),
+      fileSha256: 'd'.repeat(64)
+    }
+  }
+}
+
+test('discovers checkpoint candidates across every bounded Drive page', async () => {
+  const firstId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const secondId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const requestedTokens: string[] = []
+  const pagedFetcher: typeof fetch = async (input): Promise<Response> => {
+    const url = new URL(String(input))
+    requestedTokens.push(url.searchParams.get('pageToken') ?? '')
+    if (!url.searchParams.has('pageToken')) {
+      return response({ files: [checkpointReference('drive_checkpoint_page_0001', firstId)], nextPageToken: 'next-page-token' })
+    }
+    assert.equal(url.searchParams.get('pageToken'), 'next-page-token')
+    return response({ files: [checkpointReference('drive_checkpoint_page_0002', secondId)] })
+  }
+
+  const references = await discoverGoogleDriveAccountCheckpointV2Candidates({
+    accessToken: token, workspaceId, fetcher: pagedFetcher
+  })
+
+  assert.deepEqual(requestedTokens, ['', 'next-page-token'])
+  assert.deepEqual(references.map(reference => reference.checkpointId), [firstId, secondId])
+})
+
+test('rejects duplicate checkpoint identities across Drive pages', async () => {
+  const candidateId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const duplicateFetcher: typeof fetch = async (input): Promise<Response> => {
+    const url = new URL(String(input))
+    return url.searchParams.has('pageToken')
+      ? response({ files: [checkpointReference('drive_checkpoint_page_0002', candidateId)] })
+      : response({ files: [checkpointReference('drive_checkpoint_page_0001', candidateId)], nextPageToken: 'next-page-token' })
+  }
+
+  await assert.rejects(discoverGoogleDriveAccountCheckpointV2Candidates({
+    accessToken: token, workspaceId, fetcher: duplicateFetcher
+  }), /Duplicate Google Drive checkpoint candidate identity/)
+})
+
+test('rejects a repeated Drive checkpoint pagination token', async () => {
+  let requests = 0
+  const repeatedTokenFetcher: typeof fetch = async (): Promise<Response> => {
+    requests += 1
+    return response({ files: [], nextPageToken: 'repeat-token' })
+  }
+
+  await assert.rejects(discoverGoogleDriveAccountCheckpointV2Candidates({
+    accessToken: token, workspaceId, fetcher: repeatedTokenFetcher
+  }), /pagination token is invalid or repeated/)
+  assert.equal(requests, 2)
 })
