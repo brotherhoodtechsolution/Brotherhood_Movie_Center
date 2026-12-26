@@ -5,6 +5,7 @@ import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-out
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
+import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 
 export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
@@ -123,6 +124,13 @@ export function runGoogleDriveAccountSync(input: {
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
+      const registeredDeviceIds = input.dependencies?.receiveChanges
+        ? undefined
+        : (await reconcileGoogleDriveAccountDeviceRegistry({
+            db: input.db,
+            accessToken,
+            workspaceId: input.workspaceId
+          })).registeredDeviceIds
       let publishedCount = 0
       for (let index = 0; index < 20; index += 1) {
         const publication = await (input.dependencies?.publishChange ?? publishNextGoogleDriveCloudChange)({
@@ -132,7 +140,8 @@ export function runGoogleDriveAccountSync(input: {
         publishedCount += 1
       }
       const received = await (input.dependencies?.receiveChanges ?? receiveGoogleDriveAccountCloudChanges)({
-        db: input.db, accessToken, workspaceId: input.workspaceId
+        db: input.db, accessToken, workspaceId: input.workspaceId,
+        ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
       const acknowledgements = (input.dependencies?.buildAcknowledgements ?? buildGoogleDriveAccountDeviceAcknowledgements)({
         db: input.db, workspaceId: input.workspaceId
