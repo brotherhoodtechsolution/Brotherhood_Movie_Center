@@ -207,7 +207,6 @@ export async function getGoogleDriveCloudChangesStartPageToken(input: {
 }): Promise<string> {
   assertToken(input.accessToken)
   const url = new URL(API + '/changes/startPageToken')
-  url.searchParams.set('spaces', 'appDataFolder')
   url.searchParams.set('fields', 'startPageToken')
   const response = await (input.fetcher ?? fetch)(url, {
     headers: { authorization: 'Bearer ' + input.accessToken },
