@@ -1,0 +1,119 @@
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
+import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
+import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
+
+export interface GoogleDriveAccountSyncResult {
+  mode: 'automatic'
+  publishedCount: number
+  receivedCount: number
+  conflictCount: number
+  waitingForSequence: number
+}
+
+type SyncDependencies = {
+  getAccessToken?: typeof getGoogleDriveAutomaticAccessToken
+  publishChange?: typeof publishNextGoogleDriveCloudChange
+  receiveChanges?: typeof receiveGoogleDriveAccountCloudChanges
+}
+
+const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
+
+function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
+  const save = db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value)
+    VALUES (?, ?)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+  `)
+  const transaction = db.transaction(() => {
+    for (const [key, value] of Object.entries(values)) save.run(key, value)
+  })
+  transaction()
+}
+
+/**
+ * All entry points share one account-sync cycle per database connection.
+ * A manual request arriving during a scheduled cycle joins that same promise;
+ * it cannot concurrently publish or advance receive cursors.
+ */
+export function runGoogleDriveAccountSync(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  workspaceId: string
+  platform?: NodeJS.Platform
+  dependencies?: SyncDependencies
+}): Promise<GoogleDriveAccountSyncResult> {
+  const active = activeCycles.get(input.db)
+  if (active) return active
+
+  const cycle = Promise.resolve().then(async () => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.workspaceId)) {
+      throw new Error('Automatic sync workspace identity is invalid.')
+    }
+    const settings = input.db.prepare(`
+      SELECT setting_key AS key, setting_value AS value FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')
+    `).all() as { key: string; value: string }[]
+    const values = new Map(settings.map((item) => [item.key, item.value]))
+    if (!values.get('google_drive_auto_refresh_token_encrypted') ||
+        values.get('google_drive_auto_workspace_id') !== input.workspaceId ||
+        values.get('google_drive_auto_sync_ready') !== 'true') {
+      throw new Error('Automatic Google account setup is not complete on this computer.')
+    }
+
+    saveSyncStatus(input.db, {
+      google_drive_auto_sync_state: 'syncing',
+      google_drive_auto_last_error: ''
+    })
+    try {
+      const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
+        input.db, input.safeStorage, input.platform
+      )
+      let publishedCount = 0
+      for (let index = 0; index < 20; index += 1) {
+        const publication = await (input.dependencies?.publishChange ?? publishNextGoogleDriveCloudChange)({
+          db: input.db, accessToken, workspaceId: input.workspaceId
+        })
+        if (publication.status === 'idle') break
+        publishedCount += 1
+      }
+      const received = await (input.dependencies?.receiveChanges ?? receiveGoogleDriveAccountCloudChanges)({
+        db: input.db, accessToken, workspaceId: input.workspaceId
+      })
+      const result: GoogleDriveAccountSyncResult = {
+        mode: 'automatic',
+        publishedCount,
+        receivedCount: received.applied,
+        conflictCount: received.conflicts,
+        waitingForSequence: received.waitingForSequence
+      }
+      saveSyncStatus(input.db, {
+        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0 ? 'attention' : 'idle',
+        google_drive_auto_last_success_at: new Date().toISOString(),
+        google_drive_auto_last_error: '',
+        google_drive_auto_last_published_count: String(publishedCount),
+        google_drive_auto_last_received_count: String(received.applied),
+        google_drive_auto_last_conflict_count: String(received.conflicts),
+        google_drive_auto_last_waiting_count: String(received.waitingForSequence)
+      })
+      return result
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization error.'
+      try {
+        saveSyncStatus(input.db, {
+          google_drive_auto_sync_state: 'error',
+          google_drive_auto_last_error: message.slice(0, 500)
+        })
+      } catch {
+        // Preserve the original sync error if status persistence also fails.
+      }
+      throw error
+    }
+  })
+  activeCycles.set(input.db, cycle)
+  void cycle.finally(() => {
+    if (activeCycles.get(input.db) === cycle) activeCycles.delete(input.db)
+  }).catch(() => undefined)
+  return cycle
+}
