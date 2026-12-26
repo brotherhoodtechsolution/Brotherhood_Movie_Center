@@ -184,6 +184,21 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       .run(actor.id, initialSync.status === 'published'
         ? 'Published the initial account workspace snapshot'
         : 'Restored the initial account workspace snapshot')
+
+    // Release the account-change gate before starting the first incremental
+    // cycle. The scheduler may race this call, but the shared coordinator
+    // guarantees both entry points join the same single-flight operation.
+    resumeSync()
+    try {
+      await runGoogleDriveAccountSync({
+        db,
+        safeStorage: options.safeStorage,
+        workspaceId: workspace.workspaceId
+      })
+    } catch {
+      // The shared coordinator persists the error state. Keep the account
+      // connection successful; the background scheduler will retry.
+    }
     return { success: true, connected: true, workspaceId: workspace.workspaceId, initialSync }
     } finally {
       encryptedRefreshToken.fill(0)
