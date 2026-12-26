@@ -154,7 +154,7 @@ async function listCandidates(input: {
 
       if (data.nextPageToken === undefined) return references
       if (typeof data.nextPageToken !== 'string' || !data.nextPageToken ||
-          data.nextPageToken.length > 2048 || /[\\r\\n]/.test(data.nextPageToken) ||
+          data.nextPageToken.length > 2048 || Array.from(data.nextPageToken).some(character => character.charCodeAt(0) === 10 || character.charCodeAt(0) === 13) ||
           seenPageTokens.has(data.nextPageToken)) {
         throw new Error('Google Drive checkpoint pagination token is invalid or repeated; publication is paused.')
       }
