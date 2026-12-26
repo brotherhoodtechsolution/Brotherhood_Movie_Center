@@ -73,7 +73,7 @@ test('does not accept a cloud registry that omits this computer', async () => {
       db, accessToken: 'access-token', workspaceId,
       dependencies: dependencies([remote])
     }), /not registered/)
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }.count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
 
