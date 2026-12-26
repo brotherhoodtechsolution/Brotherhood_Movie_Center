@@ -15,6 +15,7 @@ import {
 import { verifyGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry-verifier.ts'
 import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-drive-account-device-registry-event-builder.ts'
 import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
+import { verifyGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding.ts'
 import {
   downloadGoogleDriveAccountDeviceCredentialBinding,
   listGoogleDriveAccountDeviceCredentialBindings,
@@ -213,7 +214,8 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     if (binding.workspaceId !== registration.workspaceId ||
         binding.deviceId !== registration.deviceId ||
         binding.registrationGeneration !== registration.registrationGeneration ||
-        binding.bindingId !== reference.bindingId) {
+        binding.bindingId !== reference.bindingId ||
+        !verifyGoogleDriveAccountDeviceCredentialBinding({ registration, binding })) {
       throw new Error('A signed device credential does not match its exact account registration. Sync is paused.')
     }
     verifiedCredentialDigests.push({
