@@ -218,6 +218,7 @@ app.whenReady().then(async () => {
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
     safeStorage,
+    storageDirectory: join(app.getPath('userData'), 'secure-sync'),
     onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
   })
   activeGoogleDriveSyncScheduler.start()
