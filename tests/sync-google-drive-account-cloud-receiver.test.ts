@@ -386,7 +386,7 @@ test('uses the durable Drive change feed and applies out-of-order changes across
         }
         assert.notEqual(url.pathname, '/drive/v3/files', 'incremental sync must not rescan the full journal')
         const id = url.pathname.split('/').at(-1)
-        const index = references.findIndex(item => item.fileId === id)
+        const index = references.findIndex(item => item.id === id)
         if (index < 0) throw new Error('Unexpected cloud file download.')
         return driveResponse(changes[index])
       },
