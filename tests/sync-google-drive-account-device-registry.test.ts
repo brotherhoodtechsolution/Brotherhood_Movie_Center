@@ -88,6 +88,7 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
   download: (input: { reference: ReturnType<typeof reference> }) => Promise<GoogleDriveAccountDeviceRegistration>
   listEvents: () => Promise<ReturnType<typeof eventReference>[]>
   downloadEvent: (input: { reference: ReturnType<typeof eventReference> }) => Promise<GoogleDriveAccountDeviceRegistryEvent>
+  publishEvent: (input: { event: GoogleDriveAccountDeviceRegistryEvent }) => Promise<ReturnType<typeof eventReference>>
 } {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
   const events = registrations.map(item => buildGoogleDriveAccountDeviceRegisteredEvent({ registration: item }))
@@ -104,6 +105,13 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
       const event = events.find(candidate => candidate.eventId === ref.eventId)
       if (!event) throw new Error('missing test event')
       return event
+    },
+    publishEvent: async ({ event }: { event: GoogleDriveAccountDeviceRegistryEvent }) => {
+      const existing = events.find(candidate => candidate.eventId === event.eventId)
+      if (!existing) events.push(event)
+      const reference = eventReference(event)
+      if (!eventRefs.some(candidate => candidate.eventId === event.eventId)) eventRefs.push(reference)
+      return reference
     }
   }
 }
@@ -130,14 +138,20 @@ test('reconciles registrations only after verifying and persisting their immutab
   } finally { db.close() }
 })
 
-test('fails closed when a cloud registration has no immutable registration event', async () => {
+test('backfills a legacy registration event and persists the verified immutable history', async () => {
   const db = fixture()
+  const deps = dependencies([local])
+  let published = 0
+  deps.listEvents = async () => []
+  const publish = deps.publishEvent
+  deps.publishEvent = async input => { published += 1; return publish(input) }
   try {
-    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
-      db, accessToken: 'access-token', workspaceId,
-      dependencies: { ...dependencies([local]), listEvents: async () => [] }
-    }), /missing its immutable registration event/)
-    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+    const result = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId, dependencies: deps
+    })
+    assert.deepEqual([...result.registeredDeviceIds], [localId])
+    assert.equal(published, 1)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 1)
   } finally { db.close() }
 })
 
