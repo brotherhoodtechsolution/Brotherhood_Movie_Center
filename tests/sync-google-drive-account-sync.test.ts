@@ -15,7 +15,14 @@ function fixture(): Database.Database {
     INSERT INTO app_settings VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
     INSERT INTO app_settings VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
     INSERT INTO app_settings VALUES ('google_drive_auto_sync_ready', 'true');
-    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE devices (id TEXT PRIMARY KEY, device_name TEXT NOT NULL, status TEXT NOT NULL);
+    INSERT INTO devices(id, device_name, status) VALUES ('${localId}', 'Test computer', 'active');
+    CREATE TABLE sync_cloud_account_device_registrations (
+      workspace_id TEXT NOT NULL, device_id TEXT NOT NULL, registration_generation INTEGER NOT NULL,
+      device_name TEXT NOT NULL, protocol_version INTEGER NOT NULL, supported_entity_types TEXT NOT NULL,
+      registered_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, status TEXT NOT NULL,
+      PRIMARY KEY(workspace_id, device_id, registration_generation)
+    );
     CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
     CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
     CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
