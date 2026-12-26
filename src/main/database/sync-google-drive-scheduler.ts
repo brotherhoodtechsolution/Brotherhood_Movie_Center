@@ -5,7 +5,7 @@ import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-pr
 import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 
-const DEFAULT_INTERVAL_MS = 60_000
+const DEFAULT_INTERVAL_MS = 15_000
 
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
