@@ -352,6 +352,55 @@ test('publishes acknowledgements after receive processing and reports their coun
 })
 
 
+
+test('does not use legacy unsigned acknowledgements as signed v2 coverage', async () => {
+  const db = fixture()
+  let legacyBuildCalls = 0
+  let legacyPublishCalls = 0
+  let legacyVerifyCalls = 0
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest: 'b'.repeat(64)
+        }),
+        buildAcknowledgements: async () => {
+          legacyBuildCalls += 1
+          return [{}] as never[]
+        },
+        publishAcknowledgement: async () => {
+          legacyPublishCalls += 1
+          return {} as never
+        },
+        verifyAcknowledgements: async () => {
+          legacyVerifyCalls += 1
+          return [{}] as never[]
+        },
+        discoverCheckpoints: async () => [],
+        createCheckpoint: () => ({ registryDigest: 'b'.repeat(64) } as never),
+        publishCheckpoint: async () => ({} as never)
+      }
+    })
+    assert.equal(legacyBuildCalls, 0)
+    assert.equal(legacyPublishCalls, 0)
+    assert.equal(legacyVerifyCalls, 0)
+    assert.equal(result.acknowledgementCount, 0)
+    assert.equal(result.verifiedAcknowledgementCount, 0)
+  } finally {
+    db.close()
+  }
+})
+
 test('publishes one immutable checkpoint after a clean sync when the verified registry has none', async () => {
   const db = fixture()
   const order: string[] = []
