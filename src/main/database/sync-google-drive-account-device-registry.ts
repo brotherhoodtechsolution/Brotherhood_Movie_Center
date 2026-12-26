@@ -76,7 +76,11 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   workspaceId: string
   fetcher?: typeof fetch
   dependencies?: Partial<RegistryDependencies>
-}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; registeredDeviceIds: ReadonlySet<string> }> {
+  /** Bootstrap may inspect the cloud registry before this new computer is registered. */
+  requireLocalDevice?: boolean
+  /** Bootstrap uses a read-only registry view before importing cloud state. */
+  persist?: boolean
+}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
@@ -131,7 +135,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     workspaceId: input.workspaceId, registrations, events
   })
   const localId = localDeviceId(input.db)
-  if (!verified.activeDeviceIds.has(localId)) {
+  if (input.requireLocalDevice !== false && !verified.activeDeviceIds.has(localId)) {
     throw new Error('This computer is not an active registered member of the Google account workspace. Sync is paused.')
   }
 
@@ -168,7 +172,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       }
     }
   })
-  persistEvents()
+  if (input.persist !== false) persistEvents()
 
   // Retirement changes the set of valid origins. Until retired-origin journal
   // draining and checkpoint-vector handling are implemented, stop rather than
@@ -177,14 +181,16 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     throw new Error('This account contains a retired computer. Safe retired-device history handling is not yet available; automatic sync is paused for recovery.')
   }
 
-  const savedRegistrations = input.db.prepare(`
-    SELECT device_id, registration_generation
-    FROM sync_cloud_account_device_registrations
-    WHERE workspace_id = ?
-  `).all(input.workspaceId) as { device_id: string; registration_generation: number }[]
-  for (const saved of savedRegistrations) {
-    if (generations.get(saved.device_id) !== saved.registration_generation) {
-      throw new Error('The cloud account registry is missing a previously known computer registration. Sync is paused for account recovery.')
+  if (input.persist !== false) {
+    const savedRegistrations = input.db.prepare(`
+      SELECT device_id, registration_generation
+      FROM sync_cloud_account_device_registrations
+      WHERE workspace_id = ?
+    `).all(input.workspaceId) as { device_id: string; registration_generation: number }[]
+    for (const saved of savedRegistrations) {
+      if (generations.get(saved.device_id) !== saved.registration_generation) {
+        throw new Error('The cloud account registry is missing a previously known computer registration. Sync is paused for account recovery.')
+      }
     }
   }
 
@@ -219,7 +225,39 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       }
       touch.run(now, input.workspaceId, registration.deviceId, registration.registrationGeneration)
     }
+    // Give newly registered remote origins an explicit zero cursor. Their journal
+    // will still be replayed from sequence 1; a missing earlier record remains a gap.
+    for (const registration of registrations) {
+      if (registration.deviceId === localId) continue
+      const device = input.db.prepare('SELECT status FROM devices WHERE id = ?')
+        .get(registration.deviceId) as { status: string } | undefined
+      const cursor = input.db.prepare(`
+        SELECT last_applied_sequence FROM sync_cloud_receive_cursors
+        WHERE workspace_id = ? AND origin_device_id = ?
+      `).get(input.workspaceId, registration.deviceId) as { last_applied_sequence: number } | undefined
+      const state = input.db.prepare(
+        'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+      ).get(registration.deviceId) as { last_server_sequence: number; sync_status: string } | undefined
+      if (!device && !cursor && !state) {
+        input.db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Google Drive account device', 'cloud')")
+          .run(registration.deviceId)
+        input.db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')")
+          .run(registration.deviceId)
+        input.db.prepare(`
+          INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
+          VALUES (?, ?, 0)
+        `).run(input.workspaceId, registration.deviceId)
+      } else if (!device || device.status !== 'cloud' || !cursor || !state ||
+          !Number.isSafeInteger(cursor.last_applied_sequence) || cursor.last_applied_sequence < 0 ||
+          state.last_server_sequence !== cursor.last_applied_sequence || state.sync_status !== 'idle') {
+        throw new Error('A registered remote computer has incomplete or contradictory local origin state. Sync is paused for recovery.')
+      }
+    }
   })
-  persistRegistrations()
-  return { registrations, registeredDeviceIds: verified.activeDeviceIds }
+  if (input.persist !== false) persistRegistrations()
+  return {
+    registrations,
+    registeredDeviceIds: verified.activeDeviceIds,
+    registryDigest: verified.registryDigest
+  }
 }
