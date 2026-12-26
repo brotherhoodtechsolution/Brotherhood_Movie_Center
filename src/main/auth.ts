@@ -7,7 +7,7 @@ import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
-import { listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
+import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -114,6 +114,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       lastReceivedCount: Number(settings.get('google_drive_auto_last_received_count') ?? 0),
       conflictCount: Number(settings.get('google_drive_auto_last_conflict_count') ?? 0),
       waitingForSequence: Number(settings.get('google_drive_auto_last_waiting_count') ?? 0),
+      pendingConflictCount: countPendingGoogleDriveSyncConflicts(db),
       pendingConflicts: listPendingGoogleDriveSyncConflicts(db)
     }
   })
