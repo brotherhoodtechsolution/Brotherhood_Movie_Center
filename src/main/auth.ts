@@ -6,9 +6,7 @@ import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
-import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive-token-provider'
-import { publishNextGoogleDriveCloudChange } from './database/sync-google-drive-cloud-outbox'
-import { receiveGoogleDriveAccountCloudChanges } from './database/sync-google-drive-account-cloud-receiver'
+import { runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -213,51 +211,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (settings.get('google_drive_auto_sync_ready') !== 'true') {
       throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')
     }
-
-    saveGoogleDriveSyncStatus({
-      google_drive_auto_sync_state: 'syncing',
-      google_drive_auto_last_error: ''
+    const summary = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: options.safeStorage,
+      workspaceId
     })
-    try {
-      const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
-      let publishedCount = 0
-      for (let index = 0; index < 20; index += 1) {
-        const publication = await publishNextGoogleDriveCloudChange({
-          db, accessToken, workspaceId
-        })
-        if (publication.status === 'idle') break
-        publishedCount += 1
-      }
-      const received = await receiveGoogleDriveAccountCloudChanges({
-        db, accessToken, workspaceId
-      })
-      const summary = {
-        mode: 'automatic' as const,
-        publishedCount,
-        receivedCount: received.applied,
-        conflictCount: received.conflicts,
-        waitingForSequence: received.waitingForSequence
-      }
-      saveGoogleDriveSyncStatus({
-        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0 ? 'attention' : 'idle',
-        google_drive_auto_last_success_at: new Date().toISOString(),
-        google_drive_auto_last_error: '',
-        google_drive_auto_last_published_count: String(publishedCount),
-        google_drive_auto_last_received_count: String(received.applied),
-        google_drive_auto_last_conflict_count: String(received.conflicts),
-        google_drive_auto_last_waiting_count: String(received.waitingForSequence)
-      })
-      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
-        .run(actor.id, JSON.stringify(summary))
-      return summary
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization error.'
-      saveGoogleDriveSyncStatus({
-        google_drive_auto_sync_state: 'error',
-        google_drive_auto_last_error: message.slice(0, 500)
-      })
-      throw error
-    }
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
+      .run(actor.id, JSON.stringify(summary))
+    return summary
   })
 
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
