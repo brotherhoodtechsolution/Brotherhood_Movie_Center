@@ -7,6 +7,8 @@ import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-dri
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
+import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
+import { discoverGoogleDriveAccountCheckpointV2Candidates, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
 
 export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
@@ -16,6 +18,7 @@ export interface GoogleDriveAccountSyncResult {
   waitingForSequence: number
   acknowledgementCount: number
   verifiedAcknowledgementCount: number
+  checkpointPublished: boolean
 }
 
 type SyncDependencies = {
@@ -26,6 +29,9 @@ type SyncDependencies = {
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
+  discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
+  createCheckpoint?: typeof createAccountCloudCheckpointV2
+  publishCheckpoint?: typeof publishGoogleDriveAccountCheckpointV2Candidate
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
@@ -168,6 +174,30 @@ export function runGoogleDriveAccountSync(input: {
             registeredDeviceIds
           })
         : []
+      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
+      let checkpointPublished = false
+      // A registry change invalidates older checkpoint candidates for new-device
+      // restore. Publish one immutable checkpoint for the new complete registry
+      // only after journal replay has reached a clean state. Existing candidates
+      // remain untouched; journal replay continues to cover later changes.
+      if (registry && syncCompletedCleanly) {
+        const discover = input.dependencies?.discoverCheckpoints ?? discoverGoogleDriveAccountCheckpointV2Candidates
+        const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
+          accessToken, workspaceId: input.workspaceId
+        })
+        if (!candidates.some(candidate => candidate.registryDigest === registry.registryDigest)) {
+          const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
+            db: input.db, workspaceId: input.workspaceId
+          })
+          if (checkpoint.registryDigest !== registry.registryDigest) {
+            throw new Error('The captured checkpoint does not match the complete verified account device registry. Publication is paused.')
+          }
+          await (input.dependencies?.publishCheckpoint ?? publishGoogleDriveAccountCheckpointV2Candidate)({
+            accessToken, checkpoint
+          })
+          checkpointPublished = true
+        }
+      }
       const result: GoogleDriveAccountSyncResult = {
         mode: 'automatic',
         publishedCount,
@@ -175,9 +205,9 @@ export function runGoogleDriveAccountSync(input: {
         conflictCount: received.conflicts,
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
-        verifiedAcknowledgementCount: verifiedAcknowledgements.length
+        verifiedAcknowledgementCount: verifiedAcknowledgements.length,
+        checkpointPublished
       }
-      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       saveSyncStatus(input.db, {
         google_drive_auto_sync_state: syncCompletedCleanly ? 'idle' : 'attention',
         ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
