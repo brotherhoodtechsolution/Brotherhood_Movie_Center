@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import {
   buildGoogleDriveAccountDeviceRegistration,
@@ -16,6 +17,7 @@ export async function registerGoogleDriveAccountDevice(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
   workspaceId: string
+  storageDirectory: string
   platform?: NodeJS.Platform
   fetcher?: typeof fetch
 }): Promise<{ registration: GoogleDriveAccountDeviceRegistration; fileId: string; digest: string }> {
@@ -40,6 +42,15 @@ export async function registerGoogleDriveAccountDevice(input: {
   const event = buildGoogleDriveAccountDeviceRegisteredEvent({ registration })
   await publishGoogleDriveAccountDeviceRegistryEvent({
     accessToken, event, ...(input.fetcher ? { fetcher: input.fetcher } : {})
+  })
+  await publishLocalGoogleDriveAccountDeviceCredentialBinding({
+    db: input.db,
+    safeStorage: input.safeStorage,
+    storageDirectory: input.storageDirectory,
+    accessToken,
+    registration,
+    ...(input.platform ? { platform: input.platform } : {}),
+    ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
   return { registration, ...published }
 }
