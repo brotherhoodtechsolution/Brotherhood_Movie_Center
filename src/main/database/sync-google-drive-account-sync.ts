@@ -51,6 +51,15 @@ export async function waitForGoogleDriveAccountSync(db: Database.Database): Prom
   if (active) await active.catch(() => undefined)
 }
 
+export async function waitForGoogleDriveAccountChanges(db: Database.Database): Promise<void> {
+  while (true) {
+    const gate = accountChangeGates.get(db)
+    if (gate) await gate.promise
+    await waitForGoogleDriveAccountSync(db)
+    if (!accountChangeGates.has(db) && !activeCycles.has(db)) return
+  }
+}
+
 function isLikelyNetworkUnavailable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return (error instanceof TypeError && /fetch|network/i.test(message)) ||
