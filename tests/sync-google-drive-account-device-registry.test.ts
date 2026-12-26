@@ -17,7 +17,13 @@ const local: GoogleDriveAccountDeviceRegistration = {
 const remote: GoogleDriveAccountDeviceRegistration = {
   ...local, deviceId: remoteId, deviceName: 'Sandbox Computer'
 }
-function reference(deviceId: string, fileId: string) {
+function reference(deviceId: string, fileId: string): {
+  fileId: string
+  workspaceId: string
+  deviceId: string
+  registrationGeneration: number
+  digest: string
+} {
   return { fileId, workspaceId, deviceId, registrationGeneration: 1, digest }
 }
 function fixture(): Database.Database {
@@ -36,7 +42,10 @@ function fixture(): Database.Database {
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   return db
 }
-function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]) {
+function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
+  list: () => Promise<ReturnType<typeof reference>[]>
+  download: (input: { reference: ReturnType<typeof reference> }) => Promise<GoogleDriveAccountDeviceRegistration>
+} {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
   return {
     list: async () => refs,
