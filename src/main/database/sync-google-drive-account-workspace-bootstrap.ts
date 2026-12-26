@@ -136,6 +136,12 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
             sourceLastSequence: checkpoint.snapshot.sourceLastSequence
           }
         }
+        const selectedReference = compatibleReferences.find(
+          reference => reference.checkpointId === checkpoint.checkpointId
+        )
+        if (!selectedReference) {
+          throw new Error('The selected account checkpoint has no matching verified Drive reference.')
+        }
         const imported = importGoogleDriveAccountCheckpointV2({
           db: input.db,
           checkpoint,
@@ -145,14 +151,8 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
             deviceId: registration.deviceId,
             registrationGeneration: registration.registrationGeneration
           })),
-          driveFileId: selection.candidate.checkpoint.checkpointId
-            ? compatibleReferences.find(reference =>
-                reference.checkpointId === checkpoint.checkpointId
-              )!.fileId
-            : '',
-          fileSha256: compatibleReferences.find(reference =>
-            reference.checkpointId === checkpoint.checkpointId
-          )!.fileSha256
+          driveFileId: selectedReference.fileId,
+          fileSha256: selectedReference.fileSha256
         })
         return {
           status: 'restored',
