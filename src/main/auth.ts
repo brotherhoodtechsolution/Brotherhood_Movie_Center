@@ -186,6 +186,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         : 'Restored the initial account workspace snapshot')
     return { success: true, connected: true, workspaceId: workspace.workspaceId, initialSync }
     } finally {
+      encryptedRefreshToken.fill(0)
       resumeSync()
     }
   })
