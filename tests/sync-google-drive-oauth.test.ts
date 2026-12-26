@@ -22,7 +22,7 @@ test('Google Drive OAuth request uses desktop PKCE and the least-privilege Picke
   assert.equal(url.searchParams.get('redirect_uri'), redirectUri)
   assert.equal(url.searchParams.get('response_type'), 'code')
   assert.equal(url.searchParams.get('access_type'), 'offline')
-  assert.equal(url.searchParams.get('prompt'), 'consent')
+  assert.equal(url.searchParams.get('prompt'), 'consent select_account')
   assert.equal(url.searchParams.get('trigger_onepick'), 'true')
   assert.equal(url.searchParams.get('allow_folder_selection'), 'true')
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
