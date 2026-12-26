@@ -51,6 +51,12 @@ export async function waitForGoogleDriveAccountSync(db: Database.Database): Prom
   if (active) await active.catch(() => undefined)
 }
 
+function isLikelyNetworkUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return (error instanceof TypeError && /fetch|network/i.test(message)) ||
+    /failed to fetch|network request failed|internet disconnected|ENETUNREACH|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)
+}
+
 function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
   const save = db.prepare(`
     INSERT INTO app_settings (setting_key, setting_value)
@@ -135,9 +141,12 @@ export function runGoogleDriveAccountSync(input: {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization error.'
       try {
+        const offline = isLikelyNetworkUnavailable(error)
         saveSyncStatus(input.db, {
-          google_drive_auto_sync_state: 'error',
-          google_drive_auto_last_error: message.slice(0, 500)
+          google_drive_auto_sync_state: offline ? 'offline' : 'error',
+          google_drive_auto_last_error: offline
+            ? 'No internet connection. Changes are saved locally and will sync automatically when the connection returns.'
+            : message.slice(0, 500)
         })
       } catch {
         // Preserve the original sync error if status persistence also fails.
