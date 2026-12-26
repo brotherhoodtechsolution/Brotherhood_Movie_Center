@@ -66,7 +66,8 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
     assert.deepEqual(scheduledResult, {
       mode: 'automatic', publishedCount: 0, receivedCount: 2,
       conflictCount: 0, waitingForSequence: 0, acknowledgementCount: 0,
-      verifiedAcknowledgementCount: 0
+      verifiedAcknowledgementCount: 0,
+      checkpointPublished: false
     })
     assert.equal(publishCalls, 1)
     assert.equal(receiveCalls, 1)
@@ -282,8 +283,10 @@ test('publishes acknowledgements after receive processing and reports their coun
         },
         reconcileDeviceRegistry: async () => ({
           registrations: [],
-          registeredDeviceIds: new Set([localId, acknowledgement.originDeviceId])
+          registeredDeviceIds: new Set([localId, acknowledgement.originDeviceId]),
+          registryDigest: 'f'.repeat(64)
         }),
+        discoverCheckpoints: async () => [{ registryDigest: 'f'.repeat(64) } as never],
         verifyAcknowledgements: async ({ registeredDeviceIds }) => {
           assert.ok(registeredDeviceIds.has(localId))
           order.push('verify')
@@ -304,5 +307,82 @@ test('publishes acknowledgements after receive processing and reports their coun
     assert.equal(saved.setting_value, '1')
     const verified = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_verified_acknowledgement_count'").get() as { setting_value: string }
     assert.equal(verified.setting_value, '1')
+  } finally { db.close() }
+})
+
+
+test('publishes one immutable checkpoint after a clean sync when the verified registry has none', async () => {
+  const db = fixture()
+  const order: string[] = []
+  const registryDigest = 'e'.repeat(64)
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest
+        }),
+        discoverCheckpoints: async ({ accessToken, workspaceId: id }) => {
+          assert.equal(accessToken, 'access-token')
+          assert.equal(id, workspaceId)
+          order.push('discover')
+          return []
+        },
+        createCheckpoint: ({ db: source, workspaceId: id }) => {
+          assert.strictEqual(source, db)
+          assert.equal(id, workspaceId)
+          order.push('capture')
+          return { registryDigest } as never
+        },
+        publishCheckpoint: async ({ accessToken, checkpoint }) => {
+          assert.equal(accessToken, 'access-token')
+          assert.equal(checkpoint.registryDigest, registryDigest)
+          order.push('publish-checkpoint')
+          return {} as never
+        }
+      }
+    })
+    assert.deepEqual(order, ['receive', 'discover', 'capture', 'publish-checkpoint'])
+    assert.equal(result.checkpointPublished, true)
+  } finally { db.close() }
+})
+
+test('does not publish a checkpoint while journal replay has conflicts or sequence gaps', async () => {
+  const db = fixture()
+  let discoveryCalls = 0
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 1, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest: 'e'.repeat(64)
+        }),
+        discoverCheckpoints: async () => {
+          discoveryCalls += 1
+          return []
+        }
+      }
+    })
+    assert.equal(result.checkpointPublished, false)
+    assert.equal(discoveryCalls, 0)
   } finally { db.close() }
 })
