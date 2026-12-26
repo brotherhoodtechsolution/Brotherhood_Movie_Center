@@ -46,7 +46,7 @@ const checkpointBody: Omit<AccountCloudCheckpointV2, 'contentSha256'> = {
   originBaselines: [{
     originDeviceId: sourceDeviceId,
     registrationGeneration: 1,
-    highestContiguousSequence: 12
+    highestContiguousSequence: 13
   }],
   schemaCompatibility: { minimum: 1, maximum: 1 },
   supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
