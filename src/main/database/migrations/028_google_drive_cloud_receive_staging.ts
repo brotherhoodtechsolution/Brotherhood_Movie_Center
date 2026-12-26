@@ -15,6 +15,7 @@ export const googleDriveCloudReceiveStagingMigration: Migration = {
     db.exec(`
       CREATE TABLE IF NOT EXISTS sync_cloud_receive_feed_windows (
         workspace_id TEXT PRIMARY KEY,
+        scan_kind TEXT NOT NULL CHECK (scan_kind IN ('initial_journal', 'change_feed')),
         start_page_token TEXT NOT NULL,
         next_page_token TEXT NOT NULL,
         final_page_token TEXT,
