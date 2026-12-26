@@ -96,7 +96,7 @@ function validCloudChange(sequence: number, originDeviceId = remoteId): Record<s
   return {
     protocolVersion: 1,
     workspaceId,
-    changeId: sequence.toString(16).padStart(32, '0'),
+    changeId: (originDeviceId === remoteId ? '1' : '2') + sequence.toString(16).padStart(31, '0'),
     originDeviceId,
     deviceSequence: sequence,
     entityType: 'business_profile',
@@ -112,8 +112,8 @@ function cloudReference(change: Record<string, unknown>): Record<string, unknown
   const digest = createHash('sha256').update((JSON.stringify(canonical(change)) ?? '')).digest('hex')
   const sequence = Number(change.deviceSequence)
   return {
-    id: 'drive_file_' + String(sequence).padStart(10, '0'),
-    name: 'bmc-change-v1-' + remoteId + '-' + sequence + '.json',
+    id: 'drive_file_' + String(change.originDeviceId).slice(-4) + '_' + String(sequence).padStart(10, '0'),
+    name: 'bmc-change-v1-' + String(change.originDeviceId) + '-' + sequence + '.json',
     mimeType: 'application/json',
     trashed: false,
     appProperties: {
