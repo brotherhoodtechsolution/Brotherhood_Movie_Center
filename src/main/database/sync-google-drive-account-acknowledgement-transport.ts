@@ -180,3 +180,105 @@ export async function publishGoogleDriveAccountDeviceAcknowledgement(input: {
     multipart.fill(0); head.fill(0); body.fill(0); tail.fill(0)
   }
 }
+export interface GoogleDriveAccountAcknowledgementReference {
+  fileId: string
+  workspaceId: string
+  acknowledgingDeviceId: string
+  originDeviceId: string
+  highestContiguousSequence: number
+  digest: string
+}
+
+function parseAcknowledgementReference(value: unknown, workspaceId: string): GoogleDriveAccountAcknowledgementReference {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Google Drive acknowledgement listing contains invalid metadata.')
+  const file = value as Record<string, unknown>
+  const props = file.appProperties
+  if (!props || typeof props !== 'object' || Array.isArray(props)) throw new Error('Google Drive acknowledgement metadata is missing app properties.')
+  const app = props as Record<string, unknown>
+  const sequence = Number(app.highestContiguousSequence)
+  const ackDevice = app.acknowledgingDeviceId
+  const originDevice = app.originDeviceId
+  if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id) || file.mimeType !== 'application/json' ||
+      typeof ackDevice !== 'string' || !UUID.test(ackDevice) ||
+      typeof originDevice !== 'string' || !UUID.test(originDevice) || ackDevice === originDevice ||
+      !/^\\d{1,16}$/.test(String(app.highestContiguousSequence)) || !Number.isSafeInteger(sequence) || sequence < 1 ||
+      file.name !== PREFIX + ackDevice + '-' + originDevice + '-' + sequence + '.json' ||
+      app.productId !== PRODUCT || app.workspaceId !== workspaceId || app.recordType !== 'acknowledgement' ||
+      typeof app.digest !== 'string' || !/^[a-f0-9]{64}$/.test(app.digest) ||
+      (file.trashed !== undefined && file.trashed !== false)) {
+    throw new Error('Google Drive acknowledgement metadata failed validation.')
+  }
+  return {
+    fileId: file.id, workspaceId, acknowledgingDeviceId: ackDevice,
+    originDeviceId: originDevice, highestContiguousSequence: sequence, digest: app.digest
+  }
+}
+
+export async function listGoogleDriveAccountDeviceAcknowledgements(input: {
+  accessToken: string
+  workspaceId: string
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveAccountAcknowledgementReference[]> {
+  assertToken(input.accessToken)
+  if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
+  const fetcher = input.fetcher ?? fetch
+  const results: GoogleDriveAccountAcknowledgementReference[] = []
+  const seen = new Set<string>()
+  let pageToken: string | undefined
+  for (let page = 0; page < 100; page += 1) {
+    const url = new URL(API + '/files')
+    url.searchParams.set('spaces', 'appDataFolder')
+    url.searchParams.set('q', "'appDataFolder' in parents and trashed = false and appProperties has { key='productId' and value='" +
+      PRODUCT + "' } and appProperties has { key='workspaceId' and value='" + input.workspaceId +
+      "' } and appProperties has { key='recordType' and value='acknowledgement' }")
+    url.searchParams.set('pageSize', '100')
+    url.searchParams.set('orderBy', 'name')
+    url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,appProperties,trashed)')
+    if (pageToken) url.searchParams.set('pageToken', pageToken)
+    const response = await fetcher(url, { headers: { authorization: 'Bearer ' + input.accessToken }, signal: AbortSignal.timeout(15000) })
+    await check(response, 'listing')
+    const data = await readJson<{ files?: unknown; nextPageToken?: unknown }>(response)
+    if (!Array.isArray(data.files) || data.files.length > 100 ||
+        (data.nextPageToken !== undefined && (typeof data.nextPageToken !== 'string' || data.nextPageToken.length > 4096))) {
+      throw new Error('Google Drive acknowledgement listing is invalid.')
+    }
+    for (const file of data.files) {
+      const reference = parseAcknowledgementReference(file, input.workspaceId)
+      const key = reference.acknowledgingDeviceId + ':' + reference.originDeviceId + ':' + reference.highestContiguousSequence
+      if (seen.has(key)) throw new Error('Google Drive contains duplicate acknowledgement records for one device sequence.')
+      seen.add(key)
+      results.push(reference)
+      if (results.length > 10_000) throw new Error('Google Drive acknowledgement history exceeds the safe inspection limit.')
+    }
+    pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : undefined
+    if (!pageToken) return results
+  }
+  throw new Error('Google Drive acknowledgement listing exceeds the safe pagination limit.')
+}
+
+export async function downloadGoogleDriveAccountDeviceAcknowledgement(input: {
+  accessToken: string
+  reference: GoogleDriveAccountAcknowledgementReference
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveAccountDeviceAcknowledgement> {
+  assertToken(input.accessToken)
+  const reference = input.reference
+  if (!UUID.test(reference.workspaceId) || !UUID.test(reference.acknowledgingDeviceId) ||
+      !UUID.test(reference.originDeviceId) || reference.acknowledgingDeviceId === reference.originDeviceId ||
+      !DRIVE_ID.test(reference.fileId) || !Number.isSafeInteger(reference.highestContiguousSequence) ||
+      reference.highestContiguousSequence < 1 || !/^[a-f0-9]{64}$/.test(reference.digest)) {
+    throw new Error('Google Drive acknowledgement reference is invalid.')
+  }
+  const url = new URL(API + '/files/' + encodeURIComponent(reference.fileId))
+  url.searchParams.set('alt', 'media')
+  const response = await (input.fetcher ?? fetch)(url, { headers: { authorization: 'Bearer ' + input.accessToken }, signal: AbortSignal.timeout(15000) })
+  await check(response, 'download')
+  const item = validate(await readJson<unknown>(response))
+  if (item.workspaceId !== reference.workspaceId || item.acknowledgingDeviceId !== reference.acknowledgingDeviceId ||
+      item.originDeviceId !== reference.originDeviceId ||
+      item.highestContiguousSequence !== reference.highestContiguousSequence || hash(item) !== reference.digest) {
+    throw new Error('Downloaded Google Drive acknowledgement failed its identity or integrity check.')
+  }
+  return item
+}
+
