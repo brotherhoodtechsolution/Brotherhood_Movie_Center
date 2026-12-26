@@ -231,13 +231,13 @@ export async function listGoogleDriveAccountDeviceRegistrations(input: {
     const url = new URL(API + '/files')
     url.searchParams.set('spaces', 'appDataFolder')
     url.searchParams.set('q', "name contains '" + PREFIX + "' and 'appDataFolder' in parents and trashed = false")
-    url.searchParams.set('pageSize', '100')
+    url.searchParams.set('pageSize', '20')
     url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,appProperties,trashed)')
     if (pageToken) url.searchParams.set('pageToken', pageToken)
     const response = await fetcher(url, { headers: { authorization: 'Bearer ' + input.accessToken }, signal: AbortSignal.timeout(15000) })
     await check(response, 'listing')
     const data = await readJson<{ files?: unknown; nextPageToken?: unknown }>(response)
-    if (!Array.isArray(data.files) || data.files.length > 100) throw new Error('Google Drive device registration listing is invalid or oversized.')
+    if (!Array.isArray(data.files) || data.files.length > 20) throw new Error('Google Drive device registration listing is invalid or oversized.')
     for (const file of data.files) {
       const ref = parseReference(file, input.workspaceId)
       const key = ref.deviceId + ':' + ref.registrationGeneration
