@@ -153,22 +153,28 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   useEffect(() => {
     if (activeSection !== 'Internet Sync') return
     let active = true
-    Promise.resolve().then(() => {
-      if (active) setGoogleDriveLoading(true)
-    })
-    window.api.getGoogleDriveSyncStatus()
-      .then((status) => {
+    const refreshStatus = async (showLoading = false): Promise<void> => {
+      if (showLoading) setGoogleDriveLoading(true)
+      try {
+        const status = await window.api.getGoogleDriveSyncStatus()
         if (!active) return
         setGoogleDriveConnected(status.accountConnected)
         setGoogleDriveWorkspaceReady(status.automaticSyncReady)
         setGoogleDriveSyncStatus(status)
-        setGoogleDriveError('')
-      })
-      .catch((error: unknown) => {
+        if (status.lastSyncError) setGoogleDriveError(status.lastSyncError)
+        else setGoogleDriveError('')
+      } catch (error) {
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
-      })
-      .finally(() => { if (active) setGoogleDriveLoading(false) })
-    return () => { active = false }
+      } finally {
+        if (active && showLoading) setGoogleDriveLoading(false)
+      }
+    }
+    void refreshStatus(true)
+    const timer = window.setInterval(() => { void refreshStatus() }, 10_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
   }, [activeSection])
 
   useEffect(() => {
