@@ -129,7 +129,7 @@ function readOriginBaselines(
       baselines.push({
         originDeviceId: registration.device_id,
         registrationGeneration: registration.registration_generation,
-        highestContiguousSequence: counter.next_sequence - 1
+        highestContiguousSequence: counter.next_sequence
       })
       continue
     }
@@ -255,7 +255,7 @@ export function assertValidAccountCloudCheckpointV2(
   if (!sourceBaseline) {
     throw new Error('Account cloud checkpoint is missing the snapshot source baseline.')
   }
-  if (sourceBaseline.highestContiguousSequence !== checkpoint.snapshot.sourceLastSequence - 1) {
+  if (sourceBaseline.highestContiguousSequence !== checkpoint.snapshot.sourceLastSequence) {
     throw new Error('Account cloud checkpoint source baseline does not match its snapshot sequence.')
   }
   if (checkpoint.schemaCompatibility?.minimum !== 1 || checkpoint.schemaCompatibility.maximum !== 1 ||
