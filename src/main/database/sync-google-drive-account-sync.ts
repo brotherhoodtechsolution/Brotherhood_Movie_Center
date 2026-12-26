@@ -83,7 +83,7 @@ export async function waitForGoogleDriveAccountChanges(db: Database.Database): P
 function isLikelyNetworkUnavailable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return (error instanceof TypeError && /fetch|network/i.test(message)) ||
-    /failed to fetch|network request failed|internet disconnected|ENETUNREACH|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)
+    /failed to fetch|network request failed|internet disconnected|temporarily unavailable|retry later|http (?:429|5\d\d)|ENETUNREACH|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)
 }
 
 function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
