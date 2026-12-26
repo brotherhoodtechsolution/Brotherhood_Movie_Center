@@ -84,7 +84,7 @@ test('verifies the latest registered device acknowledgement against contiguous p
       db, accessToken: token, workspaceId,
       registeredDeviceIds: new Set([localId, remoteId]),
       dependencies: {
-        list: async () => [older, latest, reference(otherId, otherId, 9, '3')],
+        list: async () => [older, latest, reference(otherId, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 9, '3')],
         download: async ({ reference: ref }) => {
           downloads += 1
           assert.deepEqual(ref, latest)
@@ -120,7 +120,7 @@ test('rejects acknowledgements from computers outside the verified account regis
           return acknowledgement(ref)
         }
       }
-    }), /unregistered computer/)
+    }), /outside the verified account registry/)
     assert.equal(downloads, 0)
   } finally {
     db.close()
