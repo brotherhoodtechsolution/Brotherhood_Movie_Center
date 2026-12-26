@@ -557,7 +557,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
           // The dev server owns the Electron process. Do not relaunch Electron
           // independently or it may lose the Vite renderer URL.
           // Re-register handlers so they capture the newly opened database.
-          registerAuthHandlers({ safeStorage })
+          registerAuthHandlers({ safeStorage, storageDirectory: join(app.getPath('userData'), 'secure-sync') })
           registerDatabaseHandlers()
           if (!event.sender.isDestroyed()) event.sender.reload()
           return
