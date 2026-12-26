@@ -66,6 +66,9 @@ function fixture(): Database.Database {
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retired', 'recovery-required')),
       PRIMARY KEY(workspace_id, device_id, registration_generation)
     );
+    CREATE TABLE devices(id TEXT PRIMARY KEY, device_name TEXT NOT NULL, status TEXT NOT NULL);
+    CREATE TABLE sync_state(device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL DEFAULT 0, sync_status TEXT NOT NULL DEFAULT 'idle');
+    CREATE TABLE sync_cloud_receive_cursors(workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(workspace_id, origin_device_id));
     CREATE TABLE sync_cloud_account_device_registry_events (
       workspace_id TEXT NOT NULL, event_id TEXT NOT NULL, device_id TEXT NOT NULL,
       registration_generation INTEGER NOT NULL, event_type TEXT NOT NULL,
@@ -76,6 +79,8 @@ function fixture(): Database.Database {
     );
   `)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
+  db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Main Computer', 'active')").run(localId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(localId)
   return db
 }
 function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
@@ -118,6 +123,10 @@ test('reconciles registrations only after verifying and persisting their immutab
       { device_id: remoteId, status: 'active' }
     ])
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 2)
+    assert.deepEqual(
+      db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors ORDER BY origin_device_id').all(),
+      [{ origin_device_id: remoteId, last_applied_sequence: 0 }]
+    )
   } finally { db.close() }
 })
 
@@ -212,5 +221,22 @@ test('rejects a downloaded registration with a mismatched workspace', async () =
         download: async () => ({ ...local, workspaceId: '44444444-4444-4444-8444-444444444444' })
       }
     }), /does not match its cloud reference/)
+  } finally { db.close() }
+})
+
+test('provides a read-only verified registry view before a new computer registers', async () => {
+  const db = fixture()
+  try {
+    const result = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: dependencies([remote]),
+      requireLocalDevice: false,
+      persist: false
+    })
+    assert.deepEqual([...result.registeredDeviceIds], [remoteId])
+    assert.match(result.registryDigest, /^[a-f0-9]{64}$/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_cursors').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
