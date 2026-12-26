@@ -182,7 +182,7 @@ test('refuses to acknowledge a cursor whose origin is absent from the verified r
     value.db.prepare('INSERT INTO devices(id, status) VALUES (?, ?)').run('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'cloud')
     value.db.prepare('INSERT INTO sync_state(device_id, sync_status, last_server_sequence) VALUES (?, ?, 1)')
       .run('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'idle')
-    return assert.rejects(buildLocalGoogleDriveAccountDeviceAcknowledgementsV2({
+    await assert.rejects(buildLocalGoogleDriveAccountDeviceAcknowledgementsV2({
       db: value.db, safeStorage, storageDirectory: value.directory, workspaceId,
       registrations: [value.localRegistration, value.remoteRegistration],
       credentialBindings: [{ registration: value.localRegistration, binding: value.localBinding }],
