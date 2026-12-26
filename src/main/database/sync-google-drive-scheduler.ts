@@ -68,17 +68,23 @@ export function createGoogleDriveSyncScheduler(input: {
       const automaticReady = automaticSettings.get('google_drive_auto_sync_ready') === 'true'
       if (automaticToken && (!automaticWorkspaceId || !automaticReady)) return
       if (automaticToken && automaticWorkspaceId && automaticReady) {
-        await runGoogleDriveAccountSync({
-          db: input.db,
-          safeStorage: input.safeStorage,
-          platform,
-          workspaceId: automaticWorkspaceId,
-          dependencies: {
-            ...(input.getAutomaticAccessToken ? { getAccessToken: input.getAutomaticAccessToken } : {}),
-            ...(input.publishCloudChange ? { publishChange: input.publishCloudChange } : {}),
-            ...(input.receiveCloudChanges ? { receiveChanges: input.receiveCloudChanges } : {})
-          }
-        })
+        try {
+          await runGoogleDriveAccountSync({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            platform,
+            workspaceId: automaticWorkspaceId,
+            dependencies: {
+              ...(input.getAutomaticAccessToken ? { getAccessToken: input.getAutomaticAccessToken } : {}),
+              ...(input.publishCloudChange ? { publishChange: input.publishCloudChange } : {}),
+              ...(input.receiveCloudChanges ? { receiveChanges: input.receiveCloudChanges } : {})
+            }
+          })
+        } catch (error) {
+          // The shared cycle has already persisted the failure status. Preserve
+          // the scheduler's non-throwing poll behavior so shutdown can proceed.
+          input.onError?.(error)
+        }
         return
       }
 
