@@ -50,6 +50,7 @@ function candidate(localSequence: number, remoteSequence: number, checkpointId: 
     protocolVersion: 2,
     checkpointId,
     workspaceId,
+    registryDigest,
     createdAt,
     snapshot,
     originBaselines: [
