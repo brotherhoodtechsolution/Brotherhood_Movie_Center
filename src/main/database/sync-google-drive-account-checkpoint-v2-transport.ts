@@ -9,7 +9,10 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 const PRODUCT = 'brotherhood-movie-center'
 const PREFIX = 'bmc-account-checkpoint-v2-'
 const MAX_BYTES = 256 * 1024 * 1024
-const MAX_LIST_BYTES = 64 * 1024
+const MAX_LIST_BYTES = 2 * 1024 * 1024
+const MAX_TOTAL_LIST_BYTES = 32 * 1024 * 1024
+const MAX_LIST_PAGES = 100
+const MAX_LIST_RECORDS = 10000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,256}$/
 const SHA256 = /^[a-f0-9]{64}$/
@@ -107,21 +110,62 @@ async function listCandidates(input: {
   url.searchParams.set('q', "'appDataFolder' in parents and trashed = false and appProperties has { key='recordType' and value='account_checkpoint_candidate' } and appProperties has { key='workspaceId' and value='" + input.workspaceId + "' }")
   url.searchParams.set('pageSize', '100')
   url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,size,appProperties,trashed)')
-  const response = await input.fetcher(url, {
-    headers: { authorization: 'Bearer ' + input.accessToken },
-    signal: AbortSignal.timeout(20_000)
-  })
-  await check(response, 'discovery')
-  const bytes = await readBytes(response, MAX_LIST_BYTES)
-  try {
-    let data: { files?: unknown; nextPageToken?: unknown }
-    try { data = JSON.parse(bytes.toString('utf8')) as typeof data }
-    catch { throw new Error('Google Drive returned invalid checkpoint discovery JSON.') }
-    if (!Array.isArray(data.files) || data.files.length > 100 || data.nextPageToken !== undefined) {
-      throw new Error('Google Drive checkpoint discovery is incomplete; publication is paused.')
+
+  const references: GoogleDriveAccountCheckpointV2Reference[] = []
+  const seenFileIds = new Set<string>()
+  const seenCheckpointIds = new Set<string>()
+  const seenPageTokens = new Set<string>()
+  let pageToken: string | undefined
+  let totalBytes = 0
+
+  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+    if (pageToken) url.searchParams.set('pageToken', pageToken)
+    else url.searchParams.delete('pageToken')
+
+    const response = await input.fetcher(url, {
+      headers: { authorization: 'Bearer ' + input.accessToken },
+      signal: AbortSignal.timeout(20_000)
+    })
+    await check(response, 'discovery')
+    const bytes = await readBytes(response, MAX_LIST_BYTES)
+    totalBytes += bytes.length
+    try {
+      if (totalBytes > MAX_TOTAL_LIST_BYTES) {
+        throw new Error('Google Drive checkpoint discovery exceeded the total listing size limit; publication is paused.')
+      }
+      let data: { files?: unknown; nextPageToken?: unknown }
+      try { data = JSON.parse(bytes.toString('utf8')) as typeof data }
+      catch { throw new Error('Google Drive returned invalid checkpoint discovery JSON.') }
+      if (!Array.isArray(data.files) || data.files.length > 100) {
+        throw new Error('Google Drive checkpoint discovery page is invalid; publication is paused.')
+      }
+      for (const file of data.files) {
+        const reference = parseReference(file, input.workspaceId)
+        if (seenFileIds.has(reference.fileId) || seenCheckpointIds.has(reference.checkpointId)) {
+          throw new Error('Duplicate Google Drive checkpoint candidate identity was found; publication is paused.')
+        }
+        seenFileIds.add(reference.fileId)
+        seenCheckpointIds.add(reference.checkpointId)
+        references.push(reference)
+        if (references.length > MAX_LIST_RECORDS) {
+          throw new Error('Google Drive checkpoint discovery exceeded the record limit; publication is paused.')
+        }
+      }
+
+      if (data.nextPageToken === undefined) return references
+      if (typeof data.nextPageToken !== 'string' || !data.nextPageToken ||
+          data.nextPageToken.length > 2048 || /[\\r\\n]/.test(data.nextPageToken) ||
+          seenPageTokens.has(data.nextPageToken)) {
+        throw new Error('Google Drive checkpoint pagination token is invalid or repeated; publication is paused.')
+      }
+      seenPageTokens.add(data.nextPageToken)
+      pageToken = data.nextPageToken
+    } finally {
+      bytes.fill(0)
     }
-    return data.files.map(file => parseReference(file, input.workspaceId))
-  } finally { bytes.fill(0) }
+  }
+
+  throw new Error('Google Drive checkpoint discovery exceeded the page limit; publication is paused.')
 }
 
 /** Lists immutable v2 candidates. Candidates are not authoritative until a manifest references one. */
