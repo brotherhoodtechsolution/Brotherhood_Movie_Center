@@ -158,12 +158,20 @@ test('rejects invalid signature and tampered downloaded content', async () => {
     bindingId: binding.bindingId,
     digest: (metadata.appProperties as Record<string, string>).digest
   }
+  const invalidSignatureBinding = {
+    ...binding,
+    signatureBase64Url: 'A'.repeat(86)
+  }
+  const invalidSignatureReference = {
+    ...reference,
+    digest: createHash('sha256').update(canonical(invalidSignatureBinding)).digest('hex')
+  }
   await assert.rejects(downloadGoogleDriveAccountDeviceCredentialBinding({
-    accessToken: token, reference, registration,
-    fetcher: async () => response({ ...binding, signatureBase64Url: 'A'.repeat(86) })
+    accessToken: token, reference: invalidSignatureReference, registration,
+    fetcher: async () => response(invalidSignatureBinding)
   }), /signature or registration identity/)
   await assert.rejects(downloadGoogleDriveAccountDeviceCredentialBinding({
     accessToken: token, reference, registration,
     fetcher: async () => response({ ...binding, deviceName: 'tampered' })
-  }), /signature or registration identity/)
+  }), /identity or content integrity/)
 })
