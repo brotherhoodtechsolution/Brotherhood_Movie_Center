@@ -1,0 +1,39 @@
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
+import {
+  buildGoogleDriveAccountDeviceRegistration,
+  type GoogleDriveAccountDeviceRegistration
+} from './sync-google-drive-account-device-registration.ts'
+import {
+  publishGoogleDriveAccountDeviceRegistration
+} from './sync-google-drive-account-device-registration-transport.ts'
+
+/** Ensures this installation has an immutable registration in the account workspace. */
+export async function registerGoogleDriveAccountDevice(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  workspaceId: string
+  platform?: NodeJS.Platform
+  fetcher?: typeof fetch
+}): Promise<{ registration: GoogleDriveAccountDeviceRegistration; fileId: string; digest: string }> {
+  const savedWorkspace = input.db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+  ).get() as { setting_value: string } | undefined
+  if (!savedWorkspace || savedWorkspace.setting_value !== input.workspaceId) {
+    throw new Error('The connected Google account workspace does not match this computer\'s saved workspace.')
+  }
+  const registration = buildGoogleDriveAccountDeviceRegistration({
+    db: input.db,
+    workspaceId: input.workspaceId
+  })
+  const accessToken = await getGoogleDriveAutomaticAccessToken(
+    input.db, input.safeStorage, input.platform, input.fetcher
+  )
+  const published = await publishGoogleDriveAccountDeviceRegistration({
+    accessToken,
+    registration,
+    ...(input.fetcher ? { fetcher: input.fetcher } : {})
+  })
+  return { registration, ...published }
+}
