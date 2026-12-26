@@ -6,6 +6,7 @@ import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
+import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
 
@@ -177,6 +178,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       safeStorage: options.safeStorage,
       workspaceId: workspace.workspaceId
     })
+    const deviceRegistration = await registerGoogleDriveAccountDevice({
+      db,
+      safeStorage: options.safeStorage,
+      workspaceId: workspace.workspaceId
+    })
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'register-account-device', 'google-drive-sync', ?)").run(
+      actor.id, 'Registered this computer in the account workspace as ' + deviceRegistration.registration.deviceName
+    )
     db.prepare(`
       INSERT INTO app_settings(setting_key, setting_value, updated_at)
       VALUES ('google_drive_auto_sync_ready', 'true', CURRENT_TIMESTAMP)
