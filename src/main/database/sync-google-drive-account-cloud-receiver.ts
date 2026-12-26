@@ -183,7 +183,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     let pageToken: string | undefined
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const pageResult = await listGoogleDriveCloudChanges({
-        accessToken: input.accessToken, workspaceId,
+        accessToken: input.accessToken, workspaceId: input.workspaceId,
         ...(pageToken ? { pageToken } : {}), fetcher
       })
       addReferences(pageResult.changes)
