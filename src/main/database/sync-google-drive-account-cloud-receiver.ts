@@ -127,7 +127,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   ).get(feedSettingKey) as { setting_value: string } | undefined
   let feedTokenToCommit: string | undefined
 
-  const addReferences = (items: GoogleDriveCloudChangeReference[]) => {
+  const addReferences = (items: GoogleDriveCloudChangeReference[]): void => {
     for (const ref of items) {
       const key = ref.originDeviceId + ':' + ref.deviceSequence
       const prior = references.get(key)
