@@ -3,7 +3,7 @@ import test from 'node:test'
 import Database from 'better-sqlite3'
 import { initializeDatabase } from '../src/main/database/schema.ts'
 import { runMigrations } from '../src/main/database/migrations/index.ts'
-import { listPendingGoogleDriveSyncConflicts } from '../src/main/database/sync-google-drive-conflict-summary.ts'
+import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from '../src/main/database/sync-google-drive-conflict-summary.ts'
 
 test('lists pending cloud sync conflicts without exposing business payloads', () => {
   const db = new Database(':memory:')
@@ -52,6 +52,7 @@ test('lists pending cloud sync conflicts without exposing business payloads', ()
 
     const conflicts = listPendingGoogleDriveSyncConflicts(db)
     assert.equal(conflicts.length, 1)
+    assert.equal(countPendingGoogleDriveSyncConflicts(db), 1)
     assert.deepEqual(conflicts[0], {
       id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
       entityType: 'business_day',
