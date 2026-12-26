@@ -1173,7 +1173,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {googleDriveSyncStatus.pendingConflicts.length > 0 && (
         <div className="sync-conflict-review" role="alert">
           <h4>Changes need review</h4>
-          <p>Automatic sync has paused the affected computer's change sequence to protect existing records. No conflicting record was silently overwritten. Review these items before relying on both computers being fully synchronized.</p>
+          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Review these items before relying on both computers being fully synchronized.</p>
           {googleDriveSyncStatus.pendingConflicts.map((conflict) => (
             <div className="documents-setting-info" key={conflict.id}>
               <span>
