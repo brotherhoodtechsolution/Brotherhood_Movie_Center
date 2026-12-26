@@ -169,7 +169,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
         const status = await window.api.getGoogleDriveSyncStatus()
         if (!active) return
         setGoogleDriveConnected(status.accountConnected)
-        setGoogleDriveWorkspaceReady(status.automaticSyncReady)
+        setGoogleDriveWorkspaceReady(status.automaticWorkspaceConfigured)
         setGoogleDriveSyncStatus(status)
         if (status.lastSyncError) setGoogleDriveError(status.lastSyncError)
         else setGoogleDriveError('')
@@ -458,7 +458,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try {
       const status = await window.api.getGoogleDriveSyncStatus()
       setGoogleDriveConnected(status.accountConnected)
-      setGoogleDriveWorkspaceReady(status.automaticSyncReady)
+      setGoogleDriveWorkspaceReady(status.automaticWorkspaceConfigured)
       setGoogleDriveSyncStatus(status)
       setGoogleDriveMessage('Google Drive connection status refreshed.')
     } catch (error) {
@@ -474,9 +474,10 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setGoogleDriveMessage('Sign in to the Google account you want to use for automatic synchronization.')
     try {
       const result = await window.api.connectGoogleDriveAutomaticSync()
-      setGoogleDriveConnected(true)
-      setGoogleDriveWorkspaceReady(true)
-      setGoogleDriveSyncStatus(await window.api.getGoogleDriveSyncStatus())
+      const status = await window.api.getGoogleDriveSyncStatus()
+      setGoogleDriveConnected(status.accountConnected)
+      setGoogleDriveWorkspaceReady(status.automaticWorkspaceConfigured)
+      setGoogleDriveSyncStatus(status)
       setGoogleDriveMessage(result.initialSync.status === 'published'
         ? 'Google account connected. This computer published the initial cloud snapshot. Other empty computers using this account can restore it automatically.'
         : 'Google account connected. Initial business data was restored from the cloud snapshot on this computer.')
@@ -1157,6 +1158,11 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account. Later changes are exchanged automatically while the application is running and the internet is available.</p>
         <p>A computer that already contains business records will not be overwritten by an initial restore.</p>
       </div>
+      {googleDriveConnected && !googleDriveLoading && !googleDriveWorkspaceReady && (
+        <p className="sync-readiness-note" role="status">
+          Your Google account is connected, but this computer&apos;s automatic workspace is not ready yet. Refresh the status or reconnect the same Google account. The Sync now action stays disabled until the workspace is confirmed.
+        </p>
+      )}
       <div className="documents-setting-info">
         <span>Background sync status</span>
         <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
