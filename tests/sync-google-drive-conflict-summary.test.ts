@@ -36,8 +36,8 @@ test('lists pending cloud sync conflicts without exposing business payloads', ()
     db.prepare(`
       INSERT INTO sync_conflict_records(
         id, origin_device_id, change_id, entity_type, entity_sync_id, operation,
-        local_version, incoming_version, reason
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        local_version, incoming_version, local_payload, incoming_payload, reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -47,6 +47,8 @@ test('lists pending cloud sync conflicts without exposing business payloads', ()
       'DELETE',
       null,
       2,
+      null,
+      JSON.stringify({ deletedAt: '2026-12-26T10:00:00.000Z' }),
       'A business day still has financial records.'
     )
 
