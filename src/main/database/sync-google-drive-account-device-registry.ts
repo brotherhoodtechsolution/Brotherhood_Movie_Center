@@ -15,7 +15,7 @@ import {
 import { verifyGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry-verifier.ts'
 import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-drive-account-device-registry-event-builder.ts'
 import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
-import { verifyGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding.ts'
+import { verifyGoogleDriveAccountDeviceCredentialBinding, type GoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding.ts'
 import {
   downloadGoogleDriveAccountDeviceCredentialBinding,
   listGoogleDriveAccountDeviceCredentialBindings,
@@ -91,7 +91,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   requireLocalDevice?: boolean
   /** Bootstrap uses a read-only registry view before importing cloud state. */
   persist?: boolean
-}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: import('./sync-google-drive-account-device-credential-binding.ts').GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
+}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings?: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
@@ -189,7 +189,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     }
     credentialReferencesByKey.set(key, reference)
   }
-  const verifiedCredentialBindings: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: import('./sync-google-drive-account-device-credential-binding.ts').GoogleDriveAccountDeviceCredentialBinding }> = []
+  const verifiedCredentialBindings: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }> = []
   const verifiedCredentialDigests: Array<{
     deviceId: string
     registrationGeneration: number
