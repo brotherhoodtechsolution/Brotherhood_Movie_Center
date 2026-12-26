@@ -332,6 +332,7 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
           registeredDeviceIds: new Set([localId]),
           registryDigest
         }),
+        verifyAcknowledgements: async () => [],
         discoverCheckpoints: async ({ accessToken, workspaceId: id }) => {
           assert.equal(accessToken, 'access-token')
           assert.equal(id, workspaceId)
@@ -376,6 +377,7 @@ test('does not publish a checkpoint while journal replay has conflicts or sequen
           registeredDeviceIds: new Set([localId]),
           registryDigest: 'e'.repeat(64)
         }),
+        verifyAcknowledgements: async () => [],
         discoverCheckpoints: async () => {
           discoveryCalls += 1
           return []
