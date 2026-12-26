@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { registerSecureIpcHandler } from './ipc-security'
 import { BrowserWindow, shell } from 'electron'
 import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
@@ -88,7 +89,7 @@ export function getCurrentSession(): AuthSession | null {
   return currentSession
 }
 
-export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter }): void {
+export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter; storageDirectory: string }): void {
   const db = getDatabase()
 
   registerSecureIpcHandler('sync-google-drive:status', () => {
@@ -181,6 +182,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const deviceRegistration = await registerGoogleDriveAccountDevice({
       db,
       safeStorage: options.safeStorage,
+      storageDirectory: options.storageDirectory,
       workspaceId: workspace.workspaceId
     })
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'register-account-device', 'google-drive-sync', ?)").run(
