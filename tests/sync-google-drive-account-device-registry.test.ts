@@ -347,6 +347,29 @@ test('rejects a registered computer whose signed credential is missing', async (
   } finally { db.close() }
 })
 
+test('does not publish legacy registry events before signed credentials are verified', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  deps.listEvents = async () => []
+  let publishCalls = 0
+  const publish = deps.publishEvent
+  deps.publishEvent = async input => {
+    publishCalls += 1
+    return publish(input)
+  }
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: {
+        ...deps,
+        listCredentialBindings: async () => []
+      }
+    }), /has not published its signed device credential/)
+    assert.equal(publishCalls, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
 test('rejects duplicate signed credentials for one registration', async () => {
   const db = fixture()
   const deps = dependencies([local])
