@@ -169,6 +169,34 @@ resolve conflicts, advance cursors, or grant retention eligibility by itself.
 Checkpoint publication and independent retention eligibility remain future
 work and deletion stays disabled.
 
+### Acknowledgement signer-authentication limitation
+
+The current account acknowledgement protocol is version 1 and is **not
+cryptographically signed by the acknowledging device**. Its SHA-256 digest
+detects body/reference mismatch, but it does not prove that the registered
+device named in the body actually created the acknowledgement. A Google
+account holder with write access to the workspace can create a structurally
+valid acknowledgement for another device.
+
+Consequently, the current verifier's "verified acknowledgement" means only
+that the Drive reference and downloaded body are internally consistent, the
+device IDs are present in the currently verified registry, and the claimed
+sequence is covered by the local publication ledger. It is not proof of
+device-origin authenticity and must never be treated as a retention or
+garbage-collection acknowledgement.
+
+Before any retention eligibility report can count acknowledgements, a new
+protocol version must bind each acknowledgement to the acknowledging
+device's registration generation and immutable signed credential binding,
+and verify an Ed25519 signature over a domain-separated canonical body. The
+private key must remain local and signing must use the existing secure device
+key storage. Version 1 records remain readable for diagnostics but cannot
+satisfy signed acknowledgement coverage. No migration or deletion of old
+acknowledgement records is authorized by this note.
+
+Journal deletion, checkpoint-based compaction, and automatic device retirement
+remain disabled.
+
 ## Registry reconciliation hardening (2026-12-26)
 
 Registry reconciliation now also compares the complete cloud listing against
