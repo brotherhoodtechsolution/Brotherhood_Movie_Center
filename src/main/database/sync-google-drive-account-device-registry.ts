@@ -91,7 +91,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   requireLocalDevice?: boolean
   /** Bootstrap uses a read-only registry view before importing cloud state. */
   persist?: boolean
-}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
+}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: import('./sync-google-drive-account-device-credential-binding.ts').GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
@@ -189,6 +189,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     }
     credentialReferencesByKey.set(key, reference)
   }
+  const verifiedCredentialBindings: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: import('./sync-google-drive-account-device-credential-binding.ts').GoogleDriveAccountDeviceCredentialBinding }> = []
   const verifiedCredentialDigests: Array<{
     deviceId: string
     registrationGeneration: number
@@ -210,6 +211,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
         !verifyGoogleDriveAccountDeviceCredentialBinding({ registration, binding })) {
       throw new Error('A signed device credential does not match its exact account registration. Sync is paused.')
     }
+    verifiedCredentialBindings.push({ registration, binding })
     verifiedCredentialDigests.push({
       deviceId: registration.deviceId,
       registrationGeneration: registration.registrationGeneration,
@@ -362,6 +364,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   if (input.persist !== false) persistRegistrations()
   return {
     registrations,
+    credentialBindings: verifiedCredentialBindings,
     registeredDeviceIds: verified.activeDeviceIds,
     registryDigest: completeRegistryDigest
   }
