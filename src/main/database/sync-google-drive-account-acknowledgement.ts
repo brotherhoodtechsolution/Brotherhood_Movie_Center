@@ -71,6 +71,9 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
         row.last_server_sequence !== row.last_applied_sequence) continue
     if (hasPendingConflict.get(row.origin_device_id)) continue
 
+    const cursorTimestamp = row.updated_at.replace(' ', 'T') + (/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(row.updated_at) ? '' : 'Z')
+    const cursorDate = new Date(cursorTimestamp)
+    if (!Number.isFinite(cursorDate.getTime())) continue
     acknowledgements.push({
       protocolVersion: 1,
       workspaceId: input.workspaceId,
