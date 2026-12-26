@@ -18,6 +18,7 @@ export interface GoogleDriveAccountCheckpointV2Reference {
   fileId: string
   workspaceId: string
   checkpointId: string
+  registryDigest: string
   fileSha256: string
   contentSha256: string
   size: number
@@ -83,6 +84,7 @@ function parseReference(value: unknown, workspaceId: string, checkpointId?: stri
       app.protocolVersion !== '2' || app.recordType !== 'account_checkpoint_candidate' ||
       app.workspaceId !== workspaceId || typeof app.checkpointId !== 'string' ||
       !UUID.test(app.checkpointId) || (checkpointId !== undefined && app.checkpointId !== checkpointId) ||
+      typeof app.registryDigest !== 'string' || !SHA256.test(app.registryDigest) ||
       typeof app.contentSha256 !== 'string' || !SHA256.test(app.contentSha256) ||
       typeof app.fileSha256 !== 'string' || !SHA256.test(app.fileSha256) ||
       !Number.isSafeInteger(size) || size < 1 || size > MAX_BYTES ||
@@ -91,7 +93,7 @@ function parseReference(value: unknown, workspaceId: string, checkpointId?: stri
   }
   return {
     fileId: file.id, workspaceId, checkpointId: app.checkpointId,
-    contentSha256: app.contentSha256, fileSha256: app.fileSha256, size
+    registryDigest: app.registryDigest, contentSha256: app.contentSha256, fileSha256: app.fileSha256, size
   }
 }
 
@@ -157,7 +159,7 @@ export async function publishGoogleDriveAccountCheckpointV2Candidate(input: {
     if (sameId.length > 1) throw new Error('Duplicate cloud checkpoint candidates exist for this checkpoint ID.')
     if (sameId.length === 1) {
       const found = sameId[0]
-      if (found.contentSha256 !== contentSha256 || found.fileSha256 !== fileSha256 || found.size !== serialized.length) {
+      if (found.registryDigest !== input.checkpoint.registryDigest || found.contentSha256 !== contentSha256 || found.fileSha256 !== fileSha256 || found.size !== serialized.length) {
         throw new Error('An immutable cloud checkpoint candidate already exists with different content.')
       }
       await downloadGoogleDriveAccountCheckpointV2Candidate({ accessToken: input.accessToken, reference: found, fetcher })
