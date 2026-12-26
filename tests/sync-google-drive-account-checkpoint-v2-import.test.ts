@@ -62,7 +62,7 @@ test('imports a v2 checkpoint and all origin baselines atomically', () => {
       receiver.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? ORDER BY origin_device_id')
         .all(workspaceId),
       [
-        { origin_device_id: sourceId, last_applied_sequence: 13 },
+        { origin_device_id: sourceId, last_applied_sequence: 14 },
         { origin_device_id: remoteId, last_applied_sequence: 4 }
       ]
     )
@@ -70,7 +70,7 @@ test('imports a v2 checkpoint and all origin baselines atomically', () => {
       receiver.prepare('SELECT device_id, last_server_sequence, sync_status FROM sync_state WHERE device_id IN (?, ?) ORDER BY device_id')
         .all(sourceId, remoteId),
       [
-        { device_id: sourceId, last_server_sequence: 13, sync_status: 'idle' },
+        { device_id: sourceId, last_server_sequence: 14, sync_status: 'idle' },
         { device_id: remoteId, last_server_sequence: 4, sync_status: 'idle' }
       ]
     )
