@@ -138,3 +138,18 @@ test('automatic workspace discovery rejects a manifest that disagrees with Drive
     }
   }), /does not match its verified Drive metadata/)
 })
+
+test('automatic workspace reconnect allows the same saved workspace', async () => {
+  const { assertGoogleDriveAutomaticWorkspaceMatchesSaved } = await import('../src/main/database/sync-google-drive-automatic-workspace.ts')
+  assert.doesNotThrow(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(workspaceId, workspaceId))
+})
+
+test('automatic workspace reconnect allows first-time setup', async () => {
+  const { assertGoogleDriveAutomaticWorkspaceMatchesSaved } = await import('../src/main/database/sync-google-drive-automatic-workspace.ts')
+  assert.doesNotThrow(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(undefined, workspaceId))
+})
+
+test('automatic workspace reconnect refuses to replace a different saved workspace', async () => {
+  const { assertGoogleDriveAutomaticWorkspaceMatchesSaved } = await import('../src/main/database/sync-google-drive-automatic-workspace.ts')
+  assert.throws(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(workspaceId, '44444444-4444-4444-8444-444444444444'), /already connected to a different Google Drive workspace/)
+})
