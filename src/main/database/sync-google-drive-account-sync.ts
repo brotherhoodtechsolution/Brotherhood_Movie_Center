@@ -8,7 +8,7 @@ import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-dr
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
-import { discoverGoogleDriveAccountCheckpointV2Candidates, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
+import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
 
 export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
@@ -30,6 +30,7 @@ type SyncDependencies = {
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
+  downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
   createCheckpoint?: typeof createAccountCloudCheckpointV2
   publishCheckpoint?: typeof publishGoogleDriveAccountCheckpointV2Candidate
 }
@@ -185,7 +186,19 @@ export function runGoogleDriveAccountSync(input: {
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
         })
-        if (!candidates.some(candidate => candidate.registryDigest === registry.registryDigest)) {
+        const matchingCandidate = candidates.find(candidate => candidate.registryDigest === registry.registryDigest)
+        if (matchingCandidate) {
+          // Metadata alone is not proof that a checkpoint is usable. Verify the
+          // downloaded immutable body before treating this registry as covered.
+          const verifiedCheckpoint = await (input.dependencies?.downloadCheckpoint ?? downloadGoogleDriveAccountCheckpointV2Candidate)({
+            accessToken, reference: matchingCandidate
+          })
+          if (verifiedCheckpoint.registryDigest !== registry.registryDigest ||
+              verifiedCheckpoint.checkpointId !== matchingCandidate.checkpointId ||
+              verifiedCheckpoint.workspaceId !== input.workspaceId) {
+            throw new Error('The existing cloud checkpoint does not match its verified registry or workspace. Synchronization is paused.')
+          }
+        } else {
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
             db: input.db, workspaceId: input.workspaceId
           })
