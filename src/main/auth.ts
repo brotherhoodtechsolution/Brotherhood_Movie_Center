@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { registerSecureIpcHandler } from './ipc-security'
 import { BrowserWindow, shell } from 'electron'
 import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
