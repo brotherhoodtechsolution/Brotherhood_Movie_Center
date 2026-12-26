@@ -98,7 +98,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready',
         'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error',
         'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count',
-        'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count', 'google_drive_auto_last_acknowledgement_count', 'google_drive_auto_last_verified_acknowledgement_count')
+        'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count')
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
@@ -261,7 +261,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be removed. Please try again.')
     const remove = db.transaction(() => {
-      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready', 'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error', 'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count', 'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count')").run()
+      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready', 'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error', 'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count', 'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count', 'google_drive_auto_last_acknowledgement_count', 'google_drive_auto_last_verified_acknowledgement_count')").run()
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'disconnect', 'google-drive-sync', 'Administrator disconnected Google Drive sync')").run(actor.id)
     })
     remove()
