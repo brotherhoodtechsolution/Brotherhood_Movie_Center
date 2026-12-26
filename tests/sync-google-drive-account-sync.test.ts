@@ -357,9 +357,10 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
           order.push('discover')
           return []
         },
-        createCheckpoint: ({ db: source, workspaceId: id }) => {
+        createCheckpoint: ({ db: source, workspaceId: id, verifiedRegistryDigest }) => {
           assert.strictEqual(source, db)
           assert.equal(id, workspaceId)
+          assert.equal(verifiedRegistryDigest, registryDigest)
           order.push('capture')
           return { registryDigest } as never
         },
