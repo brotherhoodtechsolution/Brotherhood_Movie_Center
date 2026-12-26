@@ -504,7 +504,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
       setGoogleDriveWorkspaceReady(false)
-      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
+      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
