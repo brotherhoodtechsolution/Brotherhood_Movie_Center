@@ -1,5 +1,39 @@
 # Internet-only automatic synchronization
 
+## Implementation status (engineering tracking)
+
+Implemented in the current feature branch:
+
+- Account-only Google OAuth with explicit account selection and hidden
+  `appDataFolder` workspace discovery/creation.
+- Saved-workspace identity checks that prevent a different Google account from
+  silently creating or switching the workspace on an already configured PC.
+- Safe initial snapshot publication and empty-receiver restore, with integrity
+  checks and protection for non-empty local business databases.
+- Durable local outbox, immutable cloud journal records, ordered per-origin
+  receive cursors, and single-flight background/manual sync.
+- Background retry while the app is running, clear offline status, and
+  administrator-visible pending conflict summaries.
+
+Still required before this redesign can be considered complete:
+
+- A reviewed conflict-resolution workflow. The current UI is diagnostic only;
+  it does not offer a button that chooses local or incoming data. Conflicted
+  origins remain paused so the application does not silently overwrite data.
+- A full Main PC ↔ clean Windows Sandbox acceptance test, including restore,
+  two-way changes, offline edits, app restart, and token refresh.
+- Upgrade testing that proves an existing non-empty installation and its
+  pending local outbox survive the migration.
+- Safe checkpoint membership/acknowledgement before any cloud journal
+  compaction. Cloud journal objects are intentionally retained; do not delete
+  them to reduce storage until every reconnecting device can be proven safe.
+- Final audit and retirement of legacy peer/LAN modules only after compatibility
+  and recovery paths are no longer needed.
+
+A passing CI build is necessary but does not replace the two-computer
+acceptance test. Do not merge or release this branch until the remaining gates
+are complete and explicitly approved.
+
 ## Product decision
 
 The user experience must be account-only and automatic. Google Drive is the sole synchronization transport. Use Google's per-account hidden `appDataFolder` as the app workspace so a new computer can discover it without selecting a folder. There is no QR pairing, manual fingerprint comparison, folder picker, peer selection, source/receiver choice, or per-computer owner approval.
