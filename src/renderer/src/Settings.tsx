@@ -131,6 +131,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   lastReceivedCount: number
   conflictCount: number
   waitingForSequence: number
+  pendingConflictCount: number
   pendingConflicts: {
     id: string
     entityType: string
@@ -140,7 +141,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     reason: string
     detectedAt: string
   }[]
-}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflicts: [] })
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflictCount: 0, pendingConflicts: [] })
 
 
   useEffect(() => {
@@ -494,7 +495,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
       setGoogleDriveWorkspaceReady(false)
-      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflicts: [] })
+      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingConflictCount: 0, pendingConflicts: [] })
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
@@ -1183,7 +1184,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
               <strong>{conflict.reason}</strong>
             </div>
           ))}
-          {googleDriveSyncStatus.conflictCount > googleDriveSyncStatus.pendingConflicts.length && (
+          {googleDriveSyncStatus.pendingConflictCount > googleDriveSyncStatus.pendingConflicts.length && (
             <p>Only the latest {googleDriveSyncStatus.pendingConflicts.length} pending conflicts are shown here.</p>
           )}
         </div>
