@@ -157,8 +157,18 @@ function parseReference(value: unknown, workspaceId: string): GoogleDriveAccount
       app.protocolVersion !== '2') {
     throw new Error('Google Drive signed acknowledgement metadata failed validation.')
   }
-  const fileId = metadataMatches(file, expected)
-  return { fileId, ...expected }
+  const validatedExpected = {
+    workspaceId,
+    acknowledgingDeviceId: expected.acknowledgingDeviceId as string,
+    registrationGeneration: expected.registrationGeneration,
+    credentialBindingId: expected.credentialBindingId as string,
+    credentialFingerprintSha256: expected.credentialFingerprintSha256 as string,
+    originDeviceId: expected.originDeviceId as string,
+    highestContiguousSequence: expected.highestContiguousSequence,
+    digest: expected.digest as string
+  }
+  const fileId = metadataMatches(file, validatedExpected)
+  return { fileId, ...validatedExpected }
 }
 async function findExisting(input: {
   accessToken: string
