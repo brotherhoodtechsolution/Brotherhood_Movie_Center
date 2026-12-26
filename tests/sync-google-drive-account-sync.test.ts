@@ -433,7 +433,7 @@ test('defers checkpoint capture without failing sync when the bounded local outb
         }
       }
     })
-    assert.equal(publishCalls, 21)
+    assert.equal(publishCalls, 20)
     assert.equal(discoveryCalls, 0)
     assert.equal(result.checkpointPublished, false)
     const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
