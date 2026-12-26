@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import Database from 'better-sqlite3'
+import { runGoogleDriveAccountSync } from '../src/main/database/sync-google-drive-account-sync.ts'
+
+const workspaceId = '22222222-2222-4222-8222-222222222222'
+const localId = '11111111-1111-4111-8111-111111111111'
+
+function fixture(): Database.Database {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+    INSERT INTO app_settings VALUES ('sync_device_id', '${localId}');
+    INSERT INTO app_settings VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
+    INSERT INTO app_settings VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
+    INSERT INTO app_settings VALUES ('google_drive_auto_sync_ready', 'true');
+  `)
+  return db
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+test('manual and scheduled entry points join one in-flight account sync cycle', async () => {
+  const db = fixture()
+  const tokenGate = deferred<string>()
+  let tokenCalls = 0
+  let publishCalls = 0
+  let receiveCalls = 0
+  const input = {
+    db,
+    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    workspaceId,
+    dependencies: {
+      getAccessToken: async () => {
+        tokenCalls += 1
+        return tokenGate.promise
+      },
+      publishChange: async () => {
+        publishCalls += 1
+        return { status: 'idle' as const }
+      },
+      receiveChanges: async () => {
+        receiveCalls += 1
+        return { discovered: 0, applied: 2, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+      }
+    }
+  }
+  try {
+    const scheduled = runGoogleDriveAccountSync(input)
+    const manual = runGoogleDriveAccountSync(input)
+    assert.strictEqual(manual, scheduled)
+    await Promise.resolve()
+    assert.equal(tokenCalls, 1)
+    tokenGate.resolve('access-token')
+    const [scheduledResult, manualResult] = await Promise.all([scheduled, manual])
+    assert.strictEqual(scheduledResult, manualResult)
+    assert.deepEqual(scheduledResult, {
+      mode: 'automatic', publishedCount: 0, receivedCount: 2,
+      conflictCount: 0, waitingForSequence: 0
+    })
+    assert.equal(publishCalls, 1)
+    assert.equal(receiveCalls, 1)
+    const saved = new Map((db.prepare('SELECT setting_key, setting_value FROM app_settings').all() as {
+      setting_key: string; setting_value: string
+    }[]).map(row => [row.setting_key, row.setting_value]))
+    assert.equal(saved.get('google_drive_auto_sync_state'), 'idle')
+    assert.ok(saved.get('google_drive_auto_last_success_at'))
+    assert.equal(saved.get('google_drive_auto_last_received_count'), '2')
+  } finally {
+    db.close()
+  }
+})
+
+test('failed account sync records an error and permits a later retry', async () => {
+  const db = fixture()
+  let attempts = 0
+  const base = {
+    db,
+    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    workspaceId,
+    dependencies: {
+      getAccessToken: async () => 'access-token',
+      publishChange: async () => ({ status: 'idle' as const }),
+      receiveChanges: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('temporary network failure')
+        return { discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+      }
+    }
+  }
+  try {
+    await assert.rejects(runGoogleDriveAccountSync(base), /temporary network failure/)
+    let state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'error')
+    const result = await runGoogleDriveAccountSync(base)
+    assert.equal(result.mode, 'automatic')
+    state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'idle')
+  } finally {
+    db.close()
+  }
+})
