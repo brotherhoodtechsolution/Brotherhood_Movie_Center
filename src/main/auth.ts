@@ -195,7 +195,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'initialize-account-sync', 'google-drive-sync', ?)")
       .run(actor.id, initialSync.status === 'published'
         ? 'Published the initial account workspace snapshot'
-        : 'Restored the initial account workspace snapshot')
+        : initialSync.status === 'restored'
+          ? 'Restored the initial account workspace snapshot'
+          : 'Preserved existing local data; account workspace was already initialized')
 
     // Release the account-change gate before starting the first incremental
     // cycle. The scheduler may race this call, but the shared coordinator
