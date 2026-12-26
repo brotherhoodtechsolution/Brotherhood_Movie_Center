@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { downloadGoogleDriveCloudChange, listGoogleDriveCloudChanges, publishGoogleDriveCloudChange, type GoogleDriveCloudChange } from '../src/main/database/sync-google-drive-cloud-journal.ts'
+import { downloadGoogleDriveCloudChange, getGoogleDriveCloudChangesStartPageToken, listGoogleDriveCloudChanges, listGoogleDriveCloudChangesPage, publishGoogleDriveCloudChange, type GoogleDriveCloudChange } from '../src/main/database/sync-google-drive-cloud-journal.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
 const workspaceId = '33333333-3333-4333-8333-333333333333'
@@ -83,4 +83,71 @@ test('rejects a downloaded change from another workspace', async () => {
   await assert.rejects(downloadGoogleDriveCloudChange({ accessToken: token, workspaceId,
     reference: { fileId, changeId, originDeviceId: deviceId, deviceSequence: 7, digest },
     fetcher: async () => response({ ...change, workspaceId: '44444444-4444-4444-8444-444444444444' }) }), /protocol validation/)
+})
+
+
+test('captures an appDataFolder change-feed start token', async () => {
+  const result = await getGoogleDriveCloudChangesStartPageToken({
+    accessToken: token,
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      assert.equal(url.pathname, '/drive/v3/changes/startPageToken')
+      assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
+      assert.equal(url.searchParams.get('fields'), 'startPageToken')
+      return response({ startPageToken: 'opaque-start-token-123' })
+    }
+  })
+  assert.equal(result, 'opaque-start-token-123')
+})
+
+test('reads one validated Drive changes page and exposes only this workspace journal records', async () => {
+  const result = await listGoogleDriveCloudChangesPage({
+    accessToken: token, workspaceId, pageToken: 'opaque-page-token',
+    fetcher: async (input) => {
+      const url = new URL(String(input))
+      assert.equal(url.pathname, '/drive/v3/changes')
+      assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
+      assert.equal(url.searchParams.get('pageToken'), 'opaque-page-token')
+      assert.equal(url.searchParams.get('includeRemoved'), 'true')
+      assert.equal(url.searchParams.get('pageSize'), '1000')
+      return response({
+        changes: [
+          { fileId, removed: false, file: reference() },
+          { fileId: 'unrelated_file_123456', removed: false, file: {
+            id: 'unrelated_file_123456', name: 'other-app-record.json', mimeType: 'application/json',
+            appProperties: { productId: 'another-app', workspaceId, recordType: 'change' }
+          } }
+        ],
+        newStartPageToken: 'opaque-next-start-token'
+      })
+    }
+  })
+  assert.equal(result.changes.length, 1)
+  assert.equal(result.changes[0].fileId, fileId)
+  assert.equal(result.newStartPageToken, 'opaque-next-start-token')
+  assert.equal(result.nextPageToken, undefined)
+})
+
+test('preserves Drive changes pagination token without advancing the final start token', async () => {
+  const result = await listGoogleDriveCloudChangesPage({
+    accessToken: token, workspaceId, pageToken: 'opaque-page-token',
+    fetcher: async () => response({ changes: [], nextPageToken: 'opaque-page-two' })
+  })
+  assert.deepEqual(result.changes, [])
+  assert.equal(result.nextPageToken, 'opaque-page-two')
+  assert.equal(result.newStartPageToken, undefined)
+})
+
+test('fails closed when Drive reports a removed appDataFolder item', async () => {
+  await assert.rejects(listGoogleDriveCloudChangesPage({
+    accessToken: token, workspaceId, pageToken: 'opaque-page-token',
+    fetcher: async () => response({ changes: [{ fileId, removed: true }] })
+  }), /removed appDataFolder item/)
+})
+
+test('rejects malformed Drive changes pagination metadata', async () => {
+  await assert.rejects(listGoogleDriveCloudChangesPage({
+    accessToken: token, workspaceId, pageToken: 'opaque-page-token',
+    fetcher: async () => response({ changes: [], nextPageToken: 'page-two', newStartPageToken: 'new-start' })
+  }), /invalid or ambiguous/)
 })
