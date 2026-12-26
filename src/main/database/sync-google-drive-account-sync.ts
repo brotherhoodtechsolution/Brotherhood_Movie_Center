@@ -224,7 +224,8 @@ export function runGoogleDriveAccountSync(input: {
           }
         } else {
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
-            db: input.db, workspaceId: input.workspaceId
+            db: input.db, workspaceId: input.workspaceId,
+            verifiedRegistryDigest: registry.registryDigest
           })
           if (checkpoint.registryDigest !== registry.registryDigest) {
             throw new Error('The captured checkpoint does not match the complete verified account device registry. Publication is paused.')
