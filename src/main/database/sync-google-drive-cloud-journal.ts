@@ -216,7 +216,7 @@ export async function getGoogleDriveCloudChangesStartPageToken(input: {
   await check(response, 'change-feed token request')
   const data = await readJson<{ startPageToken?: unknown }>(response)
   if (typeof data.startPageToken !== 'string' || data.startPageToken.length < 1 ||
-      data.startPageToken.length > 4096 || /[\\r\\n]/.test(data.startPageToken)) {
+      data.startPageToken.length > 4096 || /[\r\n]/.test(data.startPageToken)) {
     throw new Error('Google Drive returned an invalid change-feed start token.')
   }
   return data.startPageToken
@@ -237,7 +237,7 @@ export async function listGoogleDriveCloudChangesPage(input: {
   assertToken(input.accessToken)
   if (!UUID.test(input.workspaceId) || typeof input.pageToken !== 'string' ||
       input.pageToken.length < 1 || input.pageToken.length > 4096 ||
-      /[\\r\\n]/.test(input.pageToken)) {
+      /[\r\n]/.test(input.pageToken)) {
     throw new Error('Google Drive change-feed query is invalid.')
   }
   const url = new URL(API + '/changes')
