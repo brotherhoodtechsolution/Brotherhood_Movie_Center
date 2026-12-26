@@ -201,6 +201,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
         const message = error instanceof Error ? error.message : String(error)
         if (window.scan_kind === 'change_feed' && /change-feed token expired/i.test(message)) {
           const reset = input.db.transaction(() => {
+            input.db.prepare('DELETE FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?').run(input.workspaceId)
             input.db.prepare('DELETE FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?').run(input.workspaceId)
             input.db.prepare('DELETE FROM app_settings WHERE setting_key = ?').run(feedSettingKey)
           })
