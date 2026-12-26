@@ -149,6 +149,12 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
     const resumeSync = await pauseGoogleDriveAccountSync(db)
     try {
+    // Recheck after acquiring the sync gate: another overlapping account
+    // connection may have completed while this request was authorizing Google.
+    const latestSavedWorkspace = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+    ).get() as { setting_value: string } | undefined
+    assertGoogleDriveAutomaticWorkspaceMatchesSaved(latestSavedWorkspace?.setting_value, workspace.workspaceId)
     const finalActor = requireRole('admin')
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
