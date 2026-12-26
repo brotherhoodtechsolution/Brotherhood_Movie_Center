@@ -7,7 +7,7 @@ import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-dri
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
-import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
+import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
 
 export interface GoogleDriveAccountSyncResult {
