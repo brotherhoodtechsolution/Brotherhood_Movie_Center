@@ -11,6 +11,7 @@ import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
 import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
+import { waitForGoogleDriveAccountChanges } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 
 // Use the company name instead of Electron's default development identity.
@@ -282,6 +283,7 @@ app.on('before-quit', (event) => {
 
   void Promise.all([
     activeGoogleDriveSyncScheduler?.stop(),
+    waitForGoogleDriveAccountChanges(getDatabase())
   ]).then(() => {
     shutdownComplete = true
     closeDatabase()
