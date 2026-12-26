@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
-import { runGoogleDriveAccountSync } from '../src/main/database/sync-google-drive-account-sync.ts'
+import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from '../src/main/database/sync-google-drive-account-sync.ts'
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
@@ -139,6 +139,34 @@ test('failed account sync records an error and permits a later retry', async () 
     state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
     assert.equal(state.setting_value, 'idle')
   } finally {
+    db.close()
+  }
+})
+
+test('scheduled/manual sync waits while Google account settings are being changed', async () => {
+  const db = fixture()
+  let tokenCalls = 0
+  const resume = await pauseGoogleDriveAccountSync(db)
+  try {
+    const cycle = runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => { tokenCalls += 1; return 'access-token' },
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    })
+    await Promise.resolve()
+    assert.equal(tokenCalls, 0)
+    resume()
+    await cycle
+    assert.equal(tokenCalls, 1)
+  } finally {
+    resume()
     db.close()
   }
 })
