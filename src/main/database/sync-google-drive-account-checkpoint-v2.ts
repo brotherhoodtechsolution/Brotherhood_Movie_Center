@@ -231,8 +231,14 @@ export function assertValidAccountCloudCheckpointV2(
       throw new Error('Account cloud checkpoint contains an invalid origin baseline.')
     }
   }
-  if (!checkpoint.originBaselines.some(item => item.originDeviceId === checkpoint.snapshot.sourceDeviceId)) {
+  const sourceBaseline = checkpoint.originBaselines.find(
+    item => item.originDeviceId === checkpoint.snapshot.sourceDeviceId
+  )
+  if (!sourceBaseline) {
     throw new Error('Account cloud checkpoint is missing the snapshot source baseline.')
+  }
+  if (sourceBaseline.highestContiguousSequence !== checkpoint.snapshot.sourceLastSequence - 1) {
+    throw new Error('Account cloud checkpoint source baseline does not match its snapshot sequence.')
   }
   if (checkpoint.schemaCompatibility?.minimum !== 1 || checkpoint.schemaCompatibility.maximum !== 1 ||
       JSON.stringify(checkpoint.supportedEntityTypes) !== JSON.stringify(SUPPORTED_ENTITY_TYPES)) {
