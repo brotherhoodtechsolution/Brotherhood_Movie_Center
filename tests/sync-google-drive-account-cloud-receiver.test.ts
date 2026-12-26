@@ -295,7 +295,7 @@ test('replays multiple registered origins independently from their checkpoint cu
         return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
       }
     })
-    assert.deepEqual(applied, [remoteId + ':3', secondRemoteId + ':2'])
+    assert.deepEqual(applied.sort(), [remoteId + ':3', secondRemoteId + ':2'].sort())
     assert.equal(result.discovered, 5)
     assert.equal(result.applied, 2)
     assert.equal(result.waitingForSequence, 0)
