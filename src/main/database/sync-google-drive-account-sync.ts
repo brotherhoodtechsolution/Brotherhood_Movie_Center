@@ -34,7 +34,8 @@ export async function pauseGoogleDriveAccountSync(db: Database.Database): Promis
   }
   let releaseGate!: () => void
   const promise = new Promise<void>((resolve) => { releaseGate = resolve })
-  const gate: AccountChangeGate = {
+  let gate!: AccountChangeGate
+  gate = {
     promise,
     release: () => {
       if (accountChangeGates.get(db) === gate) accountChangeGates.delete(db)
