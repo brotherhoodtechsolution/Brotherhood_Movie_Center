@@ -190,6 +190,112 @@ export async function publishGoogleDriveCloudChange(input: {
     } finally { multipart.fill(0); head.fill(0); tail.fill(0) }
   } finally { bytes.fill(0) }
 }
+export interface GoogleDriveCloudChangesPage {
+  changes: GoogleDriveCloudChangeReference[]
+  nextPageToken?: string
+  newStartPageToken?: string
+}
+
+/**
+ * Captures a durable Drive change-feed boundary. Call this before the initial
+ * full journal reconciliation; persist it only after that reconciliation has
+ * completed successfully.
+ */
+export async function getGoogleDriveCloudChangesStartPageToken(input: {
+  accessToken: string; fetcher?: typeof fetch
+}): Promise<string> {
+  assertToken(input.accessToken)
+  const url = new URL(API + '/changes/startPageToken')
+  url.searchParams.set('spaces', 'appDataFolder')
+  url.searchParams.set('fields', 'startPageToken')
+  const response = await (input.fetcher ?? fetch)(url, {
+    headers: { authorization: 'Bearer ' + input.accessToken },
+    signal: AbortSignal.timeout(15000)
+  })
+  await check(response, 'change-feed token request')
+  const data = await readJson<{ startPageToken?: unknown }>(response)
+  if (typeof data.startPageToken !== 'string' || data.startPageToken.length < 1 ||
+      data.startPageToken.length > 4096 || /[\\r\\n]/.test(data.startPageToken)) {
+    throw new Error('Google Drive returned an invalid change-feed start token.')
+  }
+  return data.startPageToken
+}
+
+/**
+ * Reads one page of Drive changes for appDataFolder. Any removed item fails
+ * closed: without its prior metadata we cannot prove it was unrelated to the
+ * append-only account journal. The caller must apply the whole page before
+ * durably advancing its saved page token.
+ */
+export async function listGoogleDriveCloudChangesPage(input: {
+  accessToken: string
+  workspaceId: string
+  pageToken: string
+  fetcher?: typeof fetch
+}): Promise<GoogleDriveCloudChangesPage> {
+  assertToken(input.accessToken)
+  if (!UUID.test(input.workspaceId) || typeof input.pageToken !== 'string' ||
+      input.pageToken.length < 1 || input.pageToken.length > 4096 ||
+      /[\\r\\n]/.test(input.pageToken)) {
+    throw new Error('Google Drive change-feed query is invalid.')
+  }
+  const url = new URL(API + '/changes')
+  url.searchParams.set('spaces', 'appDataFolder')
+  url.searchParams.set('pageSize', '1000')
+  url.searchParams.set('includeRemoved', 'true')
+  url.searchParams.set('pageToken', input.pageToken)
+  url.searchParams.set('fields', 'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,appProperties,trashed))')
+  const response = await (input.fetcher ?? fetch)(url, {
+    headers: { authorization: 'Bearer ' + input.accessToken },
+    signal: AbortSignal.timeout(15000)
+  })
+  await check(response, 'change-feed listing')
+  const data = await readJson<{
+    changes?: unknown
+    nextPageToken?: unknown
+    newStartPageToken?: unknown
+  }>(response)
+  if (!Array.isArray(data.changes) || data.changes.length > 1000 ||
+      (data.nextPageToken !== undefined &&
+        (typeof data.nextPageToken !== 'string' || data.nextPageToken.length < 1 || data.nextPageToken.length > 4096)) ||
+      (data.newStartPageToken !== undefined &&
+        (typeof data.newStartPageToken !== 'string' || data.newStartPageToken.length < 1 || data.newStartPageToken.length > 4096)) ||
+      (data.nextPageToken !== undefined && data.newStartPageToken !== undefined)) {
+    throw new Error('Google Drive change-feed page is invalid or ambiguous.')
+  }
+  const changes: GoogleDriveCloudChangeReference[] = []
+  for (const raw of data.changes) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('Google Drive returned a malformed change-feed entry.')
+    }
+    const item = raw as Record<string, unknown>
+    if (item.removed === true) {
+      throw new Error('Google Drive reports a removed appDataFolder item. Account journal integrity cannot be verified; synchronization is paused.')
+    }
+    if (item.removed !== undefined && item.removed !== false) {
+      throw new Error('Google Drive returned an invalid removed-item flag.')
+    }
+    if (!item.file || typeof item.file !== 'object' || Array.isArray(item.file)) continue
+    const file = item.file as Record<string, unknown>
+    const props = file.appProperties
+    if (!props || typeof props !== 'object' || Array.isArray(props)) continue
+    const app = props as Record<string, unknown>
+    if (app.productId !== PRODUCT || app.workspaceId !== input.workspaceId || app.recordType !== 'change') continue
+    changes.push(parseReference(file, input.workspaceId))
+  }
+  const seen = new Set<string>()
+  for (const item of changes) {
+    const key = item.originDeviceId + ':' + item.deviceSequence
+    if (seen.has(key)) throw new Error('Drive change-feed page contains duplicate journal sequences.')
+    seen.add(key)
+  }
+  return {
+    changes,
+    ...(typeof data.nextPageToken === 'string' ? { nextPageToken: data.nextPageToken } : {}),
+    ...(typeof data.newStartPageToken === 'string' ? { newStartPageToken: data.newStartPageToken } : {})
+  }
+}
+
 export async function listGoogleDriveCloudChanges(input: {
   accessToken: string; workspaceId: string; pageToken?: string; fetcher?: typeof fetch
 }): Promise<{ changes: GoogleDriveCloudChangeReference[]; nextPageToken?: string }> {
