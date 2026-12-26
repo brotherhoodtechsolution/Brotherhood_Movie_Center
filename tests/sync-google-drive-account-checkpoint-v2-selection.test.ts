@@ -63,7 +63,7 @@ function candidate(localSequence: number, remoteSequence: number, checkpointId: 
   }
   return { checkpoint: { ...body, contentSha256: hash(body) }, registryDigest }
 }
-const id = (digit: string) => digit.repeat(8) + '-' + digit.repeat(4) + '-4' + digit.repeat(3) + '-8' + digit.repeat(3) + '-' + digit.repeat(12)
+const id = (digit: string): string => digit.repeat(8) + '-' + digit.repeat(4) + '-4' + digit.repeat(3) + '-8' + digit.repeat(3) + '-' + digit.repeat(12)
 
 test('selects a checkpoint that dominates another across every origin', () => {
   const older = candidate(12, 4, id('1'), '2026-12-26T10:00:00.000Z')
