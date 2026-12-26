@@ -1,6 +1,8 @@
 # ADR: Account cloud checkpoint manifest and compare-and-swap
 
-- Status: Accepted
+- Status: Superseded (2026-12-26)
+
+> This ADR's ETag/If-Match compare-and-swap decision is withdrawn. Google Drive API v3 documentation does not establish the atomic conditional-update guarantee required by this protocol. See `ADR_IMMUTABLE_CHECKPOINT_SELECTION.md`.
 - Date: 2026-12-26
 - Scope: Internet-only Google Drive account sync, protocol v2
 
