@@ -59,7 +59,7 @@ at the receiver's explicit processing bound.
    old record could be resurrected by a stale computer.
 8. **Conflict and corruption handling:** duplicate origin/sequence identities,
    missing sequence ranges, unsupported protocol versions, invalid
-   acknowledgements, or an ambiguous manifest update must stop compaction and
+   acknowledgements, or competing/incomparable checkpoint candidates must stop compaction and
    preserve all existing journal objects.
 
 ## Required tests
