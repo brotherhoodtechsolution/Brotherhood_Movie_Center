@@ -444,3 +444,28 @@ test('does not publish a checkpoint while journal replay has conflicts or sequen
     assert.equal(discoveryCalls, 0)
   } finally { db.close() }
 })
+
+test('production account sync refuses to run without secure signing-key storage', async () => {
+  const db = fixture()
+  let publishCalls = 0
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => {
+          publishCalls += 1
+          return { status: 'idle' }
+        }
+      }
+    }), /secure device signing-key storage location is required/)
+    assert.equal(publishCalls, 0)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'error')
+  } finally {
+    db.close()
+  }
+})
+
