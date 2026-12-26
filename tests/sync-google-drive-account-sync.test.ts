@@ -26,6 +26,15 @@ function fixture(): Database.Database {
     CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
     CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
     CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
+    CREATE TABLE sync_queue (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_cloud_publications (
+      change_id TEXT PRIMARY KEY, origin_device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL,
+      drive_file_id TEXT NOT NULL, content_digest TEXT NOT NULL
+    );
+    CREATE TABLE sync_cloud_snapshot_source_baselines (
+      workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_sequence INTEGER NOT NULL,
+      PRIMARY KEY(workspace_id, origin_device_id)
+    );
   `)
   return db
 }
@@ -377,6 +386,62 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
   } finally { db.close() }
 })
 
+
+test('defers checkpoint capture without failing sync when the bounded local outbox still has pending events', async () => {
+  const db = fixture()
+  let publishCalls = 0
+  let discoveryCalls = 0
+  const registryDigest = 'd'.repeat(64)
+  try {
+    for (let sequence = 1; sequence <= 21; sequence += 1) {
+      db.prepare('INSERT INTO sync_queue(id, device_id, device_sequence) VALUES (?, ?, ?)')
+        .run('change-' + sequence, localId, sequence)
+    }
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => {
+          publishCalls += 1
+          if (publishCalls <= 20) {
+            db.prepare(`
+              INSERT INTO sync_cloud_publications(
+                change_id, origin_device_id, device_sequence, drive_file_id, content_digest
+              ) VALUES (?, ?, ?, ?, ?)
+            `).run('change-' + publishCalls, localId, publishCalls, 'drive-file-' + publishCalls, 'a'.repeat(64))
+            return { status: 'published' as const, changeId: 'change-' + publishCalls, reference: {} as never }
+          }
+          return { status: 'idle' as const }
+        },
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest
+        }),
+        verifyAcknowledgements: async () => [],
+        discoverCheckpoints: async () => {
+          discoveryCalls += 1
+          return []
+        },
+        createCheckpoint: () => {
+          throw new Error('Checkpoint must wait for the remaining outbox event.')
+        }
+      }
+    })
+    assert.equal(publishCalls, 21)
+    assert.equal(discoveryCalls, 0)
+    assert.equal(result.checkpointPublished, false)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'idle')
+  } finally {
+    db.close()
+  }
+})
 
 test('does not trust checkpoint metadata when downloaded checkpoint verification fails', async () => {
   const db = fixture()
