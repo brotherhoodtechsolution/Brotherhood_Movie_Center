@@ -85,7 +85,7 @@ test('rejects multiple generations for one computer before persisting', async ()
       db, accessToken: 'access-token', workspaceId,
       dependencies: dependencies([local, generationTwo])
     }), /Multiple account registration generations/)
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }.count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
 
