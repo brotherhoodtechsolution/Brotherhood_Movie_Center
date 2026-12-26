@@ -135,7 +135,7 @@ export async function createGoogleDriveAccountDeviceAcknowledgementV2(input: {
   signMessage: (message: Uint8Array) => Promise<string>
 }): Promise<GoogleDriveAccountDeviceAcknowledgementV2> {
   const body = buildGoogleDriveAccountDeviceAcknowledgementV2Body(input)
-  const payload = Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
+  const payload = Buffer.from(canonical(body), 'utf8')
   try {
     const signatureBase64Url = await input.signMessage(payload)
     if (typeof signatureBase64Url !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(signatureBase64Url)) {
