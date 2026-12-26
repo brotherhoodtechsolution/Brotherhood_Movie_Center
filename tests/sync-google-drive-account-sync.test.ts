@@ -760,6 +760,16 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
       dependencies
     })
     assert.equal(downloadCalls, 1)
+
+    // A changed immutable Drive reference must invalidate the cached verification.
+    candidate.fileSha256 = 'd'.repeat(64)
+    await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies
+    })
+    assert.equal(downloadCalls, 2)
   } finally {
     db.close()
   }
