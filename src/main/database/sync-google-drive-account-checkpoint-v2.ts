@@ -1,0 +1,298 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type Database from 'better-sqlite3'
+import {
+  assertValidSyncBootstrapSnapshot,
+  createSyncBootstrapSnapshot,
+  type SyncBootstrapSnapshot
+} from './sync-bootstrap.ts'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const SUPPORTED_ENTITY_TYPES = [
+  'bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'
+] as const
+
+export interface AccountCloudCheckpointOriginBaseline {
+  originDeviceId: string
+  registrationGeneration: number
+  highestContiguousSequence: number
+}
+
+export interface AccountCloudCheckpointV2 {
+  protocolVersion: 2
+  checkpointId: string
+  workspaceId: string
+  createdAt: string
+  snapshot: SyncBootstrapSnapshot
+  originBaselines: AccountCloudCheckpointOriginBaseline[]
+  schemaCompatibility: { minimum: 1; maximum: 1 }
+  supportedEntityTypes: readonly string[]
+  recordCounts: {
+    businessDays: number
+    transactions: number
+    expenses: number
+    payments: number
+    tombstones: number
+  }
+  contentSha256: string
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize)
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(object).sort().map(key => [key, canonicalize(object[key])]))
+  }
+  return value
+}
+
+function digest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex')
+}
+
+function assertUuid(value: unknown, label: string): asserts value is string {
+  if (typeof value !== 'string' || !UUID.test(value)) {
+    throw new Error('Invalid account cloud checkpoint identity: ' + label)
+  }
+}
+
+function countRecords(db: Database.Database, sql: string, ...parameters: string[]): number {
+  const row = db.prepare(sql).get(...parameters) as { count: number }
+  if (!Number.isSafeInteger(row.count) || row.count < 0) {
+    throw new Error('Account cloud checkpoint encountered an invalid database count.')
+  }
+  return row.count
+}
+
+function readOriginBaselines(
+  db: Database.Database,
+  workspaceId: string
+): AccountCloudCheckpointOriginBaseline[] {
+  const local = db.prepare(`
+    SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'
+  `).get() as { setting_value: string } | undefined
+  const localId = local?.setting_value
+  assertUuid(localId, 'local device')
+  const localDevice = db.prepare(
+    'SELECT status FROM devices WHERE id = ?'
+  ).get(localId) as { status: string } | undefined
+  if (!localDevice || localDevice.status !== 'active') {
+    throw new Error('Checkpoint capture requires this computer to be active.')
+  }
+
+  const counter = db.prepare(
+    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+  ).get(localId) as { next_sequence: number } | undefined
+  if (!counter || !Number.isSafeInteger(counter.next_sequence) || counter.next_sequence < 0) {
+    throw new Error('Checkpoint capture requires a valid local device sequence counter.')
+  }
+
+  const registrations = db.prepare(`
+    SELECT device_id, registration_generation, protocol_version, status
+    FROM sync_cloud_account_device_registrations
+    WHERE workspace_id = ?
+    ORDER BY device_id
+  `).all(workspaceId) as Array<{
+    device_id: string
+    registration_generation: number
+    protocol_version: number
+    status: string
+  }>
+  if (registrations.length === 0) {
+    throw new Error('Checkpoint capture requires a reconciled account device registry.')
+  }
+
+  const registeredIds = new Set<string>()
+  const baselines: AccountCloudCheckpointOriginBaseline[] = []
+  let localRegistrationFound = false
+
+  for (const registration of registrations) {
+    assertUuid(registration.device_id, 'registered origin')
+    if (registeredIds.has(registration.device_id)) {
+      throw new Error('Checkpoint registry contains a duplicate device identity.')
+    }
+    registeredIds.add(registration.device_id)
+    if (!Number.isSafeInteger(registration.registration_generation) ||
+        registration.registration_generation < 1 || registration.protocol_version !== 1) {
+      throw new Error('Checkpoint registry contains an unsupported registration generation.')
+    }
+    if (registration.status !== 'active') {
+      throw new Error('Checkpoint capture is paused while a registered computer is not active.')
+    }
+
+    if (registration.device_id === localId) {
+      localRegistrationFound = true
+      baselines.push({
+        originDeviceId: registration.device_id,
+        registrationGeneration: registration.registration_generation,
+        highestContiguousSequence: counter.next_sequence - 1
+      })
+      continue
+    }
+
+    const device = db.prepare('SELECT status FROM devices WHERE id = ?')
+      .get(registration.device_id) as { status: string } | undefined
+    const cursor = db.prepare(`
+      SELECT last_applied_sequence FROM sync_cloud_receive_cursors
+      WHERE workspace_id = ? AND origin_device_id = ?
+    `).get(workspaceId, registration.device_id) as { last_applied_sequence: number } | undefined
+    const state = db.prepare(`
+      SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?
+    `).get(registration.device_id) as {
+      last_server_sequence: number
+      sync_status: string
+    } | undefined
+
+    if (!device || device.status !== 'cloud' || !cursor || !state) {
+      throw new Error('Checkpoint capture is blocked because a registered computer has incomplete local origin state.')
+    }
+    if (!Number.isSafeInteger(cursor.last_applied_sequence) || cursor.last_applied_sequence < 0 ||
+        !Number.isSafeInteger(state.last_server_sequence) ||
+        state.last_server_sequence !== cursor.last_applied_sequence) {
+      throw new Error('Checkpoint capture is blocked because an origin cursor and sync state disagree.')
+    }
+    if (state.sync_status !== 'idle') {
+      throw new Error('Checkpoint capture is blocked while a registered computer has pending synchronization or recovery.')
+    }
+    const conflict = db.prepare(`
+      SELECT 1 AS present FROM sync_conflict_records
+      WHERE origin_device_id = ? AND resolution_status = 'pending' LIMIT 1
+    `).get(registration.device_id)
+    if (conflict) {
+      throw new Error('Checkpoint capture is blocked by an unresolved synchronization conflict.')
+    }
+    baselines.push({
+      originDeviceId: registration.device_id,
+      registrationGeneration: registration.registration_generation,
+      highestContiguousSequence: cursor.last_applied_sequence
+    })
+  }
+
+  if (!localRegistrationFound) {
+    throw new Error('This computer is missing from the reconciled account device registry.')
+  }
+
+  const unregisteredCloudDevice = db.prepare(`
+    SELECT id FROM devices WHERE status = 'cloud'
+  `).all() as { id: string }[]
+  if (unregisteredCloudDevice.some(device => !registeredIds.has(device.id))) {
+    throw new Error('Checkpoint capture found a cloud origin outside the reconciled account registry.')
+  }
+
+  const extraCursor = db.prepare(`
+    SELECT origin_device_id FROM sync_cloud_receive_cursors
+    WHERE workspace_id = ?
+  `).all(workspaceId) as { origin_device_id: string }[]
+  if (extraCursor.some(cursor => !registeredIds.has(cursor.origin_device_id))) {
+    throw new Error('Checkpoint capture found a receive cursor outside the reconciled account registry.')
+  }
+
+  const localState = db.prepare(
+    'SELECT sync_status FROM sync_state WHERE device_id = ?'
+  ).get(localId) as { sync_status: string } | undefined
+  if (!localState || localState.sync_status !== 'idle') {
+    throw new Error('Checkpoint capture is blocked while this computer has pending synchronization or recovery.')
+  }
+
+  if (countRecords(db, "SELECT COUNT(*) AS count FROM sync_inbox WHERE apply_status IN ('received', 'failed', 'conflict')") > 0) {
+    throw new Error('Checkpoint capture is blocked by unapplied incoming synchronization changes.')
+  }
+  if (countRecords(db, "SELECT COUNT(*) AS count FROM sync_conflict_records WHERE resolution_status = 'pending'") > 0) {
+    throw new Error('Checkpoint capture is blocked by unresolved synchronization conflicts.')
+  }
+  return baselines
+}
+
+/** Validates the v2 envelope and its digest without mutating the database. */
+export function assertValidAccountCloudCheckpointV2(
+  value: unknown
+): asserts value is AccountCloudCheckpointV2 {
+  const checkpoint = value as AccountCloudCheckpointV2
+  if (!checkpoint || checkpoint.protocolVersion !== 2) {
+    throw new Error('Unsupported account cloud checkpoint version.')
+  }
+  assertUuid(checkpoint.checkpointId, 'checkpoint ID')
+  assertUuid(checkpoint.workspaceId, 'workspace ID')
+  if (typeof checkpoint.createdAt !== 'string' || !Number.isFinite(Date.parse(checkpoint.createdAt))) {
+    throw new Error('Invalid account cloud checkpoint timestamp.')
+  }
+  assertValidSyncBootstrapSnapshot(checkpoint.snapshot)
+  if (!Array.isArray(checkpoint.originBaselines) || checkpoint.originBaselines.length < 1) {
+    throw new Error('Account cloud checkpoint has no origin baseline vector.')
+  }
+  const origins = new Set<string>()
+  for (const baseline of checkpoint.originBaselines) {
+    assertUuid(baseline.originDeviceId, 'baseline origin')
+    if (origins.has(baseline.originDeviceId)) {
+      throw new Error('Account cloud checkpoint contains duplicate origin baselines.')
+    }
+    origins.add(baseline.originDeviceId)
+    if (!Number.isSafeInteger(baseline.registrationGeneration) || baseline.registrationGeneration < 1 ||
+        !Number.isSafeInteger(baseline.highestContiguousSequence) || baseline.highestContiguousSequence < 0) {
+      throw new Error('Account cloud checkpoint contains an invalid origin baseline.')
+    }
+  }
+  if (!checkpoint.originBaselines.some(item => item.originDeviceId === checkpoint.snapshot.sourceDeviceId)) {
+    throw new Error('Account cloud checkpoint is missing the snapshot source baseline.')
+  }
+  if (checkpoint.schemaCompatibility?.minimum !== 1 || checkpoint.schemaCompatibility.maximum !== 1 ||
+      JSON.stringify(checkpoint.supportedEntityTypes) !== JSON.stringify(SUPPORTED_ENTITY_TYPES)) {
+    throw new Error('Account cloud checkpoint schema or entity compatibility is unsupported.')
+  }
+  const expectedCounts = {
+    businessDays: checkpoint.snapshot.businessDays.length,
+    transactions: checkpoint.snapshot.transactions.length,
+    expenses: checkpoint.snapshot.expenses.length,
+    payments: checkpoint.snapshot.payments.length,
+    tombstones: checkpoint.snapshot.tombstones.length
+  }
+  if (JSON.stringify(checkpoint.recordCounts) !== JSON.stringify(expectedCounts)) {
+    throw new Error('Account cloud checkpoint record counts do not match its snapshot.')
+  }
+  const { contentSha256, ...body } = checkpoint
+  if (typeof contentSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(contentSha256) ||
+      digest(body) !== contentSha256) {
+    throw new Error('Account cloud checkpoint integrity check failed.')
+  }
+}
+
+/**
+ * Captures business data and all account origin baselines inside one SQLite
+ * read transaction. This is read-only and does not publish or prune cloud data.
+ */
+export function createAccountCloudCheckpointV2(input: {
+  db: Database.Database
+  workspaceId: string
+  createdAt?: string
+}): AccountCloudCheckpointV2 {
+  assertUuid(input.workspaceId, 'workspace ID')
+  const createdAt = input.createdAt ?? new Date().toISOString()
+  if (!Number.isFinite(Date.parse(createdAt))) {
+    throw new Error('Account cloud checkpoint timestamp is invalid.')
+  }
+
+  const capture = input.db.transaction(() => {
+    const originBaselines = readOriginBaselines(input.db, input.workspaceId)
+    const snapshot = createSyncBootstrapSnapshot(input.db)
+    return {
+      protocolVersion: 2 as const,
+      checkpointId: randomUUID(),
+      workspaceId: input.workspaceId,
+      createdAt,
+      snapshot,
+      originBaselines,
+      schemaCompatibility: { minimum: 1 as const, maximum: 1 as const },
+      supportedEntityTypes: SUPPORTED_ENTITY_TYPES,
+      recordCounts: {
+        businessDays: snapshot.businessDays.length,
+        transactions: snapshot.transactions.length,
+        expenses: snapshot.expenses.length,
+        payments: snapshot.payments.length,
+        tombstones: snapshot.tombstones.length
+      }
+    }
+  })
+  const body = capture()
+  const checkpoint = { ...body, contentSha256: digest(body) }
+  assertValidAccountCloudCheckpointV2(checkpoint)
+  return checkpoint
+}
