@@ -139,6 +139,12 @@ export function runGoogleDriveAccountSync(input: {
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
+      const usesInjectedRegistry = Boolean(
+        input.dependencies?.reconcileDeviceRegistry || input.dependencies?.receiveChanges
+      )
+      if (!input.storageDirectory && !usesInjectedRegistry) {
+        throw new Error('The secure device signing-key storage location is required before account synchronization can run.')
+      }
       if (input.storageDirectory) {
         const localRegistration = buildGoogleDriveAccountDeviceRegistration({
           db: input.db,
