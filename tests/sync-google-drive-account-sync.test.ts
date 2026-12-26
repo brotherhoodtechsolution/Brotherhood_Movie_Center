@@ -286,7 +286,18 @@ test('publishes acknowledgements after receive processing and reports their coun
           registeredDeviceIds: new Set([localId, acknowledgement.originDeviceId]),
           registryDigest: 'f'.repeat(64)
         }),
-        discoverCheckpoints: async () => [{ registryDigest: 'f'.repeat(64) } as never],
+        discoverCheckpoints: async () => [{
+          registryDigest: 'f'.repeat(64), checkpointId: '11111111-1111-4111-8111-111111111111'
+        } as never],
+        downloadCheckpoint: async ({ accessToken, reference }) => {
+          assert.equal(accessToken, 'access-token')
+          order.push('verify-checkpoint')
+          return {
+            registryDigest: reference.registryDigest,
+            checkpointId: reference.checkpointId,
+            workspaceId
+          } as never
+        },
         verifyAcknowledgements: async ({ registeredDeviceIds }) => {
           assert.ok(registeredDeviceIds.has(localId))
           order.push('verify')
@@ -300,7 +311,7 @@ test('publishes acknowledgements after receive processing and reports their coun
         }
       }
     })
-    assert.deepEqual(order, ['receive', 'build', 'publish', 'verify'])
+    assert.deepEqual(order, ['receive', 'build', 'publish', 'verify', 'verify-checkpoint'])
     assert.equal(result.acknowledgementCount, 1)
     assert.equal(result.verifiedAcknowledgementCount, 1)
     const saved = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_acknowledgement_count'").get() as { setting_value: string }
@@ -356,6 +367,51 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
     assert.deepEqual(order, ['receive', 'discover', 'capture', 'publish-checkpoint'])
     assert.equal(result.checkpointPublished, true)
   } finally { db.close() }
+})
+
+
+test('does not trust checkpoint metadata when downloaded checkpoint verification fails', async () => {
+  const db = fixture()
+  let captureCalls = 0
+  let publishCalls = 0
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest: 'e'.repeat(64)
+        }),
+        verifyAcknowledgements: async () => [],
+        discoverCheckpoints: async () => [{
+          registryDigest: 'e'.repeat(64), checkpointId: '22222222-2222-4222-8222-222222222222'
+        } as never],
+        downloadCheckpoint: async () => {
+          throw new Error('Downloaded Google Drive checkpoint failed its size or file integrity check.')
+        },
+        createCheckpoint: () => {
+          captureCalls += 1
+          return { registryDigest: 'e'.repeat(64) } as never
+        },
+        publishCheckpoint: async () => {
+          publishCalls += 1
+          return {} as never
+        }
+      }
+    }), /failed its size or file integrity check/)
+    assert.equal(captureCalls, 0)
+    assert.equal(publishCalls, 0)
+  } finally {
+    db.close()
+  }
 })
 
 test('does not publish a checkpoint while journal replay has conflicts or sequence gaps', async () => {
