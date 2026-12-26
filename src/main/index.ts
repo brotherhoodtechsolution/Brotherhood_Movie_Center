@@ -283,7 +283,7 @@ app.on('before-quit', (event) => {
 
   void Promise.all([
     activeGoogleDriveSyncScheduler?.stop(),
-    waitForGoogleDriveAccountChanges(getDatabase())
+    activeGoogleDriveSyncScheduler ? waitForGoogleDriveAccountChanges(getDatabase()) : Promise.resolve()
   ]).then(() => {
     shutdownComplete = true
     closeDatabase()
