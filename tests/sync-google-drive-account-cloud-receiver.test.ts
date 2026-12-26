@@ -42,7 +42,9 @@ test('does not enroll a new account device when its first sequence is missing', 
   try {
     await assert.rejects(receiveGoogleDriveAccountCloudChanges({
       db, accessToken: token, workspaceId,
-      fetcher: async () => driveResponse({ files: [ref(remoteId, 2)] })
+      fetcher: async (input) => new URL(String(input)).pathname.endsWith('/changes/startPageToken')
+        ? driveResponse({ startPageToken: 'initial-feed-token' })
+        : driveResponse({ files: [ref(remoteId, 2)] })
     }), /missing the first change/)
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }).n, 0)
   } finally { db.close() }
@@ -52,7 +54,9 @@ test('skips this computer own published changes and leaves account cursors uncha
   try {
     const result = await receiveGoogleDriveAccountCloudChanges({
       db, accessToken: token, workspaceId,
-      fetcher: async () => driveResponse({ files: [ref(localId, 1)] })
+      fetcher: async (input) => new URL(String(input)).pathname.endsWith('/changes/startPageToken')
+        ? driveResponse({ startPageToken: 'initial-feed-token' })
+        : driveResponse({ files: [ref(localId, 1)] })
     })
     assert.equal(result.skippedOwnChanges, 1)
     assert.equal(result.applied, 0)
@@ -71,6 +75,7 @@ test('pauses an account origin after a conflict instead of applying later change
       db, accessToken: token, workspaceId,
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: [ref(remoteId, 1)] })
         downloadAttempted = true
         throw new Error('A conflicted origin must not be downloaded')
@@ -134,6 +139,7 @@ test('applies out-of-order cloud references in numeric sequence and advances the
       db, accessToken: token, workspaceId,
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
         const fileId = url.pathname.split('/').at(-1)
         const index = references.findIndex(item => item.id === fileId)
@@ -168,6 +174,7 @@ test('applies only the contiguous prefix and waits safely when a cloud sequence 
       db, accessToken: token, workspaceId,
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
         const fileId = url.pathname.split('/').at(-1)
         const index = references.findIndex(item => item.id === fileId)
@@ -200,6 +207,7 @@ test('refuses to apply journal events from a computer absent from the verified a
       registeredDeviceIds: new Set([localId]),
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: [ref(remoteId, 1)] })
         downloaded = true
         throw new Error('Unregistered changes must not be downloaded.')
@@ -229,6 +237,7 @@ test('restored checkpoint cursor skips covered journal history and applies only 
       registeredDeviceIds: new Set([remoteId]),
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
         const fileId = url.pathname.split('/').at(-1)
         const index = references.findIndex(item => item.id === fileId)
@@ -280,6 +289,7 @@ test('replays multiple registered origins independently from their checkpoint cu
       registeredDeviceIds: new Set([remoteId, secondRemoteId]),
       fetcher: async (input) => {
         const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
         if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
         const fileId = url.pathname.split('/').at(-1)
         const index = references.findIndex(item => item.id === fileId)
@@ -319,7 +329,9 @@ test('rejects a restored origin whose cursor disagrees with its sync state even 
     await assert.rejects(receiveGoogleDriveAccountCloudChanges({
       db, accessToken: token, workspaceId,
       registeredDeviceIds: new Set([remoteId]),
-      fetcher: async () => driveResponse({ files: [ref(remoteId, 2)] })
+      fetcher: async (input) => new URL(String(input)).pathname.endsWith('/changes/startPageToken')
+        ? driveResponse({ startPageToken: 'initial-feed-token' })
+        : driveResponse({ files: [ref(remoteId, 2)] })
     }), /cursor and synchronization state disagree/)
   } finally { db.close() }
 })
