@@ -123,6 +123,15 @@ const [googleDriveLoading, setGoogleDriveLoading] = useState(false)
 const [googleDriveBusy, setGoogleDriveBusy] = useState(false)
 const [googleDriveMessage, setGoogleDriveMessage] = useState('')
 const [googleDriveError, setGoogleDriveError] = useState('')
+const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
+  syncState: string
+  lastSuccessfulSyncAt: string | null
+  lastSyncError: string | null
+  lastPublishedCount: number
+  lastReceivedCount: number
+  conflictCount: number
+  waitingForSequence: number
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0 })
 
 
   useEffect(() => {
@@ -152,6 +161,7 @@ const [googleDriveError, setGoogleDriveError] = useState('')
         if (!active) return
         setGoogleDriveConnected(status.accountConnected)
         setGoogleDriveWorkspaceReady(status.automaticSyncReady)
+        setGoogleDriveSyncStatus(status)
         setGoogleDriveError('')
       })
       .catch((error: unknown) => {
@@ -433,6 +443,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       const status = await window.api.getGoogleDriveSyncStatus()
       setGoogleDriveConnected(status.accountConnected)
       setGoogleDriveWorkspaceReady(status.automaticSyncReady)
+      setGoogleDriveSyncStatus(status)
       setGoogleDriveMessage('Google Drive connection status refreshed.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not refresh Google Drive connection status.')
@@ -449,6 +460,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       const result = await window.api.connectGoogleDriveAutomaticSync()
       setGoogleDriveConnected(true)
       setGoogleDriveWorkspaceReady(true)
+      setGoogleDriveSyncStatus(await window.api.getGoogleDriveSyncStatus())
       setGoogleDriveMessage(result.initialSync.status === 'published'
         ? 'Google account connected. This computer published the initial cloud snapshot. Other empty computers using this account can restore it automatically.'
         : 'Google account connected. Initial business data was restored from the cloud snapshot on this computer.')
@@ -467,6 +479,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
       setGoogleDriveWorkspaceReady(false)
+      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0 })
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
@@ -481,6 +494,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setGoogleDriveMessage('')
     try {
       const result = await window.api.runGoogleDriveSync()
+      setGoogleDriveSyncStatus(await window.api.getGoogleDriveSyncStatus())
       setGoogleDriveMessage(`Automatic cloud sync completed: ${result.publishedCount} change(s) uploaded and ${result.receivedCount} change(s) received.`)
       if (result.conflictCount || result.waitingForSequence) {
         setGoogleDriveError(`${result.conflictCount} conflict(s), ${result.waitingForSequence} change(s) waiting for an earlier sequence. Sync will pause where review is needed.`)
@@ -1126,6 +1140,23 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <strong>How it works</strong>
         <p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account. Later changes are exchanged automatically while the application is running and the internet is available.</p>
         <p>A computer that already contains business records will not be overwritten by an initial restore.</p>
+      </div>
+      <div className="documents-setting-info">
+        <span>Background sync status</span>
+        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+      </div>
+      <div className="documents-setting-info">
+        <span>Last successful sync</span>
+        <strong>{googleDriveSyncStatus.lastSuccessfulSyncAt ? new Date(googleDriveSyncStatus.lastSuccessfulSyncAt).toLocaleString() : 'No completed background sync yet'}</strong>
+      </div>
+      {(googleDriveSyncStatus.lastSyncError || googleDriveSyncStatus.conflictCount > 0 || googleDriveSyncStatus.waitingForSequence > 0) && (
+        <p className="database-error" role="alert">
+          {googleDriveSyncStatus.lastSyncError || `${googleDriveSyncStatus.conflictCount} conflict(s); ${googleDriveSyncStatus.waitingForSequence} change(s) waiting for an earlier sequence.`}
+        </p>
+      )}
+      <div className="documents-setting-info">
+        <span>Last cycle changes</span>
+        <strong>{googleDriveSyncStatus.lastPublishedCount} uploaded · {googleDriveSyncStatus.lastReceivedCount} received</strong>
       </div>
       <div className="sync-actions">
         <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
