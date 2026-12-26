@@ -163,7 +163,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     return () => { active = false }
   }, [activeSection])
   useEffect(() => {
-    if (activeSection !== 'Internet Sync') return
+    if (activeSection !== 'Internet Sync' || googleDriveBusy) return
     let active = true
     const refreshStatus = async (showLoading = false): Promise<void> => {
       if (googleDriveStatusRequestInFlight.current) return
@@ -190,7 +190,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
       active = false
       window.clearInterval(timer)
     }
-  }, [activeSection])
+  }, [activeSection, googleDriveBusy])
 
   useEffect(() => {
     if (activeSection !== 'Notifications') return
