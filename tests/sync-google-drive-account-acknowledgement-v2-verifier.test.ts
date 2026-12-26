@@ -61,7 +61,12 @@ function keyPair(): { privateKey: KeyObject; publicKeyDerBase64: string } {
   }
 }
 
-async function signedCredential(reg: GoogleDriveAccountDeviceRegistration) {
+type SignedCredential = {
+  keys: ReturnType<typeof keyPair>
+  binding: GoogleDriveAccountDeviceCredentialBinding
+}
+
+async function signedCredential(reg: GoogleDriveAccountDeviceRegistration): Promise<SignedCredential> {
   const keys = keyPair()
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
     registration: reg,
@@ -97,7 +102,20 @@ function addPublication(db: Database.Database, sequence: number): void {
     'drive_change_file_' + sequence.toString().padStart(10, '0'), digest)
 }
 
-async function setup() {
+type VerifierFixture = {
+  localRegistration: GoogleDriveAccountDeviceRegistration
+  remoteRegistration: GoogleDriveAccountDeviceRegistration
+  local: SignedCredential
+  remote: SignedCredential
+  acknowledgement: GoogleDriveAccountDeviceAcknowledgementV2
+  registrations: GoogleDriveAccountDeviceRegistration[]
+  credentialBindings: Array<{
+    registration: GoogleDriveAccountDeviceRegistration
+    binding: GoogleDriveAccountDeviceCredentialBinding
+  }>
+}
+
+async function setup(): Promise<VerifierFixture> {
   const localRegistration = registration(localId, 'Main Computer')
   const remoteRegistration = registration(remoteId, 'Sandbox')
   const local = await signedCredential(localRegistration)
