@@ -67,8 +67,9 @@ test('uses the previous immutable snapshot baseline when checking new local publ
   const db = fixture()
   try {
     db.prepare(`
-      INSERT INTO sync_cloud_snapshot_source_baselines(workspace_id, origin_device_id, last_sequence)
-      VALUES (?, ?, 10)
+      INSERT INTO sync_cloud_snapshot_source_baselines(
+        workspace_id, origin_device_id, snapshot_id, last_sequence
+      ) VALUES (?, ?, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 10)
     `).run(workspaceId, localId)
     db.prepare('DELETE FROM sync_cloud_publications WHERE origin_device_id = ? AND device_sequence <= 10').run(localId)
     const checkpoint = createAccountCloudCheckpointV2({ db, workspaceId })
