@@ -19,6 +19,7 @@ export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
   publishedCount: number
   receivedCount: number
+  pendingReceiveCount: number
   conflictCount: number
   waitingForSequence: number
   acknowledgementCount: number
@@ -259,7 +260,8 @@ export function runGoogleDriveAccountSync(input: {
         db: input.db, accessToken, workspaceId: input.workspaceId,
         ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
-      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
+      const pendingReceiveCount = received.pendingCount ?? 0
+      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 && pendingReceiveCount === 0
       const credentialBindings = registry?.credentialBindings
       let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
       if (syncCompletedCleanly && registry && credentialBindings && input.storageDirectory) {
@@ -357,6 +359,7 @@ export function runGoogleDriveAccountSync(input: {
         mode: 'automatic',
         publishedCount,
         receivedCount: received.applied,
+        pendingReceiveCount,
         conflictCount: received.conflicts,
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
@@ -364,11 +367,14 @@ export function runGoogleDriveAccountSync(input: {
         checkpointPublished
       }
       saveSyncStatus(input.db, {
-        google_drive_auto_sync_state: syncCompletedCleanly ? 'idle' : 'attention',
+        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0
+          ? 'attention'
+          : pendingReceiveCount > 0 ? 'syncing' : 'idle',
         ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
         google_drive_auto_last_error: '',
         google_drive_auto_last_published_count: String(publishedCount),
         google_drive_auto_last_received_count: String(received.applied),
+        google_drive_auto_last_pending_receive_count: String(pendingReceiveCount),
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
         google_drive_auto_last_acknowledgement_count: String(acknowledgementCount),
