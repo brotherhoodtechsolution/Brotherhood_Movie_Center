@@ -82,7 +82,7 @@ test('requires sequential generations and retirement before re-registration', ()
   }
   const secondEvent: GoogleDriveAccountDeviceRegistryEvent = {
     ...registered, eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-    registrationGeneration: 2, occurredAt: '2026-12-28T12:01:00.000Z'
+    registrationGeneration: 2, registrationDigest: createHash('sha256').update(canonical(secondGeneration)).digest('hex'), occurredAt: '2026-12-28T12:01:00.000Z'
   }
   assert.throws(() => verifyGoogleDriveAccountDeviceRegistry({
     workspaceId, registrations: [registration, secondGeneration],
