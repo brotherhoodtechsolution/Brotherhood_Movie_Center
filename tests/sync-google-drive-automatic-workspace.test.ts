@@ -153,3 +153,29 @@ test('automatic workspace reconnect refuses to replace a different saved workspa
   const { assertGoogleDriveAutomaticWorkspaceMatchesSaved } = await import('../src/main/database/sync-google-drive-automatic-workspace.ts')
   assert.throws(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(workspaceId, '44444444-4444-4444-8444-444444444444'), /already connected to a different Google Drive workspace/)
 })
+
+test('automatic workspace reconnect rejects a different account before reading its manifest', async () => {
+  let calls = 0
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    expectedWorkspaceId: workspaceId,
+    fetcher: async () => {
+      calls += 1
+      return response({ files: [workspace('44444444-4444-4444-8444-444444444444')] })
+    }
+  }), /already connected to a different Google Drive workspace/)
+  assert.equal(calls, 1)
+})
+
+test('automatic workspace reconnect does not create a replacement when the saved workspace is missing', async () => {
+  let uploads = 0
+  await assert.rejects(discoverOrCreateGoogleDriveAutomaticWorkspace({
+    accessToken: token,
+    expectedWorkspaceId: workspaceId,
+    fetcher: async (_input, init) => {
+      if (init?.method === 'POST') uploads += 1
+      return response({ files: [] })
+    }
+  }), /saved Google Drive workspace was not found/)
+  assert.equal(uploads, 0)
+})
