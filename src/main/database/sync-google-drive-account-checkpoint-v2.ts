@@ -21,6 +21,7 @@ export interface AccountCloudCheckpointV2 {
   protocolVersion: 2
   checkpointId: string
   workspaceId: string
+  registryDigest: string
   createdAt: string
   snapshot: SyncBootstrapSnapshot
   originBaselines: AccountCloudCheckpointOriginBaseline[]
@@ -66,7 +67,7 @@ function countRecords(db: Database.Database, sql: string, ...parameters: string[
 function readOriginBaselines(
   db: Database.Database,
   workspaceId: string
-): AccountCloudCheckpointOriginBaseline[] {
+): { originBaselines: AccountCloudCheckpointOriginBaseline[]; registryDigest: string } {
   const local = db.prepare(`
     SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'
   `).get() as { setting_value: string } | undefined
@@ -87,7 +88,8 @@ function readOriginBaselines(
   }
 
   const registrations = db.prepare(`
-    SELECT device_id, registration_generation, protocol_version, status
+    SELECT device_id, registration_generation, protocol_version, status,
+      device_name, supported_entity_types, registered_at
     FROM sync_cloud_account_device_registrations
     WHERE workspace_id = ?
     ORDER BY device_id
@@ -199,7 +201,17 @@ function readOriginBaselines(
   if (countRecords(db, "SELECT COUNT(*) AS count FROM sync_conflict_records WHERE resolution_status = 'pending'") > 0) {
     throw new Error('Checkpoint capture is blocked by unresolved synchronization conflicts.')
   }
-  return baselines
+  const registryDigest = digest(registrations.map(registration => ({
+    workspaceId,
+    deviceId: registration.device_id,
+    registrationGeneration: registration.registration_generation,
+    protocolVersion: registration.protocol_version,
+    deviceName: registration.device_name,
+    supportedEntityTypes: registration.supported_entity_types,
+    registeredAt: registration.registered_at,
+    status: registration.status
+  })))
+  return { originBaselines: baselines, registryDigest }
 }
 
 /** Validates the v2 envelope and its digest without mutating the database. */
@@ -212,6 +224,9 @@ export function assertValidAccountCloudCheckpointV2(
   }
   assertUuid(checkpoint.checkpointId, 'checkpoint ID')
   assertUuid(checkpoint.workspaceId, 'workspace ID')
+  if (typeof checkpoint.registryDigest !== 'string' || !/^[a-f0-9]{64}$/.test(checkpoint.registryDigest)) {
+    throw new Error('Account cloud checkpoint registry digest is invalid.')
+  }
   if (typeof checkpoint.createdAt !== 'string' || !Number.isFinite(Date.parse(checkpoint.createdAt))) {
     throw new Error('Invalid account cloud checkpoint timestamp.')
   }
@@ -277,12 +292,13 @@ export function createAccountCloudCheckpointV2(input: {
   }
 
   const capture = input.db.transaction(() => {
-    const originBaselines = readOriginBaselines(input.db, input.workspaceId)
+    const { originBaselines, registryDigest } = readOriginBaselines(input.db, input.workspaceId)
     const snapshot = createSyncBootstrapSnapshot(input.db)
     return {
       protocolVersion: 2 as const,
       checkpointId: randomUUID(),
       workspaceId: input.workspaceId,
+      registryDigest,
       createdAt,
       snapshot,
       originBaselines,
