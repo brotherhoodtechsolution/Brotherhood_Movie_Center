@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Settings as SettingsIcon,
   Palette,
@@ -48,6 +48,7 @@ interface SettingsProps {
 }
 
 function Settings({ theme, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
+  const googleDriveStatusRequestInFlight = useRef(false)
   const activeSection = settingSections.some((section) => section.name === initialSection)
     ? initialSection!
     : 'General Settings'
@@ -165,6 +166,8 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     if (activeSection !== 'Internet Sync') return
     let active = true
     const refreshStatus = async (showLoading = false): Promise<void> => {
+      if (googleDriveStatusRequestInFlight.current) return
+      googleDriveStatusRequestInFlight.current = true
       if (showLoading) setGoogleDriveLoading(true)
       try {
         const status = await window.api.getGoogleDriveSyncStatus()
@@ -177,6 +180,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
       } catch (error) {
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
       } finally {
+        googleDriveStatusRequestInFlight.current = false
         if (active && showLoading) setGoogleDriveLoading(false)
       }
     }
@@ -454,6 +458,8 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   }
 
   const handleRefreshGoogleDriveStatus = async (): Promise<void> => {
+    if (googleDriveStatusRequestInFlight.current) return
+    googleDriveStatusRequestInFlight.current = true
     setGoogleDriveLoading(true)
     setGoogleDriveError('')
     try {
