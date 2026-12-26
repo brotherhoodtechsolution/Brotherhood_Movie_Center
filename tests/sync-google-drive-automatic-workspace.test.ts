@@ -187,9 +187,8 @@ test('a delayed overlapping connection cannot replace the workspace saved by the
   // Both requests may discover a workspace before either acquires the settings gate.
   const firstRequestWorkspace = workspaceId
   const delayedRequestWorkspace = otherWorkspaceId
-  let savedWorkspace: string | undefined
-  assert.doesNotThrow(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace, firstRequestWorkspace))
-  savedWorkspace = firstRequestWorkspace
+  assert.doesNotThrow(() => assertGoogleDriveAutomaticWorkspaceMatchesSaved(undefined, firstRequestWorkspace))
+  const savedWorkspace = firstRequestWorkspace
   // The delayed request must re-check the current value after it obtains the gate.
   assert.throws(
     () => assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace, delayedRequestWorkspace),
