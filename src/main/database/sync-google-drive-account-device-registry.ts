@@ -13,6 +13,8 @@ import {
   type GoogleDriveAccountDeviceRegistryEventReference
 } from './sync-google-drive-account-device-registry-events-transport.ts'
 import { verifyGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry-verifier.ts'
+import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-drive-account-device-registry-event-builder.ts'
+import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const HASH = /^[a-f0-9]{64}$/
@@ -22,6 +24,7 @@ type RegistryDependencies = {
   download: typeof downloadGoogleDriveAccountDeviceRegistration
   listEvents: typeof listGoogleDriveAccountDeviceRegistryEvents
   downloadEvent: typeof downloadGoogleDriveAccountDeviceRegistryEvent
+  publishEvent: typeof publishGoogleDriveAccountDeviceRegistryEvent
 }
 
 function canonical(value: unknown): string {
@@ -87,6 +90,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   const download = input.dependencies?.download ?? downloadGoogleDriveAccountDeviceRegistration
   const listEvents = input.dependencies?.listEvents ?? listGoogleDriveAccountDeviceRegistryEvents
   const downloadEvent = input.dependencies?.downloadEvent ?? downloadGoogleDriveAccountDeviceRegistryEvent
+  const publishEvent = input.dependencies?.publishEvent ?? publishGoogleDriveAccountDeviceRegistryEvent
 
   const references: GoogleDriveAccountDeviceRegistrationReference[] = await list({
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
@@ -129,6 +133,30 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     }
     events.push(event)
     verifiedEventReferences.push({ reference, event })
+  }
+
+  // Upgrade registrations created by earlier app versions. The full cloud
+  // listing is already verified and paginated; publish only missing deterministic
+  // registration events. Existing contradictory events are never repaired here.
+  const registeredEventKeys = new Set(events
+    .filter(event => event.eventType === 'device_registered')
+    .map(event => event.deviceId + ':' + event.registrationGeneration))
+  for (const registration of registrations) {
+    const key = registration.deviceId + ':' + registration.registrationGeneration
+    if (registeredEventKeys.has(key)) continue
+    const event = buildGoogleDriveAccountDeviceRegisteredEvent({ registration })
+    const reference = await publishEvent({
+      accessToken: input.accessToken, event, fetcher
+    })
+    if (reference.workspaceId !== input.workspaceId || reference.eventId !== event.eventId ||
+        reference.deviceId !== event.deviceId ||
+        reference.registrationGeneration !== event.registrationGeneration ||
+        reference.eventType !== event.eventType || reference.digest !== digest(event)) {
+      throw new Error('Backfilled account registration event does not match its immutable cloud identity.')
+    }
+    events.push(event)
+    verifiedEventReferences.push({ reference, event })
+    registeredEventKeys.add(key)
   }
 
   const verified = verifyGoogleDriveAccountDeviceRegistry({
