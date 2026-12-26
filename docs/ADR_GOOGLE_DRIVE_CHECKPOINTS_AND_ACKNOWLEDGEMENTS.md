@@ -168,3 +168,18 @@ This verifier is read-only. It does not delete journal files, retire devices,
 resolve conflicts, advance cursors, or grant retention eligibility by itself.
 Checkpoint publication and independent retention eligibility remain future
 work and deletion stays disabled.
+
+## Registry reconciliation hardening (2026-12-26)
+
+Registry reconciliation now also compares the complete cloud listing against
+registrations already known to the local database. If a previously known
+computer or generation disappears from the cloud listing, synchronization
+pauses instead of silently shrinking the device set. This protects against
+accidental deletion or partial registry rollback relative to this installation.
+
+This local comparison cannot prove that a brand-new installation has seen the
+complete historical registry if Drive records were deleted before it joined.
+A future registry manifest/epoch with an authenticated complete-set digest and
+audited membership changes is still required before checkpoint coverage or
+retention decisions can rely on the registry. This change does not retire
+devices and does not authorize journal deletion.
