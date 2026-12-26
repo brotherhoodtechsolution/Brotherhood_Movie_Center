@@ -88,9 +88,15 @@ test('requires sequential generations and retirement before re-registration', ()
     workspaceId, registrations: [registration, secondGeneration],
     events: [registered, secondEvent]
   }), /requires a preceding retirement/)
+  const thirdGeneration = { ...secondGeneration, registrationGeneration: 3 }
+  const thirdEvent = {
+    ...secondEvent,
+    eventId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    registrationGeneration: 3,
+    registrationDigest: createHash('sha256').update(canonical(thirdGeneration)).digest('hex')
+  }
   assert.throws(() => verifyGoogleDriveAccountDeviceRegistry({
-    workspaceId, registrations: [{ ...secondGeneration, registrationGeneration: 3 }],
-    events: [{ ...secondEvent, registrationGeneration: 3 }]
+    workspaceId, registrations: [thirdGeneration], events: [thirdEvent]
   }), /generations contain a gap/)
   const valid = verifyGoogleDriveAccountDeviceRegistry({
     workspaceId, registrations: [registration, secondGeneration],
