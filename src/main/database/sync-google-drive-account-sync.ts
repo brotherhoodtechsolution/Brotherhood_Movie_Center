@@ -43,6 +43,43 @@ const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSy
 type AccountChangeGate = { promise: Promise<void>; release: () => void }
 const accountChangeGates = new WeakMap<Database.Database, AccountChangeGate>()
 
+type VerifiedCheckpointCacheEntry = {
+  workspaceId: string
+  registryDigest: string
+  checkpointId: string
+  fileId: string
+  fileSha256: string
+  contentSha256: string
+  size: number
+  verifiedAt: number
+}
+
+// Checkpoint candidates are immutable by application design. Keep a short-lived
+// process-local verification result so the 15-second sync poll does not download
+// the same potentially large checkpoint on every cycle. A changed Drive reference,
+// registry digest, process restart, or cache expiry forces full body verification.
+const verifiedCheckpointCache = new WeakMap<Database.Database, VerifiedCheckpointCacheEntry>()
+const VERIFIED_CHECKPOINT_CACHE_TTL_MS = 5 * 60 * 1000
+
+function checkpointCacheMatches(
+  cached: VerifiedCheckpointCacheEntry | undefined,
+  workspaceId: string,
+  registryDigest: string,
+  candidate: GoogleDriveAccountCheckpointV2Reference,
+  now: number
+): boolean {
+  return Boolean(cached &&
+    now - cached.verifiedAt >= 0 &&
+    now - cached.verifiedAt < VERIFIED_CHECKPOINT_CACHE_TTL_MS &&
+    cached.workspaceId === workspaceId &&
+    cached.registryDigest === registryDigest &&
+    cached.checkpointId === candidate.checkpointId &&
+    cached.fileId === candidate.fileId &&
+    cached.fileSha256 === candidate.fileSha256 &&
+    cached.contentSha256 === candidate.contentSha256 &&
+    cached.size === candidate.size)
+}
+
 /**
  * Prevents new scheduled/manual cycles from starting while account credentials
  * or workspace settings are being replaced. Existing work is allowed to finish.
@@ -246,17 +283,35 @@ export function runGoogleDriveAccountSync(input: {
         })
         const matchingCandidate = candidates.find(candidate => candidate.registryDigest === registry.registryDigest)
         if (matchingCandidate) {
-          // Metadata alone is not proof that a checkpoint is usable. Verify the
-          // downloaded immutable body before treating this registry as covered.
-          const verifiedCheckpoint = await (input.dependencies?.downloadCheckpoint ?? downloadGoogleDriveAccountCheckpointV2Candidate)({
-            accessToken, reference: matchingCandidate
-          })
-          if (verifiedCheckpoint.registryDigest !== registry.registryDigest ||
-              verifiedCheckpoint.checkpointId !== matchingCandidate.checkpointId ||
-              verifiedCheckpoint.workspaceId !== input.workspaceId) {
-            throw new Error('The existing cloud checkpoint does not match its verified registry or workspace. Synchronization is paused.')
+          const cached = verifiedCheckpointCache.get(input.db)
+          const cacheValid = checkpointCacheMatches(
+            cached, input.workspaceId, registry.registryDigest, matchingCandidate, Date.now()
+          )
+          if (!cacheValid) {
+            // Metadata alone is not proof that a checkpoint is usable. Verify the
+            // downloaded immutable body before caching its exact transport identity.
+            const verifiedCheckpoint = await (input.dependencies?.downloadCheckpoint ?? downloadGoogleDriveAccountCheckpointV2Candidate)({
+              accessToken, reference: matchingCandidate
+            })
+            if (verifiedCheckpoint.registryDigest !== registry.registryDigest ||
+                verifiedCheckpoint.checkpointId !== matchingCandidate.checkpointId ||
+                verifiedCheckpoint.workspaceId !== input.workspaceId) {
+              verifiedCheckpointCache.delete(input.db)
+              throw new Error('The existing cloud checkpoint does not match its verified registry or workspace. Synchronization is paused.')
+            }
+            verifiedCheckpointCache.set(input.db, {
+              workspaceId: input.workspaceId,
+              registryDigest: registry.registryDigest,
+              checkpointId: matchingCandidate.checkpointId,
+              fileId: matchingCandidate.fileId,
+              fileSha256: matchingCandidate.fileSha256,
+              contentSha256: matchingCandidate.contentSha256,
+              size: matchingCandidate.size,
+              verifiedAt: Date.now()
+            })
           }
         } else {
+          verifiedCheckpointCache.delete(input.db)
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
             db: input.db, workspaceId: input.workspaceId,
             verifiedRegistryDigest: registry.registryDigest
