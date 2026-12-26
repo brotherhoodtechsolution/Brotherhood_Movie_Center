@@ -670,3 +670,43 @@ test('authorization failures remain errors rather than being mislabeled as offli
     db.close()
   }
 })
+
+
+test('account sync uses the bounded parallel outbox publisher before receiving remote changes', async () => {
+  const db = fixture()
+  const order: string[] = []
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChangesBatch: async input => {
+          assert.strictEqual(input.db, db)
+          assert.equal(input.accessToken, 'access-token')
+          assert.equal(input.workspaceId, workspaceId)
+          assert.equal(input.limit, 20)
+          assert.equal(input.concurrency, 4)
+          order.push('publish-batch')
+          return { publishedCount: 7 }
+        },
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest: 'a'.repeat(64)
+        }),
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 0, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        verifyAcknowledgements: async () => []
+      }
+    })
+    assert.deepEqual(order, ['publish-batch', 'receive'])
+    assert.equal(result.publishedCount, 7)
+    assert.equal(result.conflictCount, 1)
+  } finally {
+    db.close()
+  }
+})
