@@ -323,3 +323,17 @@ test('rejects a restored origin whose cursor disagrees with its sync state even 
     }), /cursor and synchronization state disagree/)
   } finally { db.close() }
 })
+
+test('rejects a restored cursor whose device identity is no longer an account cloud device', async () => {
+  const db = dbFixture()
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'unexpected active device', 'active')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 2, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 2)").run(workspaceId, remoteId)
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId]),
+      fetcher: async () => driveResponse({ files: [ref(remoteId, 1)] })
+    }), /missing its cloud-device identity/)
+  } finally { db.close() }
+})
