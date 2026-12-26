@@ -131,6 +131,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const authorization = await authorizeGoogleDriveAccount((url) => shell.openExternal(url))
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
+    if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
+      throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
+    }
     const savedWorkspace = db.prepare(`
       SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'
     `).get() as { setting_value: string } | undefined
@@ -139,9 +142,6 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       ...(savedWorkspace?.setting_value ? { expectedWorkspaceId: savedWorkspace.setting_value } : {})
     })
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
-    if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
-      throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
-    }
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
     const resumeSync = await pauseGoogleDriveAccountSync(db)
     try {
