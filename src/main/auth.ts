@@ -22,19 +22,6 @@ let inactivityTimer: ReturnType<typeof setTimeout> | null = null
 const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
 const loginAttemptLimiter = new LoginAttemptLimiter()
 
-function saveGoogleDriveSyncStatus(values: Record<string, string>): void {
-  const db = getDatabase()
-  const save = db.prepare(`
-    INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
-    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
-  `)
-  const transaction = db.transaction(() => {
-    for (const [key, value] of Object.entries(values)) save.run(key, value)
-  })
-  transaction()
-}
-
-
 
 function getAutoLockSettings(): { enabled: boolean; minutes: number } {
   const rows = getDatabase().prepare(`
