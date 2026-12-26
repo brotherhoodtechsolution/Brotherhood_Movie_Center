@@ -7,6 +7,13 @@ import {
   publishGoogleDriveCloudSnapshot
 } from './sync-google-drive-cloud-snapshot.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
+import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import {
+  discoverGoogleDriveAccountCheckpointV2Candidates,
+  downloadGoogleDriveAccountCheckpointV2Candidate
+} from './sync-google-drive-account-checkpoint-v2-transport.ts'
+import { selectDominantAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-selection.ts'
+import { importGoogleDriveAccountCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-import.ts'
 
 function recordPublishedSnapshotBaseline(
   db: Database.Database, workspaceId: string, snapshotId: string, sourceDeviceId: string, lastSequence: number
@@ -30,6 +37,7 @@ function recordPublishedSnapshotBaseline(
 
 export type GoogleDriveAccountWorkspaceBootstrapResult =
   | { status: 'published'; snapshotId: string; sourceLastSequence: number }
+  | { status: 'already-initialized'; snapshotId: string; sourceLastSequence: number }
   | { status: 'restored'; snapshotId: string; sourceLastSequence: number; imported: {
       businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number
     } }
@@ -75,6 +83,92 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     input.db, input.safeStorage, input.platform, input.fetcher
   )
   const fetcher = input.fetcher ?? fetch
+  const checkpointReferences = await discoverGoogleDriveAccountCheckpointV2Candidates({
+    accessToken, workspaceId: input.workspaceId, fetcher
+  })
+  if (checkpointReferences.length > 0) {
+    const registry = await reconcileGoogleDriveAccountDeviceRegistry({
+      db: input.db,
+      accessToken,
+      workspaceId: input.workspaceId,
+      fetcher,
+      requireLocalDevice: false,
+      persist: false
+    })
+    // Older candidates may describe a prior registry generation. They remain
+    // immutable history but cannot be selected against today's complete registry.
+    const compatibleReferences = checkpointReferences.filter(
+      reference => reference.registryDigest === registry.registryDigest
+    )
+    if (compatibleReferences.length > 0) {
+      const candidates = []
+      for (const reference of compatibleReferences) {
+        const checkpoint = await downloadGoogleDriveAccountCheckpointV2Candidate({
+          accessToken, reference, fetcher
+        })
+        candidates.push({ checkpoint, registryDigest: reference.registryDigest })
+      }
+      const selection = selectDominantAccountCloudCheckpointV2({
+        workspaceId: input.workspaceId,
+        registryDigest: registry.registryDigest,
+        registryOrigins: registry.registrations.map(registration => ({
+          deviceId: registration.deviceId,
+          registrationGeneration: registration.registrationGeneration
+        })),
+        candidates
+      })
+      if (selection.status === 'conflict') {
+        throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
+      }
+      if (selection.status === 'selected') {
+        const checkpoint = selection.candidate.checkpoint
+        const local = input.db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+        ).get() as { setting_value: string } | undefined
+        const priorImport = input.db.prepare(
+          'SELECT 1 AS present FROM sync_cloud_snapshot_imports WHERE workspace_id = ? LIMIT 1'
+        ).get(input.workspaceId)
+        if (hasGoogleDriveBootstrapBusinessHistory(input.db) ||
+            priorImport || checkpoint.snapshot.sourceDeviceId === local?.setting_value) {
+          return {
+            status: 'already-initialized',
+            snapshotId: checkpoint.snapshot.snapshotId,
+            sourceLastSequence: checkpoint.snapshot.sourceLastSequence
+          }
+        }
+        const imported = importGoogleDriveAccountCheckpointV2({
+          db: input.db,
+          checkpoint,
+          workspaceId: input.workspaceId,
+          registryDigest: registry.registryDigest,
+          registryOrigins: registry.registrations.map(registration => ({
+            deviceId: registration.deviceId,
+            registrationGeneration: registration.registrationGeneration
+          })),
+          driveFileId: selection.candidate.checkpoint.checkpointId
+            ? compatibleReferences.find(reference =>
+                reference.checkpointId === checkpoint.checkpointId
+              )!.fileId
+            : '',
+          fileSha256: compatibleReferences.find(reference =>
+            reference.checkpointId === checkpoint.checkpointId
+          )!.fileSha256
+        })
+        return {
+          status: 'restored',
+          snapshotId: imported.snapshotId,
+          sourceLastSequence: checkpoint.snapshot.sourceLastSequence,
+          imported: {
+            businessDays: imported.businessDays,
+            transactions: imported.transactions,
+            expenses: imported.expenses,
+            payments: imported.payments,
+            tombstones: imported.tombstones
+          }
+        }
+      }
+    }
+  }
   const existing = await discoverGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, fetcher
   })
