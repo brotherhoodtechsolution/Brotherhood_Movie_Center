@@ -6,6 +6,9 @@ import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-accou
 import { buildLocalGoogleDriveAccountDeviceAcknowledgementsV2 } from './sync-google-drive-account-acknowledgement-v2-service.ts'
 import { publishGoogleDriveAccountDeviceAcknowledgementV2 } from './sync-google-drive-account-acknowledgement-v2-transport.ts'
 import { verifyGoogleDriveAccountAcknowledgementsV2 } from './sync-google-drive-account-acknowledgement-v2-verifier.ts'
+import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
+import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
+import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
@@ -31,6 +34,10 @@ type SyncDependencies = {
   buildAcknowledgementsV2?: typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2
   publishAcknowledgementV2?: typeof publishGoogleDriveAccountDeviceAcknowledgementV2
   verifyAcknowledgementsV2?: typeof verifyGoogleDriveAccountAcknowledgementsV2
+  /** Legacy injection aliases retained for older focused tests; production publishes and verifies v2 only. */
+  buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
+  publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
+  verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
