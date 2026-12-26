@@ -126,7 +126,13 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
       (SELECT COUNT(*) FROM daily_transactions) +
       (SELECT COUNT(*) FROM daily_expenses) +
       (SELECT COUNT(*) FROM bill_payments) +
-      (SELECT COUNT(*) FROM sync_tombstones) AS record_count
+      (SELECT COUNT(*) FROM sync_tombstones) +
+      COALESCE((
+        SELECT CASE WHEN business_name <> 'Brother Hood Movie Center'
+          OR phone <> '' OR email <> '' OR address <> '' OR registration_number <> ''
+          THEN 1 ELSE 0 END
+        FROM business_profile WHERE id = 1
+      ), 0) AS record_count
   `).get() as { record_count: number }
   if (!Number.isSafeInteger(history.record_count) || history.record_count < 1) {
     throw new Error('No initial cloud snapshot exists yet. Connect the computer containing the existing business records first; an empty computer will not create an empty master snapshot.')
