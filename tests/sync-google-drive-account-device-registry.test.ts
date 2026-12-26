@@ -98,6 +98,23 @@ test('rejects multiple generations for one computer before persisting', async ()
   } finally { db.close() }
 })
 
+test('rejects a cloud registry that removes a previously known computer', async () => {
+  const db = fixture()
+  db.prepare(`
+    INSERT INTO sync_cloud_account_device_registrations (
+      workspace_id, device_id, registration_generation, device_name,
+      protocol_version, supported_entity_types, registered_at, last_seen_at, status
+    ) VALUES (?, ?, 1, ?, 1, ?, ?, ?, 'active')
+  `).run(workspaceId, remoteId, remote.deviceName, JSON.stringify(remote.supportedEntityTypes), remote.registeredAt, remote.registeredAt)
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: dependencies([local])
+    }), /missing a previously known computer registration/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 1)
+  } finally { db.close() }
+})
+
 test('does not silently reactivate a locally retired registration', async () => {
   const db = fixture()
   db.prepare(`
