@@ -133,6 +133,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   conflictCount: number
   waitingForSequence: number
   pendingReceiveCount: number
+  pendingPublishCount: number
   pendingConflictCount: number
   pendingConflicts: {
     id: string
@@ -143,7 +144,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     reason: string
     detectedAt: string
   }[]
-}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
 
 
   useEffect(() => {
@@ -1172,7 +1173,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       )}
       <div className="documents-setting-info">
         <span>Background sync status</span>
-        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? (googleDriveSyncStatus.pendingReceiveCount > 0 ? `Receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : 'Synchronizing…') : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? (googleDriveSyncStatus.pendingPublishCount > 0 && googleDriveSyncStatus.pendingReceiveCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} · receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingPublishCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingReceiveCount > 0 ? `Receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : 'Synchronizing…') : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
       </div>
       <div className="documents-setting-info">
         <span>Last successful sync</span>
