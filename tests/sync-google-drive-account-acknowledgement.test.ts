@@ -13,7 +13,7 @@ function fixture(): Database.Database {
     CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
     CREATE TABLE devices(id TEXT PRIMARY KEY, status TEXT NOT NULL);
     CREATE TABLE sync_state(device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
-    CREATE TABLE sync_cloud_receive_cursors(workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, PRIMARY KEY(workspace_id, origin_device_id));
+    CREATE TABLE sync_cloud_receive_cursors(workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
     CREATE TABLE sync_conflict_records(origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
   `)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
@@ -75,5 +75,16 @@ test('does not acknowledge local device cursors or sequence zero', () => {
     assert.deepEqual(buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId }), [])
     addOrigin(db, { sequence: 0 })
     assert.deepEqual(buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId }), [])
+  } finally { db.close() }
+})
+
+test('uses the durable cursor timestamp so retries publish identical acknowledgement content', () => {
+  const db = fixture()
+  try {
+    addOrigin(db)
+    const first = buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId })
+    const second = buildGoogleDriveAccountDeviceAcknowledgements({ db, workspaceId })
+    assert.deepEqual(first, second)
+    assert.equal(first[0].createdAt, '2026-12-26T12:00:00.000Z')
   } finally { db.close() }
 })
