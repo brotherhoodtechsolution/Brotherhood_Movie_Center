@@ -259,8 +259,9 @@ export function runGoogleDriveAccountSync(input: {
         db: input.db, accessToken, workspaceId: input.workspaceId,
         ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
+      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       const canCreateSignedAcknowledgements = Boolean(
-        registry && registry.credentialBindings && input.storageDirectory
+        syncCompletedCleanly && registry && registry.credentialBindings && input.storageDirectory
       )
       const acknowledgements = canCreateSignedAcknowledgements
         ? await (input.dependencies?.buildAcknowledgementsV2 ?? buildLocalGoogleDriveAccountDeviceAcknowledgementsV2)({
@@ -299,7 +300,6 @@ export function runGoogleDriveAccountSync(input: {
             credentialBindings: registry.credentialBindings
           })
         : []
-      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       let checkpointPublished = false
       // A registry change invalidates older checkpoint candidates for new-device
       // restore. Publish one immutable checkpoint for the new complete registry
