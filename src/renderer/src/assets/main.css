@@ -5105,3 +5105,54 @@ button {
     margin-left: 0;
   }
 }
+
+
+.sync-conflict-review {
+  margin-top: 16px;
+  padding: 15px;
+  border: 1px solid rgba(217, 119, 119, .45);
+  border-left: 3px solid #d97777;
+  border-radius: 8px;
+  background: rgba(127, 29, 29, .08);
+}
+
+.sync-conflict-review h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.sync-conflict-review > p {
+  margin: 7px 0 12px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.sync-conflict-review .documents-setting-info {
+  align-items: flex-start;
+  border-top: 1px solid var(--border-color);
+}
+
+.sync-conflict-review .documents-setting-info span {
+  line-height: 1.55;
+}
+
+.sync-conflict-review .documents-setting-info strong {
+  max-width: 58%;
+  color: #d97777;
+  text-align: right;
+  line-height: 1.5;
+}
+
+@media (max-width: 680px) {
+  .sync-conflict-review .documents-setting-info {
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .sync-conflict-review .documents-setting-info strong {
+    max-width: 100%;
+    text-align: left;
+  }
+}
