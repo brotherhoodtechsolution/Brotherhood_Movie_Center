@@ -79,11 +79,11 @@ export function createGoogleDriveSyncScheduler(input: {
       const automaticReady = automaticSettings.get('google_drive_auto_sync_ready') === 'true'
       if (automaticToken && (!automaticWorkspaceId || !automaticReady)) return
       if (automaticToken && automaticWorkspaceId && automaticReady) {
-        saveSyncStatus(input.db, {
-          google_drive_auto_sync_state: 'syncing',
-          google_drive_auto_last_error: ''
-        })
         try {
+          saveSyncStatus(input.db, {
+            google_drive_auto_sync_state: 'syncing',
+            google_drive_auto_last_error: ''
+          })
           const accessToken = await (input.getAutomaticAccessToken ?? getGoogleDriveAutomaticAccessToken)(
             input.db, input.safeStorage, platform
           )
