@@ -71,7 +71,7 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
         row.last_server_sequence !== row.last_applied_sequence) continue
     if (hasPendingConflict.get(row.origin_device_id)) continue
 
-    const cursorTimestamp = row.updated_at.replace(' ', 'T') + (/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(row.updated_at) ? '' : 'Z')
+    const cursorTimestamp = row.updated_at.includes('T') ? row.updated_at : row.updated_at.replace(' ', 'T') + 'Z'
     const cursorDate = new Date(cursorTimestamp)
     if (!Number.isFinite(cursorDate.getTime())) continue
     acknowledgements.push({
@@ -80,7 +80,7 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
       acknowledgingDeviceId,
       originDeviceId: row.origin_device_id,
       highestContiguousSequence: row.last_applied_sequence,
-      createdAt: input.createdAt ?? new Date(row.updated_at.replace(' ', 'T') + (/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(row.updated_at) ? '' : 'Z')).toISOString()
+      createdAt: input.createdAt ?? cursorDate.toISOString()
     })
   }
   return acknowledgements
