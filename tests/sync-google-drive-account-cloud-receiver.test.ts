@@ -190,3 +190,23 @@ test('applies only the contiguous prefix and waits safely when a cloud sequence 
       .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 1)
   } finally { db.close() }
 })
+
+test('refuses to apply journal events from a computer absent from the verified account registry', async () => {
+  const db = dbFixture()
+  let downloaded = false
+  try {
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([localId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: [ref(remoteId, 1)] })
+        downloaded = true
+        throw new Error('Unregistered changes must not be downloaded.')
+      }
+    }), /unregistered computer/)
+    assert.equal(downloaded, false)
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }).n, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM sync_cloud_receive_cursors').get() as { n: number }).n, 0)
+  } finally { db.close() }
+})
