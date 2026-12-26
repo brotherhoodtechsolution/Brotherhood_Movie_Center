@@ -260,30 +260,29 @@ export function runGoogleDriveAccountSync(input: {
         ...(registeredDeviceIds ? { registeredDeviceIds } : {})
       })
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
-      const canCreateSignedAcknowledgements = Boolean(
-        syncCompletedCleanly && registry && registry.credentialBindings && input.storageDirectory
-      )
-      const acknowledgements = canCreateSignedAcknowledgements
-        ? await (input.dependencies?.buildAcknowledgementsV2 ?? buildLocalGoogleDriveAccountDeviceAcknowledgementsV2)({
-            db: input.db,
-            safeStorage: input.safeStorage,
-            storageDirectory: input.storageDirectory!,
-            workspaceId: input.workspaceId,
-            registrations: registry!.registrations,
-            credentialBindings: registry!.credentialBindings!,
-            ...(input.platform ? { platform: input.platform } : {})
-          })
-        : input.dependencies?.buildAcknowledgementsV2
-          ? await input.dependencies.buildAcknowledgementsV2({
-              db: input.db,
-              safeStorage: input.safeStorage,
-              storageDirectory: input.storageDirectory ?? '',
-              workspaceId: input.workspaceId,
-              registrations: registry?.registrations ?? [],
-              credentialBindings: registry?.credentialBindings ?? [],
-              ...(input.platform ? { platform: input.platform } : {})
-            })
-          : []
+      const credentialBindings = registry?.credentialBindings
+      let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
+      if (syncCompletedCleanly && registry && credentialBindings && input.storageDirectory) {
+        acknowledgements = await (input.dependencies?.buildAcknowledgementsV2 ?? buildLocalGoogleDriveAccountDeviceAcknowledgementsV2)({
+          db: input.db,
+          safeStorage: input.safeStorage,
+          storageDirectory: input.storageDirectory,
+          workspaceId: input.workspaceId,
+          registrations: registry.registrations,
+          credentialBindings,
+          ...(input.platform ? { platform: input.platform } : {})
+        })
+      } else if (input.dependencies?.buildAcknowledgementsV2) {
+        acknowledgements = await input.dependencies.buildAcknowledgementsV2({
+          db: input.db,
+          safeStorage: input.safeStorage,
+          storageDirectory: input.storageDirectory ?? '',
+          workspaceId: input.workspaceId,
+          registrations: registry?.registrations ?? [],
+          credentialBindings: credentialBindings ?? [],
+          ...(input.platform ? { platform: input.platform } : {})
+        })
+      }
       let acknowledgementCount = 0
       for (const acknowledgement of acknowledgements) {
         await (input.dependencies?.publishAcknowledgementV2 ?? publishGoogleDriveAccountDeviceAcknowledgementV2)({
