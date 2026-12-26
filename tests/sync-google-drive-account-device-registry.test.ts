@@ -225,6 +225,46 @@ test('does not silently reactivate a locally retired registration', async () => 
   } finally { db.close() }
 })
 
+
+test('persists retired-device audit history but refuses to reconcile it for synchronization', async () => {
+  const db = fixture()
+  const deps = dependencies([local, remote])
+  const registeredEvents = [local, remote].map(registration =>
+    buildGoogleDriveAccountDeviceRegisteredEvent({ registration })
+  )
+  const retirement: GoogleDriveAccountDeviceRegistryEvent = {
+    ...buildGoogleDriveAccountDeviceRegisteredEvent({ registration: remote }),
+    eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    eventType: 'device_retired',
+    occurredAt: '2026-12-27T12:00:00.000Z'
+  }
+  const events = [...registeredEvents, retirement]
+  const eventReferences = events.map(eventReference)
+  let publishCalls = 0
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: {
+        ...deps,
+        listEvents: async () => eventReferences,
+        downloadEvent: async ({ reference: ref }) => {
+          const event = events.find(candidate => candidate.eventId === ref.eventId)
+          if (!event) throw new Error('missing test registry event')
+          return event
+        },
+        publishEvent: async input => {
+          publishCalls += 1
+          return eventReference(input.event)
+        }
+      }
+    }), /retired computer.*history handling is not yet available/)
+    assert.equal(publishCalls, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 3)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_cursors').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
 test('rejects a downloaded registration with a mismatched workspace', async () => {
   const db = fixture()
   try {
