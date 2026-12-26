@@ -23,7 +23,7 @@ interface RegistrationRow extends GoogleDriveAccountDeviceRegistration {
   status: string
 }
 
-function localDevice(db: Database.Database): { id: string; name: string; status: string } {
+function localDevice(db: Database.Database): { id: string; device_name: string; status: string } {
   const setting = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
   ).get() as { setting_value: string } | undefined
