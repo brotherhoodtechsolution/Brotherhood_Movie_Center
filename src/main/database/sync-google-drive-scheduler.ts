@@ -33,6 +33,7 @@ export interface GoogleDriveSyncScheduler {
 export function createGoogleDriveSyncScheduler(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
+  storageDirectory?: string
   platform?: NodeJS.Platform
   intervalMs?: number
   onError?: (error: unknown) => void
@@ -72,6 +73,7 @@ export function createGoogleDriveSyncScheduler(input: {
           await runGoogleDriveAccountSync({
             db: input.db,
             safeStorage: input.safeStorage,
+            ...(input.storageDirectory ? { storageDirectory: input.storageDirectory } : {}),
             platform,
             workspaceId: automaticWorkspaceId,
             dependencies: {
