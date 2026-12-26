@@ -33,6 +33,24 @@ function sourceDatabase(): Database.Database {
   db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 4, 'idle')").run(remoteId)
   db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 4)").run(workspaceId, remoteId)
   db.prepare("INSERT INTO sync_cloud_account_device_registrations(workspace_id, device_id, registration_generation, device_name, protocol_version, supported_entity_types, registered_at, last_seen_at, status) VALUES (?, ?, 1, 'Sandbox', 1, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z', 'active')").run(workspaceId, remoteId, entityTypes)
+  const localSequence = (db.prepare(
+    'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+  ).get(sourceId) as { next_sequence: number }).next_sequence
+  const publish = db.prepare(`
+    INSERT INTO sync_cloud_publications(
+      change_id, origin_device_id, device_sequence, drive_file_id, content_digest
+    ) VALUES (?, ?, ?, ?, ?)
+  `)
+  for (let sequence = 1; sequence <= localSequence; sequence += 1) {
+    const suffix = sequence.toString(16).padStart(12, '0')
+    publish.run(
+      `00000000-0000-4000-8000-${suffix}`,
+      sourceId,
+      sequence,
+      `drive_published_change_${sequence.toString().padStart(10, '0')}`,
+      'a'.repeat(64)
+    )
+  }
   return db
 }
 
