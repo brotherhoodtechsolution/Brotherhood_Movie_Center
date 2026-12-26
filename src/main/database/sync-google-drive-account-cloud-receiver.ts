@@ -167,11 +167,14 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
       ensureCloudOrigin(input.db, input.workspaceId, originDeviceId, changes[0].deviceSequence)
     }
     let cursor = readCursor(input.db, input.workspaceId, originDeviceId)
-    if (changes.every((item) => item.deviceSequence <= cursor)) continue
     const originState = input.db.prepare(
-      'SELECT sync_status FROM sync_state WHERE device_id = ?'
-    ).get(originDeviceId) as { sync_status: string } | undefined
-    if (!originState) throw new Error('Account cloud origin has no synchronization state.')
+      'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+    ).get(originDeviceId) as { last_server_sequence: number; sync_status: string } | undefined
+    if (!originState || !Number.isSafeInteger(originState.last_server_sequence) ||
+        originState.last_server_sequence !== cursor) {
+      throw new Error('Account cloud origin cursor and synchronization state disagree. Sync is paused for recovery.')
+    }
+    if (changes.every((item) => item.deviceSequence <= cursor)) continue
     if (originState.sync_status !== 'idle') {
       if (originState.sync_status === 'conflict') result.conflicts += 1
       else result.waitingForSequence += 1
