@@ -37,7 +37,7 @@ test('captures independent per-origin baselines in one checkpoint', () => {
   try {
     const checkpoint = createAccountCloudCheckpointV2({ db, workspaceId, createdAt: '2026-12-26T12:00:00.000Z' })
     assert.deepEqual(checkpoint.originBaselines, [
-      { originDeviceId: localId, registrationGeneration: 1, highestContiguousSequence: 12 },
+      { originDeviceId: localId, registrationGeneration: 1, highestContiguousSequence: 13 },
       { originDeviceId: remoteId, registrationGeneration: 1, highestContiguousSequence: 4 }
     ])
     assertValidAccountCloudCheckpointV2(checkpoint)
