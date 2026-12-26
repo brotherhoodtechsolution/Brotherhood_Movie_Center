@@ -95,6 +95,7 @@ async function check(response: Response, action: string): Promise<void> {
   try { await response.body?.cancel() } catch { /* best-effort cleanup */ }
   if (status === 401) throw new Error('Google Drive authorization expired or was revoked. Reconnect the account.')
   if (status === 403) throw new Error('Google Drive denied access to the automatic sync workspace.')
+  if (status === 410) throw new Error('Google Drive change-feed token expired; full journal reconciliation is required.')
   if (status === 429 || status >= 500) throw new Error('Google Drive is temporarily unavailable (HTTP ' + status + '). Retry later.')
   throw new Error('Google Drive cloud change ' + action + ' failed (HTTP ' + status + ').')
 }
