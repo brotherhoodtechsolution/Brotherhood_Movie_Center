@@ -6,7 +6,7 @@ import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
-import { runGoogleDriveAccountSync, waitForGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
+import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -143,7 +143,8 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
     }
     const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
-    await waitForGoogleDriveAccountSync(db)
+    const resumeSync = await pauseGoogleDriveAccountSync(db)
+    try {
     const finalActor = requireRole('admin')
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
@@ -184,6 +185,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         ? 'Published the initial account workspace snapshot'
         : 'Restored the initial account workspace snapshot')
     return { success: true, connected: true, workspaceId: workspace.workspaceId, initialSync }
+    } finally {
+      resumeSync()
+    }
   })
 
   registerSecureIpcHandler('sync-google-drive:run', async () => {
@@ -213,7 +217,8 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
   registerSecureIpcHandler('sync-google-drive:disconnect', async () => {
     const actor = requireRole('admin')
-    await waitForGoogleDriveAccountSync(db)
+    const resumeSync = await pauseGoogleDriveAccountSync(db)
+    try {
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be removed. Please try again.')
     const remove = db.transaction(() => {
@@ -222,6 +227,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     })
     remove()
     return { success: true, connected: false }
+    } finally {
+      resumeSync()
+    }
   })
 
   registerSecureIpcHandler('auth:get-status', () => {
