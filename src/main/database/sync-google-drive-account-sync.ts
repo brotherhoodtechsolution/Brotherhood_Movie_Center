@@ -25,6 +25,7 @@ type SyncDependencies = {
   buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
+  reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
@@ -127,13 +128,16 @@ export function runGoogleDriveAccountSync(input: {
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
-      const registeredDeviceIds = input.dependencies?.receiveChanges
-        ? undefined
-        : (await reconcileGoogleDriveAccountDeviceRegistry({
-            db: input.db,
-            accessToken,
-            workspaceId: input.workspaceId
-          })).registeredDeviceIds
+      const registry = input.dependencies?.reconcileDeviceRegistry
+        ? await input.dependencies.reconcileDeviceRegistry({
+            db: input.db, accessToken, workspaceId: input.workspaceId
+          })
+        : input.dependencies?.receiveChanges
+          ? undefined
+          : await reconcileGoogleDriveAccountDeviceRegistry({
+              db: input.db, accessToken, workspaceId: input.workspaceId
+            })
+      const registeredDeviceIds = registry?.registeredDeviceIds
       let publishedCount = 0
       for (let index = 0; index < 20; index += 1) {
         const publication = await (input.dependencies?.publishChange ?? publishNextGoogleDriveCloudChange)({
