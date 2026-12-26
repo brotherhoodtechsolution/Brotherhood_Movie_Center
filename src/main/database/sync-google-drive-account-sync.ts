@@ -121,9 +121,10 @@ export function runGoogleDriveAccountSync(input: {
         conflictCount: received.conflicts,
         waitingForSequence: received.waitingForSequence
       }
+      const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       saveSyncStatus(input.db, {
-        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0 ? 'attention' : 'idle',
-        google_drive_auto_last_success_at: new Date().toISOString(),
+        google_drive_auto_sync_state: syncCompletedCleanly ? 'idle' : 'attention',
+        ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
         google_drive_auto_last_error: '',
         google_drive_auto_last_published_count: String(publishedCount),
         google_drive_auto_last_received_count: String(received.applied),
