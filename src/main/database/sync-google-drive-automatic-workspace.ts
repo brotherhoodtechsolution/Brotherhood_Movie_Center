@@ -209,3 +209,13 @@ export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
     tail.fill(0)
   }
 }
+
+/** Prevents an account reconnect from silently switching an initialized local workspace. */
+export function assertGoogleDriveAutomaticWorkspaceMatchesSaved(
+  savedWorkspaceId: string | undefined,
+  discoveredWorkspaceId: string
+): void {
+  if (savedWorkspaceId && savedWorkspaceId !== discoveredWorkspaceId) {
+    throw new Error('This computer is already connected to a different Google Drive workspace. Disconnect the current account first; disconnecting only removes this computer\'s connection and does not delete cloud data.')
+  }
+}
