@@ -8,6 +8,9 @@ import {
 } from './sync-google-drive-cloud-snapshot.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import { listGoogleDriveAccountDeviceRegistrations } from './sync-google-drive-account-device-registration-transport.ts'
+import { listGoogleDriveAccountDeviceRegistryEvents } from './sync-google-drive-account-device-registry-events-transport.ts'
+import { listGoogleDriveAccountDeviceCredentialBindings } from './sync-google-drive-account-device-credential-binding-transport.ts'
 import {
   discoverGoogleDriveAccountCheckpointV2Candidates,
   downloadGoogleDriveAccountCheckpointV2Candidate
@@ -44,6 +47,21 @@ export type GoogleDriveAccountWorkspaceBootstrapResult =
   | { status: 'restored'; snapshotId: string; sourceLastSequence: number; imported: {
       businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number
     } }
+
+export function assertLegacyAccountSnapshotRegistryCompatibility(
+  registrations: readonly { deviceId: string; registrationGeneration: number }[],
+  snapshotSourceDeviceId: string
+): void {
+  if (registrations.length === 0) return
+  if (registrations.length !== 1 ||
+      registrations[0].deviceId !== snapshotSourceDeviceId ||
+      registrations[0].registrationGeneration !== 1) {
+    throw new Error(
+      'The legacy cloud snapshot does not cover the complete multi-computer account history. ' +
+      'Automatic restore is paused until a compatible v2 checkpoint is available.'
+    )
+  }
+}
 
 export function assertAccountCheckpointRegistryCompatibility(
   checkpointRegistryDigests: readonly string[],
@@ -234,6 +252,32 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         snapshot.sourceDeviceId, snapshot.sourceLastSequence)
       return { status: 'published', snapshotId: snapshot.snapshotId, sourceLastSequence: snapshot.sourceLastSequence }
     }
+
+    // A v1 snapshot contains only one origin cursor. It is safe for a fresh
+    // receiver only when the cloud has no registry history, or when its fully
+    // verified registry contains exactly that one source computer. Never restore
+    // it as though it covered changes from multiple registered computers.
+    const [registrationReferences, registryEvents, credentialBindings] = await Promise.all([
+      listGoogleDriveAccountDeviceRegistrations({ accessToken, workspaceId: input.workspaceId, fetcher }),
+      listGoogleDriveAccountDeviceRegistryEvents({ accessToken, workspaceId: input.workspaceId, fetcher }),
+      listGoogleDriveAccountDeviceCredentialBindings({ accessToken, workspaceId: input.workspaceId, fetcher })
+    ])
+    if (registrationReferences.length === 0) {
+      if (registryEvents.length > 0 || credentialBindings.length > 0) {
+        throw new Error('Cloud account registry history is incomplete. Legacy snapshot restore is paused for recovery.')
+      }
+    } else {
+      const registry = await reconcileGoogleDriveAccountDeviceRegistry({
+        db: input.db,
+        accessToken,
+        workspaceId: input.workspaceId,
+        fetcher,
+        requireLocalDevice: false,
+        persist: false
+      })
+      assertLegacyAccountSnapshotRegistryCompatibility(registry.registrations, snapshot.sourceDeviceId)
+    }
+
     const imported = importSyncBootstrapSnapshot(input.db, snapshot, undefined, {
       workspaceId: input.workspaceId,
       driveFileId: existing.fileId,
