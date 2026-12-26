@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { publishGoogleDriveAccountDeviceAcknowledgement } from '../src/main/database/sync-google-drive-account-acknowledgement-transport.ts'
+import { downloadGoogleDriveAccountDeviceAcknowledgement, listGoogleDriveAccountDeviceAcknowledgements, publishGoogleDriveAccountDeviceAcknowledgement } from '../src/main/database/sync-google-drive-account-acknowledgement-transport.ts'
 import type { GoogleDriveAccountDeviceAcknowledgement } from '../src/main/database/sync-google-drive-account-acknowledgement.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
@@ -88,4 +88,47 @@ test('rejects a downloaded acknowledgement with a modified sequence', async () =
       return response({ files: [metadata()] })
     }
   }), /identity or integrity check/)
+})
+
+test('lists acknowledgement references from the account workspace', async () => {
+  const result = await listGoogleDriveAccountDeviceAcknowledgements({
+    accessToken: token,
+    workspaceId: item.workspaceId,
+    fetcher: async input => {
+      const url = new URL(String(input))
+      assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
+      assert.match(url.searchParams.get('q') ?? '', /recordType.*acknowledgement/)
+      return response({ files: [metadata()] })
+    }
+  })
+  assert.deepEqual(result, [{
+    fileId, workspaceId: item.workspaceId,
+    acknowledgingDeviceId: item.acknowledgingDeviceId,
+    originDeviceId: item.originDeviceId,
+    highestContiguousSequence: 8, digest
+  }])
+})
+
+test('downloads and verifies a listed acknowledgement body', async () => {
+  const result = await downloadGoogleDriveAccountDeviceAcknowledgement({
+    accessToken: token,
+    reference: {
+      fileId, workspaceId: item.workspaceId,
+      acknowledgingDeviceId: item.acknowledgingDeviceId,
+      originDeviceId: item.originDeviceId,
+      highestContiguousSequence: 8, digest
+    },
+    fetcher: async input => {
+      assert.equal(new URL(String(input)).searchParams.get('alt'), 'media')
+      return response(item)
+    }
+  })
+  assert.deepEqual(result, item)
+})
+
+test('rejects duplicate acknowledgement references for one device sequence', async () => {
+  await assert.rejects(listGoogleDriveAccountDeviceAcknowledgements({
+    accessToken: token, workspaceId: item.workspaceId,
+    fetcher: async () => response({ files: [metadata(), { ...metadata(), id: 'drive_ack_file_987654321' }] })
+  }), /duplicate acknowledgement records/)
 })
