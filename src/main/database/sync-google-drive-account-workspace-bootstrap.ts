@@ -103,6 +103,12 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const compatibleReferences = checkpointReferences.filter(
       reference => reference.registryDigest === registry.registryDigest
     )
+    if (compatibleReferences.length === 0) {
+      throw new Error(
+        'Cloud checkpoints exist, but none match the complete verified device registry. ' +
+        'Automatic restore is paused; the app will not fall back to an older single-computer snapshot.'
+      )
+    }
     if (compatibleReferences.length > 0) {
       const candidates: AccountCloudCheckpointSelectionCandidate[] = []
       for (const reference of compatibleReferences) {
