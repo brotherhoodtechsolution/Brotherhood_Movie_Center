@@ -4,7 +4,7 @@ import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUserna
 import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
-import { discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
+import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive-token-provider'
 import { publishNextGoogleDriveCloudChange } from './database/sync-google-drive-cloud-outbox'
@@ -127,7 +127,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
       accessToken: authorization.tokens.accessToken
     })
-    const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken!)
+    const savedWorkspace = db.prepare(`
+      SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'
+    `).get() as { setting_value: string } | undefined
+    assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
+    if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
+      throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
+    }
+    const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
     try {
       const save = db.transaction(() => {
         for (const [key, value] of [
