@@ -6,6 +6,7 @@ import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-accou
 import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-drive-account-acknowledgement.ts'
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 
 export interface GoogleDriveAccountSyncResult {
   mode: 'automatic'
@@ -14,6 +15,7 @@ export interface GoogleDriveAccountSyncResult {
   conflictCount: number
   waitingForSequence: number
   acknowledgementCount: number
+  verifiedAcknowledgementCount: number
 }
 
 type SyncDependencies = {
@@ -22,6 +24,7 @@ type SyncDependencies = {
   receiveChanges?: typeof receiveGoogleDriveAccountCloudChanges
   buildAcknowledgements?: typeof buildGoogleDriveAccountDeviceAcknowledgements
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
+  verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
@@ -153,13 +156,22 @@ export function runGoogleDriveAccountSync(input: {
         })
         acknowledgementCount += 1
       }
+      const verifiedAcknowledgements = registeredDeviceIds
+        ? await (input.dependencies?.verifyAcknowledgements ?? verifyGoogleDriveAccountAcknowledgements)({
+            db: input.db,
+            accessToken,
+            workspaceId: input.workspaceId,
+            registeredDeviceIds
+          })
+        : []
       const result: GoogleDriveAccountSyncResult = {
         mode: 'automatic',
         publishedCount,
         receivedCount: received.applied,
         conflictCount: received.conflicts,
         waitingForSequence: received.waitingForSequence,
-        acknowledgementCount
+        acknowledgementCount,
+        verifiedAcknowledgementCount: verifiedAcknowledgements.length
       }
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0
       saveSyncStatus(input.db, {
