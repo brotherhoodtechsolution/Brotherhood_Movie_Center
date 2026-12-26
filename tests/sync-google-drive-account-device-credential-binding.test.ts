@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   generateKeyPairSync,
-  sign as cryptoSign
+  sign as cryptoSign,
+  type KeyObject
 } from 'node:crypto'
 import type { GoogleDriveAccountDeviceRegistration } from '../src/main/database/sync-google-drive-account-device-registration.ts'
 import {
+  type GoogleDriveAccountDeviceCredentialBinding,
   buildGoogleDriveAccountDeviceCredentialBindingBody,
   createGoogleDriveAccountDeviceCredentialBinding,
   verifyGoogleDriveAccountDeviceCredentialBinding
@@ -22,7 +24,7 @@ const registration: GoogleDriveAccountDeviceRegistration = {
 }
 const CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 
-function makeKeyPair() {
+function makeKeyPair(): { privateKey: KeyObject; publicKeyDerBase64: string } {
   const pair = generateKeyPairSync('ed25519')
   return {
     privateKey: pair.privateKey,
@@ -34,7 +36,7 @@ async function createBinding(
   source = registration,
   keys = makeKeyPair(),
   createdAt = '2026-12-26T12:05:00.000Z'
-) {
+): Promise<{ binding: GoogleDriveAccountDeviceCredentialBinding; keys: ReturnType<typeof makeKeyPair> }> {
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
     registration: source,
     publicKeyDerBase64: keys.publicKeyDerBase64,
