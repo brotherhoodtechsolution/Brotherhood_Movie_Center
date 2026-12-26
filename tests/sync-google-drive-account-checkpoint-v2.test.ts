@@ -44,6 +44,18 @@ test('captures independent per-origin baselines in one checkpoint', () => {
   } finally { db.close() }
 })
 
+test('uses the digest from the fully verified cloud registry including signed credentials', () => {
+  const db = fixture()
+  const verifiedDigest = 'd'.repeat(64)
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db, workspaceId, verifiedRegistryDigest: verifiedDigest
+    })
+    assert.equal(checkpoint.registryDigest, verifiedDigest)
+    assertValidAccountCloudCheckpointV2(checkpoint)
+  } finally { db.close() }
+})
+
 test('rejects an origin cursor that disagrees with its sync state', () => {
   const db = fixture()
   try {
