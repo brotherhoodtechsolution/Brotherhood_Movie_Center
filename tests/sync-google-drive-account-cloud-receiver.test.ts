@@ -669,6 +669,7 @@ test('drains a staged backlog in bounded batches without advancing the feed curs
       db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher, applyChange
     })
     assert.equal(first.applied, 10_000)
+    assert.equal(first.pendingCount, 1)
     assert.equal(readFeedToken(db), 'backlog-start-token')
     assert.equal(
       (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
@@ -680,6 +681,7 @@ test('drains a staged backlog in bounded batches without advancing the feed curs
       db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher, applyChange
     })
     assert.equal(second.applied, 1)
+    assert.equal(second.pendingCount, 0)
     assert.equal(readFeedToken(db), 'backlog-advanced-token')
     assert.equal(
       (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?')
