@@ -24,6 +24,18 @@ let inactivityTimer: ReturnType<typeof setTimeout> | null = null
 const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
 const loginAttemptLimiter = new LoginAttemptLimiter()
 
+function saveGoogleDriveSyncStatus(values: Record<string, string>): void {
+  const db = getDatabase()
+  const save = db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+  `)
+  const transaction = db.transaction(() => {
+    for (const [key, value] of Object.entries(values)) save.run(key, value)
+  })
+  transaction()
+}
+
 
 
 function getAutoLockSettings(): { enabled: boolean; minutes: number } {
@@ -202,34 +214,56 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       throw new Error('Automatic Google account setup is not complete on this computer. Reconnect the Google account to finish safely.')
     }
 
-    const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
-    let publishedCount = 0
-    for (let index = 0; index < 20; index += 1) {
-      const publication = await publishNextGoogleDriveCloudChange({
+    saveGoogleDriveSyncStatus({
+      google_drive_auto_sync_state: 'syncing',
+      google_drive_auto_last_error: ''
+    })
+    try {
+      const accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
+      let publishedCount = 0
+      for (let index = 0; index < 20; index += 1) {
+        const publication = await publishNextGoogleDriveCloudChange({
+          db, accessToken, workspaceId
+        })
+        if (publication.status === 'idle') break
+        publishedCount += 1
+      }
+      const received = await receiveGoogleDriveAccountCloudChanges({
         db, accessToken, workspaceId
       })
-      if (publication.status === 'idle') break
-      publishedCount += 1
+      const summary = {
+        mode: 'automatic' as const,
+        publishedCount,
+        receivedCount: received.applied,
+        conflictCount: received.conflicts,
+        waitingForSequence: received.waitingForSequence
+      }
+      saveGoogleDriveSyncStatus({
+        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0 ? 'attention' : 'idle',
+        google_drive_auto_last_success_at: new Date().toISOString(),
+        google_drive_auto_last_error: '',
+        google_drive_auto_last_published_count: String(publishedCount),
+        google_drive_auto_last_received_count: String(received.applied),
+        google_drive_auto_last_conflict_count: String(received.conflicts),
+        google_drive_auto_last_waiting_count: String(received.waitingForSequence)
+      })
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
+        .run(actor.id, JSON.stringify(summary))
+      return summary
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization error.'
+      saveGoogleDriveSyncStatus({
+        google_drive_auto_sync_state: 'error',
+        google_drive_auto_last_error: message.slice(0, 500)
+      })
+      throw error
     }
-    const received = await receiveGoogleDriveAccountCloudChanges({
-      db, accessToken, workspaceId
-    })
-    const summary = {
-      mode: 'automatic' as const,
-      publishedCount,
-      receivedCount: received.applied,
-      conflictCount: received.conflicts,
-      waitingForSequence: received.waitingForSequence
-    }
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
-      .run(actor.id, JSON.stringify(summary))
-    return summary
   })
 
   registerSecureIpcHandler('sync-google-drive:disconnect', () => {
     const actor = requireRole('admin')
     const remove = db.transaction(() => {
-      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready')").run()
+      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready', 'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error', 'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count', 'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count')").run()
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'disconnect', 'google-drive-sync', 'Administrator disconnected Google Drive sync')").run(actor.id)
     })
     remove()
