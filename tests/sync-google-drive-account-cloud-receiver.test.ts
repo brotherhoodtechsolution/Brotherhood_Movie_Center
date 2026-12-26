@@ -345,7 +345,139 @@ test('rejects a restored cursor whose device identity is no longer an account cl
     await assert.rejects(receiveGoogleDriveAccountCloudChanges({
       db, accessToken: token, workspaceId,
       registeredDeviceIds: new Set([remoteId]),
-      fetcher: async () => driveResponse({ files: [ref(remoteId, 1)] })
+      fetcher: async (input) => new URL(String(input)).pathname.endsWith('/changes/startPageToken')
+        ? driveResponse({ startPageToken: 'initial-feed-token' })
+        : driveResponse({ files: [ref(remoteId, 1)] })
     }), /missing its cloud-device identity/)
+  } finally { db.close() }
+})
+
+
+function saveFeedToken(db: Database.Database, value: string): void {
+  db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+    .run('google_drive_auto_changes_page_token_' + workspaceId, value)
+}
+
+function readFeedToken(db: Database.Database): string | undefined {
+  return (db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?')
+    .get('google_drive_auto_changes_page_token_' + workspaceId) as { setting_value: string } | undefined)?.setting_value
+}
+
+test('uses the durable Drive change feed and applies out-of-order changes across pages before advancing its cursor', async () => {
+  const db = dbFixture()
+  const changes = [validCloudChange(2), validCloudChange(1)]
+  const references = changes.map(cloudReference)
+  const applied: number[] = []
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    saveFeedToken(db, 'saved-feed-token')
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes')) {
+          if (url.searchParams.get('pageToken') === 'saved-feed-token') {
+            return driveResponse({ changes: [{ fileId: references[0].fileId, removed: false, file: references[0] }], nextPageToken: 'feed-page-two' })
+          }
+          assert.equal(url.searchParams.get('pageToken'), 'feed-page-two')
+          return driveResponse({ changes: [{ fileId: references[1].fileId, removed: false, file: references[1] }], newStartPageToken: 'advanced-feed-token' })
+        }
+        assert.notEqual(url.pathname, '/drive/v3/files', 'incremental sync must not rescan the full journal')
+        const id = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.fileId === id)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        applied.push(change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, remoteId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.deepEqual(applied, [1, 2])
+    assert.equal(result.discovered, 2)
+    assert.equal(result.applied, 2)
+    assert.equal(readFeedToken(db), 'advanced-feed-token')
+  } finally { db.close() }
+})
+
+test('does not advance the Drive feed cursor when a page contains a sequence gap', async () => {
+  const db = dbFixture()
+  const change = validCloudChange(2)
+  const reference = cloudReference(change)
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    saveFeedToken(db, 'must-not-advance')
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes')) return driveResponse({
+          changes: [{ fileId: reference.fileId, removed: false, file: reference }],
+          newStartPageToken: 'unsafe-advanced-token'
+        })
+        return driveResponse(change)
+      },
+      applyChange: () => { throw new Error('A sequence gap must not be applied.') }
+    })
+    assert.equal(result.waitingForSequence, 1)
+    assert.equal(readFeedToken(db), 'must-not-advance')
+  } finally { db.close() }
+})
+
+test('keeps the old Drive feed cursor when downloading a page change fails', async () => {
+  const db = dbFixture()
+  const change = validCloudChange(1)
+  const reference = cloudReference(change)
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    saveFeedToken(db, 'retry-from-here')
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes')) return driveResponse({
+          changes: [{ fileId: reference.fileId, removed: false, file: reference }],
+          newStartPageToken: 'must-not-be-saved'
+        })
+        throw new Error('simulated interrupted download')
+      }
+    }), /simulated interrupted download/)
+    assert.equal(readFeedToken(db), 'retry-from-here')
+  } finally { db.close() }
+})
+
+test('recovers an expired Drive feed token with a fresh full journal reconciliation', async () => {
+  const db = dbFixture()
+  let changeFeedCalls = 0
+  try {
+    saveFeedToken(db, 'expired-feed-token')
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes')) {
+          changeFeedCalls += 1
+          return new Response('expired', { status: 410 })
+        }
+        if (url.pathname.endsWith('/changes/startPageToken')) {
+          return driveResponse({ startPageToken: 'fresh-start-token' })
+        }
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: [] })
+        throw new Error('Unexpected request during expired-token recovery.')
+      }
+    })
+    assert.equal(result.discovered, 0)
+    assert.equal(changeFeedCalls, 1)
+    assert.equal(readFeedToken(db), 'fresh-start-token')
   } finally { db.close() }
 })
