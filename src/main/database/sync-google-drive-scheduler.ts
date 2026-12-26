@@ -6,6 +6,18 @@ import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-accou
 
 const DEFAULT_INTERVAL_MS = 60_000
 
+function saveSyncStatus(db: Database.Database, values: Record<string, string>): void {
+  const save = db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value)
+    VALUES (?, ?)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+  `)
+  const transaction = db.transaction(() => {
+    for (const [key, value] of Object.entries(values)) save.run(key, value)
+  })
+  transaction()
+}
+
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
     SELECT
@@ -67,21 +79,42 @@ export function createGoogleDriveSyncScheduler(input: {
       const automaticReady = automaticSettings.get('google_drive_auto_sync_ready') === 'true'
       if (automaticToken && (!automaticWorkspaceId || !automaticReady)) return
       if (automaticToken && automaticWorkspaceId && automaticReady) {
+        saveSyncStatus(input.db, {
+          google_drive_auto_sync_state: 'syncing',
+          google_drive_auto_last_error: ''
+        })
         try {
           const accessToken = await (input.getAutomaticAccessToken ?? getGoogleDriveAutomaticAccessToken)(
             input.db, input.safeStorage, platform
           )
+          let publishedCount = 0
           // Publish in sequence order. A bounded batch keeps one poll cycle responsive.
           for (let index = 0; index < 20; index += 1) {
             const published = await (input.publishCloudChange ?? publishNextGoogleDriveCloudChange)({
               db: input.db, accessToken, workspaceId: automaticWorkspaceId
             })
             if (published.status === 'idle') break
+            publishedCount += 1
           }
-          await (input.receiveCloudChanges ?? receiveGoogleDriveAccountCloudChanges)({
+          const received = await (input.receiveCloudChanges ?? receiveGoogleDriveAccountCloudChanges)({
             db: input.db, accessToken, workspaceId: automaticWorkspaceId
           })
+          const state = received.conflicts > 0 || received.waitingForSequence > 0 ? 'attention' : 'idle'
+          saveSyncStatus(input.db, {
+            google_drive_auto_sync_state: state,
+            google_drive_auto_last_success_at: new Date().toISOString(),
+            google_drive_auto_last_error: '',
+            google_drive_auto_last_published_count: String(publishedCount),
+            google_drive_auto_last_received_count: String(received.applied),
+            google_drive_auto_last_conflict_count: String(received.conflicts),
+            google_drive_auto_last_waiting_count: String(received.waitingForSequence)
+          })
         } catch (error) {
+          const message = error instanceof Error ? error.message : 'Unknown Google Drive synchronization error.'
+          saveSyncStatus(input.db, {
+            google_drive_auto_sync_state: 'error',
+            google_drive_auto_last_error: message.slice(0, 500)
+          })
           input.onError?.(error)
         }
         return
