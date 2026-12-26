@@ -139,17 +139,27 @@ async function listWorkspaces(accessToken: string, fetcher: typeof fetch): Promi
  */
 export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
   accessToken: string
+  expectedWorkspaceId?: string
   fetcher?: typeof fetch
 }): Promise<GoogleDriveAutomaticWorkspace> {
   assertToken(input.accessToken)
+  if (input.expectedWorkspaceId !== undefined && !UUID_PATTERN.test(input.expectedWorkspaceId)) {
+    throw new Error('The saved Google Drive workspace identity is invalid.')
+  }
   const fetcher = input.fetcher ?? fetch
   const existing = await listWorkspaces(input.accessToken, fetcher)
   if (existing.length > 1) {
     throw new Error('More than one Brotherhood Movie Center cloud workspace exists in this Google account. Automatic sync is paused to protect your data.')
   }
   if (existing.length === 1) {
+    if (input.expectedWorkspaceId && existing[0].workspaceId !== input.expectedWorkspaceId) {
+      assertGoogleDriveAutomaticWorkspaceMatchesSaved(input.expectedWorkspaceId, existing[0].workspaceId)
+    }
     await verifyWorkspaceManifest(existing[0], input.accessToken, fetcher)
     return existing[0]
+  }
+  if (input.expectedWorkspaceId) {
+    throw new Error('The saved Google Drive workspace was not found in this account. The app will not create a replacement workspace or risk separating your business data.')
   }
 
   const workspaceId = randomUUID()
