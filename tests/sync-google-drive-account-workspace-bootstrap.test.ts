@@ -5,6 +5,7 @@ import { initializeDatabase } from '../src/main/database/schema.ts'
 import { runMigrations } from '../src/main/database/migrations/index.ts'
 import {
   assertAccountCheckpointRegistryCompatibility,
+  assertLegacyAccountSnapshotRegistryCompatibility,
   hasGoogleDriveBootstrapBusinessHistory
 } from '../src/main/database/sync-google-drive-account-workspace-bootstrap.ts'
 
@@ -46,4 +47,29 @@ test('allows checkpoint selection when at least one candidate matches the verifi
 
 test('allows legacy bootstrap only when no v2 checkpoints exist', () => {
   assert.doesNotThrow(() => assertAccountCheckpointRegistryCompatibility([], 'b'.repeat(64)))
+})
+
+test('allows legacy restore for a single registered source computer only', () => {
+  assert.doesNotThrow(() => assertLegacyAccountSnapshotRegistryCompatibility([
+    { deviceId: '11111111-1111-4111-8111-111111111111', registrationGeneration: 1 }
+  ], '11111111-1111-4111-8111-111111111111'))
+})
+
+test('blocks legacy restore when the account registry contains multiple computers', () => {
+  assert.throws(() => assertLegacyAccountSnapshotRegistryCompatibility([
+    { deviceId: '11111111-1111-4111-8111-111111111111', registrationGeneration: 1 },
+    { deviceId: '22222222-2222-4222-8222-222222222222', registrationGeneration: 1 }
+  ], '11111111-1111-4111-8111-111111111111'), /does not cover the complete multi-computer account history/)
+})
+
+test('blocks legacy restore when its source is not the registered computer', () => {
+  assert.throws(() => assertLegacyAccountSnapshotRegistryCompatibility([
+    { deviceId: '11111111-1111-4111-8111-111111111111', registrationGeneration: 1 }
+  ], '22222222-2222-4222-8222-222222222222'), /does not cover the complete multi-computer account history/)
+})
+
+test('blocks legacy restore for a later registration generation', () => {
+  assert.throws(() => assertLegacyAccountSnapshotRegistryCompatibility([
+    { deviceId: '11111111-1111-4111-8111-111111111111', registrationGeneration: 2 }
+  ], '11111111-1111-4111-8111-111111111111'), /does not cover the complete multi-computer account history/)
 })
