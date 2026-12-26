@@ -334,3 +334,56 @@ test('provides a read-only verified registry view before a new computer register
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_cursors').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
+
+test('rejects a registered computer whose signed credential is missing', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: { ...deps, listCredentialBindings: async () => [] }
+    }), /has not published its signed device credential/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
+test('rejects duplicate signed credentials for one registration', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  try {
+    const references = await deps.listCredentialBindings({
+      accessToken: 'access-token', workspaceId
+    })
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: {
+        ...deps,
+        listCredentialBindings: async () => [...references, ...references]
+      }
+    }), /Multiple signed credentials exist/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
+test('rejects a tampered signature even if the credential downloader returns it', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  try {
+    const references = await deps.listCredentialBindings({
+      accessToken: 'access-token', workspaceId
+    })
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: {
+        ...deps,
+        downloadCredentialBinding: async input => {
+          const binding = await deps.downloadCredentialBinding(input)
+          return { ...binding, signatureBase64Url: (binding.signatureBase64Url[0] === 'A' ? 'B' : 'A') + binding.signatureBase64Url.slice(1) }
+        }
+      }
+    }), /does not match its exact account registration/)
+    assert.equal(references.length, 1)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
