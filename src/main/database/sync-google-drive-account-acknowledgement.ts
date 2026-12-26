@@ -37,7 +37,7 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
 
   const acknowledgingDeviceId = readLocalDeviceId(input.db)
   const rows = input.db.prepare(`
-    SELECT cursor.origin_device_id, cursor.last_applied_sequence,
+    SELECT cursor.origin_device_id, cursor.last_applied_sequence, cursor.updated_at,
            state.last_server_sequence, state.sync_status, device.status
     FROM sync_cloud_receive_cursors AS cursor
     INNER JOIN sync_state AS state
@@ -49,6 +49,7 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
   `).all(input.workspaceId) as Array<{
     origin_device_id: string
     last_applied_sequence: number
+    updated_at: string
     last_server_sequence: number
     sync_status: string
     status: string
@@ -76,7 +77,7 @@ export function buildGoogleDriveAccountDeviceAcknowledgements(input: {
       acknowledgingDeviceId,
       originDeviceId: row.origin_device_id,
       highestContiguousSequence: row.last_applied_sequence,
-      createdAt
+      createdAt: input.createdAt ?? new Date(row.updated_at.replace(' ', 'T') + (/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(row.updated_at) ? '' : 'Z')).toISOString()
     })
   }
   return acknowledgements
