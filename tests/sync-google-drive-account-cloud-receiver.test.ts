@@ -549,3 +549,73 @@ test('retries safely after an interruption that occurs after a durable partial r
     assert.equal(readFeedToken(db), 'must-only-advance-after-full-receive')
   } finally { db.close() }
 })
+
+
+test('persists each Drive feed page before requesting the next page and resumes after interruption', async () => {
+  const db = dbFixture()
+  const change = validCloudChange(1)
+  const reference = cloudReference(change)
+  let interruptSecondPage = true
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+    saveFeedToken(db, 'durable-start-token')
+
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/changes')) {
+        if (url.searchParams.get('pageToken') === 'durable-start-token') {
+          return driveResponse({
+            changes: [{ fileId: reference.id, removed: false, file: reference }],
+            nextPageToken: 'durable-page-two'
+          })
+        }
+        assert.equal(url.searchParams.get('pageToken'), 'durable-page-two')
+        if (interruptSecondPage) {
+          interruptSecondPage = false
+          throw new Error('simulated disconnect while collecting feed pages')
+        }
+        return driveResponse({ changes: [], newStartPageToken: 'durable-advanced-token' })
+      }
+      if (url.pathname.endsWith('/files/' + reference.id)) return driveResponse(change)
+      throw new Error('Unexpected request while testing durable feed staging.')
+    }
+
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher
+    }), /simulated disconnect while collecting feed pages/)
+
+    assert.equal(
+      (db.prepare('SELECT next_page_token FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?')
+        .get(workspaceId) as { next_page_token: string }).next_page_token,
+      'durable-page-two'
+    )
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
+        .get(workspaceId) as { count: number }).count,
+      1
+    )
+    assert.equal(readFeedToken(db), 'durable-start-token')
+
+    const recovered = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId, registeredDeviceIds: new Set([remoteId]), fetcher,
+      applyChange: (incoming) => {
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(incoming.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(incoming.deviceSequence, remoteId)
+        return { status: 'applied', changeId: incoming.changeId, lastSequence: incoming.deviceSequence }
+      }
+    })
+    assert.equal(recovered.applied, 1)
+    assert.equal(readFeedToken(db), 'durable-advanced-token')
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?')
+        .get(workspaceId) as { count: number }).count,
+      0
+    )
+  } finally {
+    db.close()
+  }
+})
