@@ -6,7 +6,9 @@ import {
 } from './sync-incoming.ts'
 import {
   downloadGoogleDriveCloudChange,
+  getGoogleDriveCloudChangesStartPageToken,
   listGoogleDriveCloudChanges,
+  listGoogleDriveCloudChangesPage,
   type GoogleDriveCloudChangeReference
 } from './sync-google-drive-cloud-journal.ts'
 
@@ -119,13 +121,14 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
   const localId = localDeviceId(input.db)
   const fetcher = input.fetcher ?? fetch
   const references = new Map<string, GoogleDriveCloudChangeReference>()
-  let pageToken: string | undefined
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await listGoogleDriveCloudChanges({
-      accessToken: input.accessToken, workspaceId: input.workspaceId,
-      ...(pageToken ? { pageToken } : {}), fetcher
-    })
-    for (const ref of result.changes) {
+  const feedSettingKey = 'google_drive_auto_changes_page_token_' + input.workspaceId
+  const savedFeedToken = input.db.prepare(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?'
+  ).get(feedSettingKey) as { setting_value: string } | undefined
+  let feedTokenToCommit: string | undefined
+
+  const addReferences = (items: GoogleDriveCloudChangeReference[]) => {
+    for (const ref of items) {
       const key = ref.originDeviceId + ':' + ref.deviceSequence
       const prior = references.get(key)
       if (prior && (prior.fileId !== ref.fileId || prior.digest !== ref.digest || prior.changeId !== ref.changeId)) {
@@ -134,9 +137,61 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
       references.set(key, ref)
       if (references.size > MAX_RECORDS) throw new Error('Cloud journal backlog exceeds the safe processing limit. Sync is paused.')
     }
-    pageToken = result.nextPageToken
-    if (!pageToken) break
-    if (page === MAX_PAGES - 1) throw new Error('Cloud journal listing exceeds the safe pagination limit. Sync is paused.')
+  }
+
+  if (savedFeedToken?.setting_value) {
+    // Reuse the durable Drive change-feed cursor. Gather the complete bounded
+    // feed window before applying it so out-of-order uploads spanning pages can
+    // still be sorted and checked as one contiguous per-origin sequence.
+    let pageToken: string | undefined = savedFeedToken.setting_value
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      let pageResult
+      try {
+        pageResult = await listGoogleDriveCloudChangesPage({
+          accessToken: input.accessToken, workspaceId: input.workspaceId,
+          pageToken, fetcher
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!/change-feed token expired/i.test(message)) throw error
+        // An expired token cannot be advanced safely. Discard only this local
+        // cursor; the next pass captures a fresh boundary and fully reconciles
+        // the append-only journal before saving it.
+        input.db.prepare('DELETE FROM app_settings WHERE setting_key = ?').run(feedSettingKey)
+        return receiveGoogleDriveAccountCloudChanges(input)
+      }
+      addReferences(pageResult.changes)
+      if (pageResult.nextPageToken) {
+        pageToken = pageResult.nextPageToken
+        if (page === MAX_PAGES - 1) throw new Error('Google Drive change feed exceeds the safe pagination limit. Sync is paused.')
+        continue
+      }
+      if (!pageResult.newStartPageToken) {
+        throw new Error('Google Drive did not return a final change-feed token. The local cursor was not advanced.')
+      }
+      feedTokenToCommit = pageResult.newStartPageToken
+      break
+    }
+    if (!feedTokenToCommit) throw new Error('Google Drive change feed did not complete. The local cursor was not advanced.')
+  } else {
+    // First use: capture the feed boundary before scanning the entire journal.
+    // Changes published during the scan will be replayed after this boundary;
+    // duplicate application is harmless because origin cursors are durable.
+    const initialFeedToken = await getGoogleDriveCloudChangesStartPageToken({
+      accessToken: input.accessToken, fetcher
+    })
+    let pageToken: string | undefined
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const pageResult = await listGoogleDriveCloudChanges({
+        accessToken: input.accessToken, workspaceId,
+        ...(pageToken ? { pageToken } : {}), fetcher
+      })
+      addReferences(pageResult.changes)
+      pageToken = pageResult.nextPageToken
+      if (!pageToken) break
+      if (page === MAX_PAGES - 1) throw new Error('Cloud journal listing exceeds the safe pagination limit. Sync is paused.')
+    }
+    feedTokenToCommit = initialFeedToken
   }
 
   const result: GoogleDriveCloudReceiveResult = {
@@ -212,6 +267,13 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
         throw new Error('Cloud change application did not advance its durable receive cursor.')
       }
     }
+  }
+  if (result.conflicts === 0 && result.waitingForSequence === 0 && feedTokenToCommit) {
+    input.db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value)
+      VALUES (?, ?)
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+    `).run(feedSettingKey, feedTokenToCommit)
   }
   return result
 }
