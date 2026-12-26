@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { runGoogleDriveAccountSync } from '../src/main/database/sync-google-drive-account-sync.ts'
+import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
 const localId = '11111111-1111-4111-8111-111111111111'
@@ -70,6 +71,43 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
     assert.equal(saved.get('google_drive_auto_sync_state'), 'idle')
     assert.ok(saved.get('google_drive_auto_last_success_at'))
     assert.equal(saved.get('google_drive_auto_last_received_count'), '2')
+  } finally {
+    db.close()
+  }
+})
+
+test('scheduler shutdown waits for a manual cloud sync cycle before database close', async () => {
+  const db = fixture()
+  const tokenGate = deferred<string>()
+  const scheduler = createGoogleDriveSyncScheduler({
+    db,
+    safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+    getAutomaticAccessToken: async () => tokenGate.promise,
+    publishCloudChange: async () => ({ status: 'idle' }),
+    receiveCloudChanges: async () => ({
+      discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+    })
+  })
+  let stopped = false
+  try {
+    const manualCycle = runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => tokenGate.promise,
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    })
+    const stopping = scheduler.stop().then(() => { stopped = true })
+    await Promise.resolve()
+    assert.equal(stopped, false)
+    tokenGate.resolve('access-token')
+    await Promise.all([manualCycle, stopping])
+    assert.equal(stopped, true)
   } finally {
     db.close()
   }
