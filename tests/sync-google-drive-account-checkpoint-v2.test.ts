@@ -73,7 +73,7 @@ test('rejects pending incoming changes and unresolved conflicts', () => {
   try {
     db.prepare("INSERT INTO sync_inbox(change_id, origin_device_id, device_sequence, protocol_version, apply_status) VALUES ('change-1', ?, 5, 1, 'received')").run(remoteId)
     assert.throws(() => createAccountCloudCheckpointV2({ db, workspaceId }), /unapplied incoming/)
-    db.prepare("DELETE FROM sync_inbox")
+    db.prepare("DELETE FROM sync_inbox").run()
     db.prepare("INSERT INTO sync_conflict_records(id, origin_device_id, change_id, entity_type, entity_sync_id, operation, local_version, incoming_version, local_payload, incoming_payload, reason, resolution_status) VALUES ('conflict-1', ?, 'change-2', 'transaction', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'UPDATE', 1, 2, '{}', '{}', 'version_mismatch', 'pending')").run(remoteId)
     assert.throws(() => createAccountCloudCheckpointV2({ db, workspaceId }), /unresolved synchronization conflict/)
   } finally { db.close() }
