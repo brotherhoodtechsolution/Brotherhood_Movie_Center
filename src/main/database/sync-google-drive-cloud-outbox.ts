@@ -18,6 +18,7 @@ interface LocalQueueRow {
   created_at: string
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const ENTITY_SYNC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CHANGE_ID = /^[a-f0-9]{32}$/i
 const ENTITY_TYPES = new Set(['business_day', 'transaction', 'expense', 'bill_payment', 'business_profile'])
 
@@ -41,7 +42,7 @@ export function mapLocalQueueRowToCloudChange(
       !CHANGE_ID.test(row.id) || row.origin_device_id !== expectedDeviceId ||
       !Number.isSafeInteger(row.device_sequence) || row.device_sequence < 1 ||
       row.protocol_version !== 1 || !ENTITY_TYPES.has(row.entity_type) ||
-      !UUID.test(row.entity_sync_id) ||
+      !ENTITY_SYNC_ID.test(row.entity_sync_id) ||
       !['INSERT', 'UPDATE', 'DELETE'].includes(row.operation) ||
       !Number.isSafeInteger(row.entity_version) || row.entity_version < 1) {
     throw new Error('A local synchronization queue entry has invalid cloud publication metadata.')

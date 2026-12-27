@@ -57,6 +57,20 @@ test('retries an existing identical change idempotently after verifying its body
   assert.equal(calls, 2)
 })
 
+test('accepts canonical legacy entity IDs in the cloud protocol', async () => {
+  const legacyId = 'aaaaaaaa-bbbb-0000-0000-cccccccccccc'
+  let reachedDrive = false
+  await assert.rejects(publishGoogleDriveCloudChange({
+    accessToken: token,
+    change: { ...change, entitySyncId: legacyId },
+    fetcher: async () => {
+      reachedDrive = true
+      throw new Error('reached Drive after protocol validation')
+    }
+  }), /reached Drive after protocol validation/)
+  assert.equal(reachedDrive, true)
+})
+
 test('rejects invalid change sequence before any Drive request', async () => {
   let calls = 0
   await assert.rejects(publishGoogleDriveCloudChange({ accessToken: token, change: { ...change, deviceSequence: 0 },

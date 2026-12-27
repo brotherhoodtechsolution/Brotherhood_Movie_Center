@@ -27,6 +27,17 @@ test('maps a local journal row into the account cloud journal envelope', () => {
   assert.equal(result.payload.amountPaid, 25)
 })
 
+test('accepts canonical legacy entity IDs generated before RFC 4122 bits were set', () => {
+  const legacyId = 'aaaaaaaa-bbbb-0000-0000-cccccccccccc'
+  const legacyRow = {
+    ...row,
+    entity_sync_id: legacyId,
+    payload: JSON.stringify({ syncId: legacyId, version: 1 })
+  }
+  const result = mapLocalQueueRowToCloudChange(legacyRow, workspaceId, deviceId)
+  assert.equal(result.entitySyncId, legacyId)
+})
+
 test('rejects legacy unsequenced rows instead of silently publishing them', () => {
   assert.throws(() => mapLocalQueueRowToCloudChange({ ...row, device_sequence: 0 }, workspaceId, deviceId), /invalid cloud publication metadata/)
 })

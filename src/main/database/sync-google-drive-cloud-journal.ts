@@ -6,6 +6,7 @@ const PRODUCT = 'brotherhood-movie-center'
 const PREFIX = 'bmc-change-v1-'
 const MAX_BYTES = 512 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const ENTITY_SYNC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ID = /^[a-f0-9]{32}$/i
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,256}$/
 
@@ -52,7 +53,7 @@ function validateChange(value: unknown, workspaceId: string): GoogleDriveCloudCh
       typeof item.originDeviceId !== 'string' || !UUID.test(item.originDeviceId) ||
       !Number.isSafeInteger(item.deviceSequence) || Number(item.deviceSequence) < 1 ||
       typeof item.entityType !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(item.entityType) ||
-      typeof item.entitySyncId !== 'string' || !UUID.test(item.entitySyncId) ||
+      typeof item.entitySyncId !== 'string' || !ENTITY_SYNC_ID.test(item.entitySyncId) ||
       !['INSERT', 'UPDATE', 'DELETE'].includes(String(item.operation)) ||
       !Number.isSafeInteger(item.entityVersion) || Number(item.entityVersion) < 1 ||
       !item.payload || typeof item.payload !== 'object' || Array.isArray(item.payload) ||
