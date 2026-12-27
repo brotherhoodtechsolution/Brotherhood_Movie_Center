@@ -9,7 +9,7 @@ import { createGoogleDriveAccountOwnerRecord, assertGoogleDriveAccountOwnerMatch
 import { discoverGoogleDriveAccountOwner, publishGoogleDriveAccountOwner } from './database/sync-google-drive-account-owner-transport'
 import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive-token-provider'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace, type GoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
-import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
+import { initializeGoogleDriveAccountWorkspace, type GoogleDriveAdminRecoveryContext } from './database/sync-google-drive-account-workspace-bootstrap'
 import { completeGoogleDriveAccountSetup } from './database/sync-google-drive-account-setup'
 import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
@@ -207,6 +207,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const owner = await discoverGoogleDriveAccountOwner({
       accessToken, workspaceId: workspace.workspaceId
     })
+    let verifiedOwnerUsername: string | null = owner?.record.administratorUsername ?? null
     if (owner) {
       assertGoogleDriveAccountOwnerMatches({
         record: owner.record, workspaceId: workspace.workspaceId, googleSubject
@@ -253,6 +254,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         administratorUsername: actor.username, createdAt: new Date().toISOString()
       })
       await publishGoogleDriveAccountOwner({ accessToken, record: ownerRecord })
+      verifiedOwnerUsername = ownerRecord.administratorUsername
     }
     db.prepare(`
       DELETE FROM app_settings
@@ -324,7 +326,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       initializeWorkspace: () => initializeGoogleDriveAccountWorkspace({
         db,
         safeStorage: options.safeStorage,
-        workspaceId: workspace.workspaceId
+        workspaceId: workspace.workspaceId,
+        ...(verifiedOwnerUsername ? {
+          recovery: {
+            temporaryAdminId: actor.id,
+            temporaryAdminUsername: actor.username,
+            originalAdminUsername: verifiedOwnerUsername
+          } satisfies GoogleDriveAdminRecoveryContext
+        } : {})
       }),
       registerDevice: () => registerGoogleDriveAccountDevice({
         db,
@@ -433,7 +442,21 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('auth:get-status', () => {
     const result = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
     const session = refreshCurrentSession()
-    return { setupRequired: result.count === 0, session, locked: Boolean(session && sessionLocked) }
+    const recovery = db.prepare(`
+      SELECT setting_value AS value FROM app_settings
+      WHERE setting_key = 'google_drive_auto_admin_recovery_required'
+    `).get() as { value: string } | undefined
+    const recoveryUser = db.prepare(`
+      SELECT setting_value AS value FROM app_settings
+      WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'
+    `).get() as { value: string } | undefined
+    return {
+      setupRequired: result.count === 0,
+      session,
+      locked: Boolean(session && sessionLocked),
+      adminRecoveryRequired: recovery?.value === 'true',
+      adminRecoveryUsername: recovery?.value === 'true' ? recoveryUser?.value ?? null : null
+    }
   })
 
   registerSecureIpcHandler('auth:setup-admin', (_event, raw: unknown) => {
