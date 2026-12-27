@@ -179,7 +179,7 @@ test('does not acknowledge a retirement while the Drive journal scan is incomple
       workspaceId,
       storageDirectory: 'test-device-key-directory',
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishLocalCredentialBinding: async () => ({}) as never,
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => ({
@@ -246,7 +246,7 @@ test('a cycle with conflicts does not update the last successful sync timestamp'
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 1, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0
@@ -271,7 +271,7 @@ test('keeps background status synchronizing while staged incoming changes remain
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 10_000, applied: 10_000, conflicts: 0,
@@ -337,7 +337,7 @@ test('failed account sync records an error and permits a later retry', async () 
     safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
     workspaceId,
     dependencies: {
-      getAccessToken: async () => 'access-token',
+      getAccessToken: async () => 'valid-test-access-token-123456',
       publishChange: async () => ({ status: 'idle' as const }),
       receiveChanges: async () => {
         attempts += 1
@@ -414,7 +414,7 @@ test('cancelling shutdown reopens sync and account-change entry points', async (
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
@@ -493,7 +493,7 @@ test('publishes acknowledgements after receive processing and reports their coun
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => {
           order.push('receive')
@@ -572,7 +572,7 @@ test('does not use legacy unsigned acknowledgements as signed v2 coverage', asyn
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
@@ -619,7 +619,7 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => {
           order.push('receive')
@@ -673,7 +673,7 @@ test('defers checkpoint capture without failing sync when the bounded local outb
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => {
           publishCalls += 1
           if (publishCalls <= 20) {
@@ -729,7 +729,7 @@ test('does not trust checkpoint metadata when downloaded checkpoint verification
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
@@ -772,7 +772,7 @@ test('does not publish a checkpoint while journal replay has conflicts or sequen
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' }),
         receiveChanges: async () => ({
           discovered: 1, applied: 0, conflicts: 1, waitingForSequence: 0, skippedOwnChanges: 0
@@ -803,7 +803,7 @@ test('production account sync refuses to run without secure signing-key storage'
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => {
           publishCalls += 1
           return { status: 'idle' }
@@ -829,7 +829,7 @@ test('publishes this computer signed credential before registry reconciliation a
       storageDirectory: 'secure-sync-test',
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishLocalCredentialBinding: async input => {
           assert.equal(input.storageDirectory, 'secure-sync-test')
           assert.equal(input.registration.deviceId, localId)
@@ -873,7 +873,7 @@ test('a failed local credential publication blocks registry and journal synchron
       storageDirectory: 'secure-sync-test',
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishLocalCredentialBinding: async () => {
           throw new Error('local credential publication failed')
         },
@@ -957,7 +957,7 @@ test('account sync uses the bounded parallel outbox publisher before receiving r
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChangesBatch: async input => {
           assert.strictEqual(input.db, db)
           assert.equal(input.accessToken, 'access-token')
@@ -1001,7 +1001,7 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
     size: 1024
   }
   const dependencies = {
-    getAccessToken: async () => 'access-token',
+    getAccessToken: async () => 'valid-test-access-token-123456',
     publishChange: async () => ({ status: 'idle' as const }),
     receiveChanges: async () => ({
       discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
@@ -1142,7 +1142,7 @@ test('does not publish a checkpoint while an empty initial Drive scan still has 
       safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
       workspaceId,
       dependencies: {
-        getAccessToken: async () => 'access-token',
+        getAccessToken: async () => 'valid-test-access-token-123456',
         publishChange: async () => ({ status: 'idle' as const }),
         receiveChanges: async () => ({
           discovered: 0,
