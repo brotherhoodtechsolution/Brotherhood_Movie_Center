@@ -437,6 +437,24 @@ export function runGoogleDriveAccountSync(input: {
             activeRegistrations,
             credentialBindings: activeBindings
           })
+          // Membership can change while the acknowledgement records are being
+          // downloaded. Re-read the immutable registry streams after coverage
+          // verification and refuse to publish against a stale active-device set.
+          const confirmedRegistry = await (input.dependencies?.reconcileDeviceRegistry ??
+            reconcileGoogleDriveAccountDeviceRegistry)({
+            db: input.db, accessToken, workspaceId: input.workspaceId
+          })
+          if (confirmedRegistry.registryDigest !== registry.registryDigest) {
+            throw new Error('The Google account device registry changed during retirement acknowledgement verification. Retry synchronization before retiring this computer.')
+          }
+          const confirmedPending = confirmedRegistry.pendingRetirements?.find(item =>
+            item.registration.deviceId === pending.registration.deviceId &&
+            item.registration.registrationGeneration === pending.registration.registrationGeneration &&
+            item.finalization.finalizationId === pending.finalization.finalizationId
+          )
+          if (!confirmedPending) {
+            throw new Error('The retirement finalization changed while acknowledgement coverage was being verified. Sync is paused for recovery.')
+          }
           const event = await (input.dependencies?.createRetirementEvent ??
             createGoogleDriveAccountDeviceRetirementEventV2)({
             registration: pending.registration,
