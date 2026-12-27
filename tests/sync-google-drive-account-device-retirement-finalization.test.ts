@@ -24,16 +24,6 @@ const registration: GoogleDriveAccountDeviceRegistration = {
 }
 const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
-  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
-  if (typeof value === 'object' && value !== null) {
-    const row = value as Record<string, unknown>
-    return '{' + Object.keys(row).sort().map(key => JSON.stringify(key) + ':' + canonical(row[key])).join(',') + '}'
-  }
-  throw new Error('unsupported test value')
-}
 
 async function credentialFixture(): Promise<{
   binding: GoogleDriveAccountDeviceCredentialBinding
