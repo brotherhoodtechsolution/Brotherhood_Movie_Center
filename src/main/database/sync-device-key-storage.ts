@@ -303,6 +303,8 @@ export async function ensureLocalDeviceSigningKey(
   const filePath = join(storageDirectory, KEY_FILE_NAME)
   let envelope = readEnvelope(filePath, deviceId)
   if (!envelope && recoveryDirectory) {
+    const recoveryDeviceDirectory = join(recoveryDirectory, deviceId)
+    assertSafeDirectory(recoveryDeviceDirectory)
     const backupPath = recoveryEnvelopePath(recoveryDirectory, deviceId)
     if (existsSync(backupPath)) {
       const backupEnvelope = readEnvelope(backupPath, deviceId)
