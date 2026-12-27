@@ -38,7 +38,7 @@ export async function registerGoogleDriveAccountDevice(input: {
     "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
   ).get() as { setting_value: string } | undefined
   if (!savedWorkspace || savedWorkspace.setting_value !== input.workspaceId) {
-    throw new Error('The connected Google account workspace does not match this computer\\'s saved workspace.')
+    throw new Error('The connected Google account workspace does not match the workspace saved on this computer.')
   }
   const registration = buildGoogleDriveAccountDeviceRegistration({
     db: input.db,
