@@ -55,6 +55,7 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
       'business_day',
       'transaction',
       'transaction',
+      'transaction',
       'expense',
       'bill_payment'
     ])
