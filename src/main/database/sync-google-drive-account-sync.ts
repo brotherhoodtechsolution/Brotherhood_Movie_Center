@@ -27,7 +27,6 @@ export interface GoogleDriveAccountSyncResult {
   waitingForSequence: number
   acknowledgementCount: number
   verifiedAcknowledgementCount: number
-  retirementAcknowledgementCount: number
   checkpointPublished: boolean
 }
 
@@ -470,7 +469,6 @@ export function runGoogleDriveAccountSync(input: {
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
         verifiedAcknowledgementCount: verifiedAcknowledgements.length,
-        retirementAcknowledgementCount,
         checkpointPublished
       }
       saveSyncStatus(input.db, {
