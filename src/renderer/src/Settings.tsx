@@ -1205,7 +1205,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {googleDriveSyncStatus.pendingConflicts.length > 0 && (
         <div className="sync-conflict-review" role="alert">
           <h4>Changes need review</h4>
-          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Simple expense updates and unpaid transaction updates can publish a corrective version while keeping local values. Paid transactions, deletions, and structural conflicts still require manual reconciliation.</p>
+          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Simple business profile updates, expense updates, and unpaid transaction updates can publish a corrective version while keeping local values. Paid transactions, deletions, and structural conflicts still require manual reconciliation.</p>
           {googleDriveSyncStatus.pendingConflicts.map((conflict) => (
             <div className="documents-setting-info" key={conflict.id}>
               <span>
@@ -1214,7 +1214,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                 Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}
               </span>
               <strong>{conflict.reason}</strong>
-              {(conflict.entityType === 'transaction' || conflict.entityType === 'expense') &&
+              {(conflict.entityType === 'transaction' || conflict.entityType === 'expense' || conflict.entityType === 'business_profile') &&
                 conflict.operation === 'UPDATE' &&
                 conflict.reason === 'The incoming version does not directly follow the local version.' &&
                 conflict.localVersion !== null &&
