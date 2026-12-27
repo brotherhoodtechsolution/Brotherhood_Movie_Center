@@ -79,7 +79,7 @@ export default function UserManagement(): React.JSX.Element {
       <section className="panel user-create-panel">
         <div className="user-section-heading"><Plus size={18} /><h3>Create account</h3></div>
         <form className="user-create-form" onSubmit={(event) => void createUser(event)}>
-          <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={32} pattern="[A-Za-z0-9._-]+" required placeholder="e.g. cashier01" disabled={busy} /></label>
+          <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={32} pattern={'[A-Za-z0-9._\\x2d]+'} required placeholder="e.g. cashier01" disabled={busy} /></label>
           <label>Temporary password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} maxLength={128} required placeholder="At least 6 characters" disabled={busy} /></label>
           <label>Role<select value={role} onChange={(event) => setRole(event.target.value as Role)} disabled={busy}><option value="cashier">Cashier</option><option value="manager">Manager</option><option value="admin">Administrator</option></select></label>
           <button className="primary-button" type="submit" disabled={busy}><Plus size={16} /> Create account</button>
