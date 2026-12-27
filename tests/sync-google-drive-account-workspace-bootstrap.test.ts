@@ -79,6 +79,7 @@ test('allows an empty computer to restore the account checkpoint', () => {
   assert.equal(resolveAccountCheckpointReceiverState({
     hasBusinessHistory: false,
     hasPriorWorkspaceImport: false,
+    isLocalDeviceRegistered: false,
     localDeviceId: '22222222-2222-4222-8222-222222222222',
     checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
   }), 'restore')
@@ -88,7 +89,18 @@ test('recognizes the original source computer without importing its own checkpoi
   assert.equal(resolveAccountCheckpointReceiverState({
     hasBusinessHistory: true,
     hasPriorWorkspaceImport: false,
+    isLocalDeviceRegistered: false,
     localDeviceId: '11111111-1111-4111-8111-111111111111',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), 'already-initialized')
+})
+
+test('recognizes an already registered account device after another computer publishes a newer checkpoint', () => {
+  assert.equal(resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: true,
+    hasPriorWorkspaceImport: false,
+    isLocalDeviceRegistered: true,
+    localDeviceId: '22222222-2222-4222-8222-222222222222',
     checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
   }), 'already-initialized')
 })
@@ -97,6 +109,7 @@ test('recognizes a computer that previously imported this account workspace', ()
   assert.equal(resolveAccountCheckpointReceiverState({
     hasBusinessHistory: true,
     hasPriorWorkspaceImport: true,
+    isLocalDeviceRegistered: false,
     localDeviceId: '22222222-2222-4222-8222-222222222222',
     checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
   }), 'already-initialized')
@@ -106,6 +119,7 @@ test('refuses to merge unrelated existing business records into an account works
   assert.throws(() => resolveAccountCheckpointReceiverState({
     hasBusinessHistory: true,
     hasPriorWorkspaceImport: false,
+    isLocalDeviceRegistered: false,
     localDeviceId: '22222222-2222-4222-8222-222222222222',
     checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
   }), /not linked to this Google Drive workspace/)
