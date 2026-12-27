@@ -7,6 +7,9 @@ import { buildGoogleDriveAccountDeviceRegisteredEvent } from '../src/main/databa
 import type { GoogleDriveAccountDeviceRegistration } from '../src/main/database/sync-google-drive-account-device-registration.ts'
 import type { GoogleDriveAccountDeviceRegistryEvent } from '../src/main/database/sync-google-drive-account-device-registry-events-transport.ts'
 import { createGoogleDriveAccountDeviceCredentialBinding } from '../src/main/database/sync-google-drive-account-device-credential-binding.ts'
+import { googleDriveAccountDeviceRetirementCoverageMigration } from '../src/main/database/migrations/030_google_drive_account_device_retirement_coverage.ts'
+import type { GoogleDriveAccountDeviceRetirementFinalizationReference } from '../src/main/database/sync-google-drive-account-device-retirement-finalization-transport.ts'
+import type { GoogleDriveAccountDeviceRetirementEventV2Reference } from '../src/main/database/sync-google-drive-account-device-retirement-event-v2-transport.ts'
 import {
   type GoogleDriveAccountDeviceCredentialBindingReference,
   listGoogleDriveAccountDeviceCredentialBindings,
@@ -85,6 +88,7 @@ function fixture(): Database.Database {
       UNIQUE(workspace_id, device_id, registration_generation, event_type)
     );
   `)
+  googleDriveAccountDeviceRetirementCoverageMigration.up(db)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Main Computer', 'active')").run(localId)
   db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(localId)
@@ -98,6 +102,10 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
   publishEvent: (input: { event: GoogleDriveAccountDeviceRegistryEvent }) => Promise<ReturnType<typeof eventReference>>
   listCredentialBindings: typeof listGoogleDriveAccountDeviceCredentialBindings
   downloadCredentialBinding: typeof downloadGoogleDriveAccountDeviceCredentialBinding
+  listRetirementFinalizations: () => Promise<GoogleDriveAccountDeviceRetirementFinalizationReference[]>
+  downloadRetirementFinalization: () => Promise<never>
+  listRetirementEventsV2: () => Promise<GoogleDriveAccountDeviceRetirementEventV2Reference[]>
+  downloadRetirementEventV2: () => Promise<never>
 } {
   const refs = registrations.map((item, index) => reference(item.deviceId, 'drive_device_file_' + index.toString().padStart(10, '0')))
   const events = registrations.map(item => buildGoogleDriveAccountDeviceRegisteredEvent({ registration: item }))
@@ -152,7 +160,11 @@ function dependencies(registrations: GoogleDriveAccountDeviceRegistration[]): {
         throw new Error('test credential reference mismatch')
       }
       return entry.binding
-    }
+    },
+    listRetirementFinalizations: async () => [],
+    downloadRetirementFinalization: async () => { throw new Error('unexpected retirement finalization download') },
+    listRetirementEventsV2: async () => [],
+    downloadRetirementEventV2: async () => { throw new Error('unexpected retirement event download') }
   }
 }
 
@@ -266,7 +278,7 @@ test('does not silently reactivate a locally retired registration', async () => 
 })
 
 
-test('persists retired-device audit history but refuses to reconcile it for synchronization', async () => {
+test('rejects a legacy unsigned retirement event without signed finalization and acknowledgement coverage', async () => {
   const db = fixture()
   const deps = dependencies([local, remote])
   const registeredEvents = [local, remote].map(registration =>
@@ -297,9 +309,9 @@ test('persists retired-device audit history but refuses to reconcile it for sync
           return eventReference(input.event)
         }
       }
-    }), /retired computer.*history handling is not yet available/)
+    }), /no verified v2 finalization and signed retirement event/)
     assert.equal(publishCalls, 0)
-    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 3)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 0)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_cursors').get() as { count: number }).count, 0)
   } finally { db.close() }
