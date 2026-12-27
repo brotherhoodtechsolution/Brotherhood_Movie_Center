@@ -9,6 +9,7 @@ import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-dr
 import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
+import { resolveGoogleDriveSyncConflictKeepLocal } from './database/sync-google-drive-conflict-resolution'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -229,6 +230,25 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       encryptedRefreshToken.fill(0)
       resumeSync()
     }
+  })
+
+  registerSecureIpcHandler('sync-google-drive:resolve-conflict-keep-local', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = raw as { conflictId?: unknown }
+    if (typeof data?.conflictId !== 'string' || data.conflictId.length < 1 || data.conflictId.length > 128) {
+      throw new Error('A valid synchronization conflict identity is required.')
+    }
+    const workspace = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!workspace?.setting_value) {
+      throw new Error('Connect the Google account before resolving account synchronization conflicts.')
+    }
+    return resolveGoogleDriveSyncConflictKeepLocal(db, {
+      conflictId: data.conflictId,
+      actorUserId: actor.id,
+      workspaceId: workspace.setting_value
+    })
   })
 
   registerSecureIpcHandler('sync-google-drive:run', async () => {
