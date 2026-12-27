@@ -6,7 +6,8 @@ import { runMigrations } from '../src/main/database/migrations/index.ts'
 import {
   assertAccountCheckpointRegistryCompatibility,
   assertLegacyAccountSnapshotRegistryCompatibility,
-  hasGoogleDriveBootstrapBusinessHistory
+  hasGoogleDriveBootstrapBusinessHistory,
+  resolveAccountCheckpointReceiverState
 } from '../src/main/database/sync-google-drive-account-workspace-bootstrap.ts'
 
 test('default empty business profile does not create an empty cloud master', () => {
@@ -72,4 +73,40 @@ test('blocks legacy restore for a later registration generation', () => {
   assert.throws(() => assertLegacyAccountSnapshotRegistryCompatibility([
     { deviceId: '11111111-1111-4111-8111-111111111111', registrationGeneration: 2 }
   ], '11111111-1111-4111-8111-111111111111'), /does not cover the complete multi-computer account history/)
+})
+
+test('allows an empty computer to restore the account checkpoint', () => {
+  assert.equal(resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: false,
+    hasPriorWorkspaceImport: false,
+    localDeviceId: '22222222-2222-4222-8222-222222222222',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), 'restore')
+})
+
+test('recognizes the original source computer without importing its own checkpoint', () => {
+  assert.equal(resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: true,
+    hasPriorWorkspaceImport: false,
+    localDeviceId: '11111111-1111-4111-8111-111111111111',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), 'already-initialized')
+})
+
+test('recognizes a computer that previously imported this account workspace', () => {
+  assert.equal(resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: true,
+    hasPriorWorkspaceImport: true,
+    localDeviceId: '22222222-2222-4222-8222-222222222222',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), 'already-initialized')
+})
+
+test('refuses to merge unrelated existing business records into an account workspace', () => {
+  assert.throws(() => resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: true,
+    hasPriorWorkspaceImport: false,
+    localDeviceId: '22222222-2222-4222-8222-222222222222',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), /not linked to this Google Drive workspace/)
 })
