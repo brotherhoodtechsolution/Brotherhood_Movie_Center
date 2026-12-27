@@ -378,6 +378,27 @@ test('rejects a downloaded registration with a mismatched workspace', async () =
   } finally { db.close() }
 })
 
+test('rejects a registry membership change during the retirement coverage verification window', async () => {
+  const db = fixture()
+  const deps = dependencies([local])
+  const originalList = deps.list
+  let listCalls = 0
+  deps.list = async () => {
+    listCalls += 1
+    const current = await originalList()
+    return listCalls === 1
+      ? current
+      : [...current, reference(remoteId, 'drive_device_file_9999999999')]
+  }
+  try {
+    await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId, dependencies: deps
+    }), /registry changed while retirement coverage was being verified/)
+    assert.equal(listCalls, 2)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
 test('provides a read-only verified registry view before a new computer registers', async () => {
   const db = fixture()
   try {
