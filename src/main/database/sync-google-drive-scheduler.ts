@@ -6,6 +6,7 @@ import { publishNextGoogleDriveCloudChange } from './sync-google-drive-cloud-out
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
 
 const DEFAULT_INTERVAL_MS = 15_000
+const MAX_AUTOMATIC_RETRY_DELAY_MS = 15 * 60_000
 
 export function isGoogleDriveSyncConfigured(db: Database.Database): boolean {
   const configured = db.prepare(`
@@ -23,12 +24,15 @@ export interface GoogleDriveSyncScheduler {
   start(): void
   stop(): Promise<void>
   isRunning(): boolean
+  /** User-requested sync; bypasses automatic retry backoff. */
   runNow(): Promise<void>
+  /** One timer-driven poll; respects transient-failure backoff. */
+  runScheduled(): Promise<void>
 }
 
 /**
  * In-process background poller. It is single-flight, skips disconnected installs,
- * and stops/awaits its active cycle before the database is closed.
+ * backs off after failed cloud requests, and drains its active cycle before DB close.
  */
 export function createGoogleDriveSyncScheduler(input: {
   db: Database.Database
@@ -40,16 +44,31 @@ export function createGoogleDriveSyncScheduler(input: {
   publishCloudChange?: typeof publishNextGoogleDriveCloudChange
   receiveCloudChanges?: typeof receiveGoogleDriveAccountCloudChanges
   getAutomaticAccessToken?: typeof getGoogleDriveAutomaticAccessToken
+  now?: () => number
 }): GoogleDriveSyncScheduler {
   const intervalMs = input.intervalMs ?? DEFAULT_INTERVAL_MS
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 15_000 || intervalMs > 15 * 60_000) {
     throw new Error('Google Drive sync interval must be between 15 seconds and 15 minutes.')
   }
   const platform = input.platform ?? process.platform
+  const now = input.now ?? Date.now
   let timer: ReturnType<typeof setInterval> | null = null
   let activeRun: Promise<void> | null = null
+  let consecutiveFailures = 0
+  let nextAutomaticAttemptAt = 0
 
-  const runNow = async (): Promise<void> => {
+  const recordSuccess = (): void => {
+    consecutiveFailures = 0
+    nextAutomaticAttemptAt = 0
+  }
+  const recordFailure = (): void => {
+    consecutiveFailures = Math.min(consecutiveFailures + 1, 10)
+    const multiplier = 2 ** consecutiveFailures
+    const delay = Math.min(intervalMs * multiplier, MAX_AUTOMATIC_RETRY_DELAY_MS)
+    nextAutomaticAttemptAt = now() + delay
+  }
+
+  const runCycle = async (): Promise<void> => {
     if (activeRun) return activeRun
     const task = (async () => {
       if (!isGoogleDriveSyncConfigured(input.db)) return
@@ -82,18 +101,16 @@ export function createGoogleDriveSyncScheduler(input: {
               ...(input.receiveCloudChanges ? { receiveChanges: input.receiveCloudChanges } : {})
             }
           })
+          recordSuccess()
         } catch (error) {
-          // The shared cycle has already persisted the failure status. Preserve
-          // the scheduler's non-throwing poll behavior so shutdown can proceed.
+          // The shared cycle has persisted its failure status. Backoff prevents
+          // repeated 429/5xx or offline requests from hammering the Drive API.
+          recordFailure()
           input.onError?.(error)
         }
-        return
       }
-
       // Account-workspace sync is the only active background transport. Legacy
-      // peer records remain in the database for compatibility and recovery, but
-      // are never used as an automatic fallback.
-
+      // peer records remain available for compatibility and recovery, not fallback.
     })()
     activeRun = task
     try {
@@ -103,11 +120,25 @@ export function createGoogleDriveSyncScheduler(input: {
     }
   }
 
+  const runNow = async (): Promise<void> => {
+    if (activeRun) return activeRun
+    // A deliberate user action should not wait for the automatic retry timer.
+    consecutiveFailures = 0
+    nextAutomaticAttemptAt = 0
+    return runCycle()
+  }
+
+  const runScheduled = async (): Promise<void> => {
+    if (activeRun) return activeRun
+    if (now() < nextAutomaticAttemptAt) return
+    return runCycle()
+  }
+
   return {
     start: () => {
       if (timer) return
       timer = setInterval(() => {
-        void runNow().catch((error) => input.onError?.(error))
+        void runScheduled().catch((error) => input.onError?.(error))
       }, intervalMs)
       timer.unref?.()
       void runNow().catch((error) => input.onError?.(error))
@@ -118,12 +149,11 @@ export function createGoogleDriveSyncScheduler(input: {
       try {
         await activeRun
       } finally {
-        // A manual IPC-triggered cycle is shared with this scheduler but may not
-        // be represented by activeRun. Wait for it before the database closes.
         await waitForGoogleDriveAccountSync(input.db)
       }
     },
     isRunning: () => timer !== null,
-    runNow
+    runNow,
+    runScheduled
   }
 }
