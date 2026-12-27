@@ -230,6 +230,78 @@ test('refuses account checkpoint import when legacy peer device history remains 
   }
 })
 
+test('refuses account checkpoint import when the local device or sync state is no longer pristine', () => {
+  const source = sourceDatabase()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db: source, workspaceId, createdAt: '2026-12-26T12:00:00.000Z'
+    })
+    const mutations: Array<{
+      name: string
+      apply: (receiver: Database.Database, localId: string) => void
+    }> = [
+      {
+        name: 'local device is not active',
+        apply: (receiver, localId) => {
+          receiver.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").run(localId)
+        }
+      },
+      {
+        name: 'local sync state has a nonzero sequence',
+        apply: (receiver, localId) => {
+          receiver.prepare('UPDATE sync_state SET last_server_sequence = 1 WHERE device_id = ?').run(localId)
+        }
+      },
+      {
+        name: 'local sync state has a previous sync timestamp',
+        apply: (receiver, localId) => {
+          receiver.prepare("UPDATE sync_state SET last_sync_at = '2026-12-26T12:00:00.000Z' WHERE device_id = ?").run(localId)
+        }
+      },
+      {
+        name: 'local sync state is not idle',
+        apply: (receiver, localId) => {
+          receiver.prepare("UPDATE sync_state SET sync_status = 'recovery_required' WHERE device_id = ?").run(localId)
+        }
+      },
+      {
+        name: 'an extra local sync state row exists',
+        apply: (receiver) => {
+          receiver.prepare("INSERT INTO sync_state(device_id) VALUES ('dddddddd-dddd-4ddd-8ddd-dddddddddddd')").run()
+        }
+      }
+    ]
+
+    for (const mutation of mutations) {
+      const receiver = database()
+      try {
+        const localId = (receiver.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+        ).get() as { setting_value: string }).setting_value
+        mutation.apply(receiver, localId)
+        assert.throws(() => importGoogleDriveAccountCheckpointV2({
+          db: receiver,
+          checkpoint,
+          workspaceId,
+          registryDigest: checkpoint.registryDigest,
+          registryOrigins: [
+            { deviceId: sourceId, registrationGeneration: 1 },
+            { deviceId: remoteId, registrationGeneration: 1 }
+          ],
+          driveFileId: 'drive_checkpoint_file_0000000000',
+          fileSha256: 'a'.repeat(64)
+        }), /previous device-pairing or synchronization history/, mutation.name)
+        assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+        assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_imports').get() as { count: number }).count, 0)
+      } finally {
+        receiver.close()
+      }
+    }
+  } finally {
+    source.close()
+  }
+})
+
 test('refuses checkpoint import when interrupted cloud feed staging already exists', () => {
   const source = sourceDatabase()
   const receiver = database()
