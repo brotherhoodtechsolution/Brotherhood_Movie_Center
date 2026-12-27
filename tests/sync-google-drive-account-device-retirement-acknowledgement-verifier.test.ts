@@ -149,3 +149,24 @@ test('rejects an acknowledgement for a different finalization digest or sequence
     }
   }), /does not cover the exact signed finalization sequence/)
 })
+
+test('rejects a receipt that refers to another finalization for the same retired generation', async () => {
+  const f = await fixture()
+  const conflictingReference = {
+    ...f.reference,
+    finalizationId: '55555555-5555-4555-8555-555555555555'
+  }
+  await assert.rejects(verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage({
+    accessToken: 'x'.repeat(32), workspaceId,
+    retiredRegistration: f.retired, retiredCredentialBinding: f.retiredBinding,
+    finalization: f.finalization, activeRegistrations: [f.retired, f.active],
+    credentialBindings: [
+      { registration: f.retired, binding: f.retiredBinding },
+      { registration: f.active, binding: f.activeBinding }
+    ],
+    dependencies: {
+      list: async () => [conflictingReference],
+      download: async () => f.acknowledgement
+    }
+  }), /different finalization/)
+})
