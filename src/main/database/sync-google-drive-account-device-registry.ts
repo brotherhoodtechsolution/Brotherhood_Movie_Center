@@ -441,7 +441,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     listRetirementFinalizations({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher }),
     listRetirementEventsV2({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher })
   ])
-  const referenceDigest = (items: readonly unknown[]) => digest([...items].sort((left, right) =>
+  const referenceDigest = (items: readonly unknown[]): string => digest([...items].sort((left, right) =>
     canonical(left).localeCompare(canonical(right))))
   const expectedEventReferences = verifiedEventReferences.map(item => item.reference)
   if (referenceDigest(registrationsAfterCoverage) !== referenceDigest(references) ||
