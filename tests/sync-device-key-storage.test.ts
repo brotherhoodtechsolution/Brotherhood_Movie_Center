@@ -100,6 +100,54 @@ test('device signing key restores a registered legacy Windows key through synchr
   }
 })
 
+test('device signing key migrates a matching legacy development-profile envelope without altering its source', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-legacy-profile-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const legacyDirectory = join(root, 'user-data', 'BrotherHoodMovieCenter', 'secure-sync')
+  mkdirSync(legacyDirectory, { recursive: true })
+  const db = createDatabase()
+  const safeStorage = createTestSafeStorage()
+  const pair = generateKeyPairSync('ed25519')
+  const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const fingerprint = createHash('sha256')
+    .update(Buffer.from(publicKeyDerBase64, 'base64'))
+    .digest('hex')
+  db.prepare(`
+    INSERT INTO device_credentials (
+      credential_id, device_id, algorithm, public_key_der_base64,
+      key_fingerprint_sha256, status, activated_at
+    ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+  `).run('legacy-profile-credential', DEVICE_ID, publicKeyDerBase64, fingerprint)
+  const encryptedPrivateKey = await safeStorage.encryptStringAsync(privateKeyPem)
+  const legacyEnvelope = JSON.stringify({
+    version: 1,
+    deviceId: DEVICE_ID,
+    publicKeyDerBase64,
+    encryptedPrivateKeyBase64: encryptedPrivateKey.toString('base64')
+  })
+  const legacyPath = join(legacyDirectory, 'device-signing-key.json')
+  writeFileSync(legacyPath, legacyEnvelope, 'utf8')
+
+  try {
+    const result = await ensureLocalDeviceSigningKey(
+      db, safeStorage, primaryDirectory, 'win32', undefined, [legacyDirectory]
+    )
+    const canonicalPath = join(primaryDirectory, 'device-signing-key.json')
+    assert.equal(result.deviceId, DEVICE_ID)
+    assert.equal(result.keyFingerprint, fingerprint)
+    assert.equal(existsSync(canonicalPath), true)
+    assert.equal(readFileSync(legacyPath, 'utf8'), legacyEnvelope)
+    assert.equal(
+      JSON.parse(readFileSync(canonicalPath, 'utf8')).publicKeyDerBase64,
+      publicKeyDerBase64
+    )
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('device signing key is mirrored encrypted and restored only for the matching registered identity', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-'))
   const primaryDirectory = join(root, 'user-data', 'secure-sync')
