@@ -119,7 +119,7 @@ test('identifies invalid cloud registration metadata without logging its values'
   await assert.rejects(listGoogleDriveAccountDeviceRegistrations({
     accessToken: token, workspaceId: registration.workspaceId,
     fetcher: async () => response({ files: [invalid] })
-  }), /invalid fields: appProperties\\.productId/)
+  }), /invalid fields: appProperties\.productId/)
 })
 
 test('downloads and verifies a listed device registration', async () => {
