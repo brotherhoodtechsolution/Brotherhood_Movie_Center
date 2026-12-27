@@ -16,7 +16,7 @@ const record = createGoogleDriveAccountOwnerRecord({
 })
 const token = 'x'.repeat(40)
 const digest = digestGoogleDriveAccountOwnerRecord(record)
-const metadata = (id: string) => ({
+const metadata = (id: string): { id: string; name: string; mimeType: string; trashed: boolean; appProperties: { productId: string; protocolVersion: string; recordType: string; workspaceId: string; digest: string } } => ({
   id, name: 'bmc-workspace-owner-v1-' + workspaceId + '.json',
   mimeType: 'application/json', trashed: false,
   appProperties: {
