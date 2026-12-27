@@ -674,7 +674,7 @@ test('publishes acknowledgements after receive processing and reports their coun
           contentSha256: (checkpoint as { contentSha256: string }).contentSha256,
           size: 1024
         } as never],
-        downloadCheckpoint: async ({ accessToken, reference }) => {
+        downloadCheckpoint: async ({ accessToken }) => {
           assert.equal(accessToken, 'access-token')
           order.push('verify-checkpoint')
           return checkpoint
