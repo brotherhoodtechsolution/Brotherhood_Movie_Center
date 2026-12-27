@@ -1020,3 +1020,55 @@ test('checkpoint integrity failures remain errors rather than being mislabeled a
     db.close()
   }
 })
+
+
+test('does not publish a checkpoint while an empty initial Drive scan still has more pages', async () => {
+  const db = fixture()
+  let checkpointDiscoveryCalls = 0
+  const registryDigest = 'e'.repeat(64)
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' as const }),
+        receiveChanges: async () => ({
+          discovered: 0,
+          applied: 0,
+          conflicts: 0,
+          waitingForSequence: 0,
+          skippedOwnChanges: 0,
+          pendingCount: 0,
+          feedScanPending: true
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest
+        }),
+        discoverCheckpoints: async () => {
+          checkpointDiscoveryCalls += 1
+          return []
+        },
+        createCheckpoint: () => {
+          throw new Error('An incomplete initial Drive scan must not create a checkpoint.')
+        }
+      }
+    })
+
+    assert.equal(result.checkpointPublished, false)
+    assert.equal(checkpointDiscoveryCalls, 0)
+    const state = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'"
+    ).get() as { setting_value: string }
+    const lastSuccess = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_success_at'"
+    ).get() as { setting_value: string } | undefined
+    assert.equal(state.setting_value, 'syncing')
+    assert.equal(lastSuccess, undefined)
+  } finally {
+    db.close()
+  }
+})
