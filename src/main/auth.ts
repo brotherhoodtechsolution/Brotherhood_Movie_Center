@@ -279,7 +279,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       )
     `).run()
 
-    const currentActor = requireRole('admin')
+    const currentActor = requireAdminForRecoverySetup()
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
     const resumeSync = await pauseGoogleDriveAccountSync(db)
@@ -306,7 +306,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     }
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
     assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, googleSubject)
-    const finalActor = requireRole('admin')
+    const finalActor = requireAdminForRecoverySetup()
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
       const save = db.transaction(() => {
