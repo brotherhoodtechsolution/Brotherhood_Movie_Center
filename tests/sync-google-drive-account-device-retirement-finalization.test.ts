@@ -22,28 +22,31 @@ const registration: GoogleDriveAccountDeviceRegistration = {
   supportedEntityTypes: ['business_day', 'transaction'],
   registeredAt: '2026-12-26T10:00:00.000Z'
 }
-const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
+const DEVICE_SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
+const FINALIZATION_CONTEXT = Buffer.from('BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:', 'utf8')
 
 
 async function credentialFixture(): Promise<{
   binding: GoogleDriveAccountDeviceCredentialBinding
-  signMessage: (message: Uint8Array) => Promise<string>
+  signFinalizationMessage: (message: Uint8Array) => Promise<string>
 }> {
   const pair = generateKeyPairSync('ed25519')
   const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-  const signMessage = async (message: Uint8Array): Promise<string> =>
-    cryptoSign(null, Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
+  const signBindingMessage = async (message: Uint8Array): Promise<string> =>
+    cryptoSign(null, Buffer.concat([DEVICE_SIGNATURE_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
+  const signFinalizationMessage = async (message: Uint8Array): Promise<string> =>
+    cryptoSign(null, Buffer.concat([FINALIZATION_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
     registration,
     publicKeyDerBase64,
     createdAt: registration.registeredAt,
-    signMessage
+    signMessage: signBindingMessage
   })
-  return { binding, signMessage }
+  return { binding, signFinalizationMessage }
 }
 
 test('creates and verifies a device-signed retirement finalization bound to its registration', async () => {
-  const { binding, signMessage } = await credentialFixture()
+  const { binding, signFinalizationMessage } = await credentialFixture()
   const input = {
     registration,
     credentialBinding: binding,
@@ -51,7 +54,7 @@ test('creates and verifies a device-signed retirement finalization bound to its 
     finalSequence: 19,
     journalDigest: 'a'.repeat(64),
     finalizedAt: '2026-12-27T10:00:00.000Z',
-    signMessage
+    signMessage: signFinalizationMessage
   }
   const first = await createGoogleDriveAccountDeviceRetirementFinalization(input)
   const retry = await createGoogleDriveAccountDeviceRetirementFinalization(input)
