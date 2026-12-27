@@ -292,7 +292,7 @@ export async function ensureLocalDeviceSigningKey(
 const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const MAX_SIGNED_MESSAGE_BYTES = 1024 * 1024
 
-type DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:' | 'BMC-ACCOUNT-ACKNOWLEDGEMENT-V2:'
+type DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:' | 'BMC-ACCOUNT-ACKNOWLEDGEMENT-V2:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-ACKNOWLEDGEMENT-V1:'
 
 function signaturePayload(message: Uint8Array, context: DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:'): Buffer {
   if (!(message instanceof Uint8Array) || message.byteLength === 0 ||
