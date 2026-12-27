@@ -11,6 +11,16 @@ export function normalizeUsername(value: unknown): string {
   return username
 }
 
+export function assertRecoveryLoginAllowed(
+  username: string,
+  recoveryRequired: boolean,
+  temporaryAdminUsername: string | null | undefined
+): void {
+  if (recoveryRequired && (!temporaryAdminUsername || username !== temporaryAdminUsername)) {
+    throw new Error('This computer is completing administrator recovery. Sign in with the temporary administrator account created during setup.')
+  }
+}
+
 export function validatePassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 6 || value.length > 128) {
     throw new Error('Password must be between 6 and 128 characters')
