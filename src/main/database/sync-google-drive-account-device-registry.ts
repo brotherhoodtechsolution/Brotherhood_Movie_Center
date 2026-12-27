@@ -416,17 +416,19 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   // Only publish legacy event backfills after all remote signing identities
   // have been validated. A missing or tampered credential must not cause a
   // partially upgraded cloud registry as a side effect of a failed sync.
-  for (const event of pendingBackfillEvents) {
-    const reference = await publishEvent({
-      accessToken: input.accessToken, event, fetcher
-    })
-    if (reference.workspaceId !== input.workspaceId || reference.eventId !== event.eventId ||
-        reference.deviceId !== event.deviceId ||
-        reference.registrationGeneration !== event.registrationGeneration ||
-        reference.eventType !== event.eventType || reference.digest !== digest(event)) {
-      throw new Error('Backfilled account registration event does not match its immutable cloud identity.')
+  if (input.persist !== false) {
+    for (const event of pendingBackfillEvents) {
+      const reference = await publishEvent({
+        accessToken: input.accessToken, event, fetcher
+      })
+      if (reference.workspaceId !== input.workspaceId || reference.eventId !== event.eventId ||
+          reference.deviceId !== event.deviceId ||
+          reference.registrationGeneration !== event.registrationGeneration ||
+          reference.eventType !== event.eventType || reference.digest !== digest(event)) {
+        throw new Error('Backfilled account registration event does not match its immutable cloud identity.')
+      }
+      verifiedEventReferences.push({ reference, event })
     }
-    verifiedEventReferences.push({ reference, event })
   }
 
   // Retirement acknowledgement coverage is meaningful only for the exact
