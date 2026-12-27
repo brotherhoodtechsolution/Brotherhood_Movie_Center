@@ -84,6 +84,8 @@ type VerifiedCheckpointCacheEntry = {
 // restart, or cache expiry forces full body verification.
 const verifiedCheckpointCache = new WeakMap<Database.Database, VerifiedCheckpointCacheEntry[]>()
 const VERIFIED_CHECKPOINT_CACHE_TTL_MS = 5 * 60 * 1000
+const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
+const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
 
 function checkpointCacheMatches(
   cached: VerifiedCheckpointCacheEntry | undefined,
@@ -501,6 +503,12 @@ export function runGoogleDriveAccountSync(input: {
           accessToken, workspaceId: input.workspaceId
         })
         const matchingCandidates = candidates.filter(candidate => candidate.registryDigest === registry.registryDigest)
+        const totalCandidateBytes = matchingCandidates.reduce((total, candidate) => total + candidate.size, 0)
+        if (matchingCandidates.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
+            !Number.isSafeInteger(totalCandidateBytes) || totalCandidateBytes > MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES) {
+          verifiedCheckpointCache.delete(input.db)
+          throw new Error('The account has too many compatible cloud checkpoints to verify safely. Automatic sync is paused for checkpoint recovery.')
+        }
         if (matchingCandidates.length > 0) {
           const previousCache = verifiedCheckpointCache.get(input.db) ?? []
           const nextCache: VerifiedCheckpointCacheEntry[] = []
