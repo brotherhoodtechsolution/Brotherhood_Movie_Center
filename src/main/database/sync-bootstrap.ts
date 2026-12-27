@@ -143,7 +143,31 @@ function count(db: Database.Database, table: string): number {
   const row = db.prepare('SELECT COUNT(*) AS count FROM "' + table + '"').get() as { count: number }
   return row.count
 }
-function isEmptyReceiver(db: Database.Database): void {
+function assertNoLegacyPeerSyncHistory(db: Database.Database, localDeviceId: string): void {
+  // Account-workspace restore must start on a genuinely unused installation.
+  // The one local device, its idle sync_state row, and its zero sequence counter
+  // are created by normal migrations and are therefore intentionally allowed.
+  const hasLegacyPeerHistory =
+    count(db, 'devices') > 1 ||
+    Boolean(db.prepare('SELECT 1 FROM sync_state WHERE device_id <> ? LIMIT 1').get(localDeviceId)) ||
+    count(db, 'device_credentials') > 0 ||
+    count(db, 'device_revocation_events') > 0 ||
+    count(db, 'sync_peer_delivery_state') > 0 ||
+    count(db, 'sync_deliveries') > 0 ||
+    count(db, 'sync_lan_peer_endpoints') > 0 ||
+    count(db, 'sync_acknowledgements') > 0 ||
+    count(db, 'sync_conflicts') > 0 ||
+    count(db, 'record_versions') > 0 ||
+    count(db, 'sync_bootstrap_exports') > 0 ||
+    count(db, 'sync_bootstrap_review_receipts') > 0
+  if (hasLegacyPeerHistory) {
+    throw new Error(
+      'Automatic account restore is blocked because this computer contains previous device-pairing or synchronization history. Existing local data and sync records were preserved.'
+    )
+  }
+}
+
+function isEmptyReceiver(db: Database.Database, accountWorkspaceRestore = false): void {
   if (count(db, 'business_days') || count(db, 'daily_transactions') ||
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
       count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
@@ -157,6 +181,15 @@ function isEmptyReceiver(db: Database.Database): void {
       (tableExists(db, 'sync_cloud_receive_feed_windows') && count(db, 'sync_cloud_receive_feed_windows')) ||
       (tableExists(db, 'sync_cloud_receive_feed_staging') && count(db, 'sync_cloud_receive_feed_staging'))) {
     throw new Error('Initial bootstrap is allowed only on a receiver with no business history.')
+  }
+  if (accountWorkspaceRestore) {
+    const localDevice = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!localDevice?.setting_value) {
+      throw new Error('Receiving computer identity is not initialized; bootstrap is blocked.')
+    }
+    assertNoLegacyPeerSyncHistory(db, localDevice.setting_value)
   }
   const profile = db.prepare(`
     SELECT business_name, phone, email, address, registration_number
@@ -471,7 +504,7 @@ export function importSyncBootstrapSnapshot(
     }
   }
   withSyncApplyContext(db, () => {
-    isEmptyReceiver(db)
+    isEmptyReceiver(db, Boolean(accountWorkspaceContext))
     const insertDay = db.prepare(`
       INSERT INTO business_days(
         ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date,
