@@ -396,7 +396,7 @@ export function runGoogleDriveAccountSync(input: {
           retirementAcknowledgementCount += 1
         }
       }
-      const verifiedAcknowledgements = registry?.credentialBindings
+      const verifiedAcknowledgements = syncCompletedCleanly && registry?.credentialBindings
         ? await (input.dependencies?.verifyAcknowledgementsV2 ?? verifyGoogleDriveAccountAcknowledgementsV2)({
             db: input.db,
             accessToken,
