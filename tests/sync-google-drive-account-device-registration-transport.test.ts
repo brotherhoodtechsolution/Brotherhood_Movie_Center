@@ -102,6 +102,7 @@ test('lists unique account device registrations', async () => {
       const url = new URL(String(input))
       assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
       assert.match(url.searchParams.get('q') ?? '', /bmc-device-v1-/)
+      assert.match(url.searchParams.get('q') ?? '', /appProperties has \{ key='workspaceId' and value='33333333-3333-4333-8333-333333333333' \}/)
       return response({ files: [metadata()] })
     }
   })
