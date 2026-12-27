@@ -318,13 +318,36 @@ export async function ensureLocalDeviceSigningKey(
   safeStorage: SecureStorageAdapter,
   storageDirectory: string,
   platform: NodeJS.Platform = process.platform,
-  recoveryDirectory?: string
+  recoveryDirectory?: string,
+  legacyStorageDirectories: readonly string[] = []
 ): Promise<LocalDeviceKeyInfo> {
   await assertSecureStorageAvailable(safeStorage, platform)
   const deviceId = getLocalDeviceId(db)
   assertSafeDirectory(storageDirectory)
   const filePath = join(storageDirectory, KEY_FILE_NAME)
   let envelope = readEnvelope(filePath, deviceId)
+
+  // Older development builds stored the key below userData/BrotherHoodMovieCenter.
+  // Import only an envelope for this exact device whose public-key fingerprint
+  // matches its active DB credential and whose private key decrypts successfully.
+  // The source envelope is intentionally left untouched.
+  if (!envelope) {
+    for (const legacyDirectory of legacyStorageDirectories) {
+      const legacyPath = join(legacyDirectory, KEY_FILE_NAME)
+      if (!existsSync(legacyPath)) continue
+      const legacyEnvelope = readEnvelope(legacyPath, deviceId)
+      if (!legacyEnvelope) continue
+      const legacyFingerprint = validatePublicKey(legacyEnvelope.publicKeyDerBase64).fingerprint
+      if (!hasMatchingActiveCredential(db, deviceId, legacyFingerprint)) {
+        throw new Error('The legacy device signing key does not match this device\'s active registered credential. No identity was changed.')
+      }
+      await decryptAndValidatePrivateKey(legacyEnvelope, safeStorage)
+      persistEnvelope(storageDirectory, legacyEnvelope)
+      envelope = legacyEnvelope
+      break
+    }
+  }
+
   if (!envelope && recoveryDirectory) {
     const recoveryDeviceDirectory = join(recoveryDirectory, deviceId)
     assertSafeDirectory(recoveryDeviceDirectory)
