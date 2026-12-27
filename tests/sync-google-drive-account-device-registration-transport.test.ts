@@ -103,9 +103,9 @@ test('lists unique account device registrations', async () => {
       assert.equal(url.searchParams.get('spaces'), 'appDataFolder')
       const query = url.searchParams.get('q') ?? ''
       assert.match(query, /appDataFolder/)
-      assert.match(query, /appProperties has \\{ key='productId' and value='brotherhood-movie-center' \\}/)
-      assert.match(query, /appProperties has \\{ key='workspaceId' and value='33333333-3333-4333-8333-333333333333' \\}/)
-      assert.match(query, /appProperties has \\{ key='recordType' and value='device-registration' \\}/)
+      assert.match(query, /appProperties has \{ key='productId' and value='brotherhood-movie-center' \}/)
+      assert.match(query, /appProperties has \{ key='workspaceId' and value='33333333-3333-4333-8333-333333333333' \}/)
+      assert.match(query, /appProperties has \{ key='recordType' and value='device-registration' \}/)
       return response({ files: [metadata()] })
     }
   })
