@@ -14,6 +14,8 @@ export interface GoogleDriveAutomaticWorkspace {
   workspaceId: string
   protocolVersion: 1
   createdTime?: string
+  /** True only when this call created and verified the workspace manifest. */
+  created?: boolean
 }
 
 function assertToken(token: string): void {
@@ -156,7 +158,7 @@ export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
       assertGoogleDriveAutomaticWorkspaceMatchesSaved(input.expectedWorkspaceId, existing[0].workspaceId)
     }
     await verifyWorkspaceManifest(existing[0], input.accessToken, fetcher)
-    return existing[0]
+    return { ...existing[0], created: false }
   }
   if (input.expectedWorkspaceId) {
     throw new Error('The saved Google Drive workspace was not found in this account. The app will not create a replacement workspace or risk separating your business data.')
@@ -211,7 +213,7 @@ export async function discoverOrCreateGoogleDriveAutomaticWorkspace(input: {
       throw new Error('Google Drive workspace creation was concurrent or ambiguous. Automatic sync is paused; no workspace was selected.')
     }
     await verifyWorkspaceManifest(created, input.accessToken, fetcher)
-    return created
+    return { ...created, created: true }
   } finally {
     body.fill(0)
     head.fill(0)
