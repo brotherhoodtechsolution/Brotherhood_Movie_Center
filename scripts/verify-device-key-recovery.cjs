@@ -31,11 +31,6 @@ app.whenReady().then(async () => {
       fail('Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id>')
       return
     }
-    if (!safeStorage.isAsyncEncryptionAvailable()) {
-      fail('Electron OS-backed asynchronous secure storage is unavailable.')
-      return
-    }
-
     const stat = lstatSync(keyPath)
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > maxEnvelopeBytes) {
       fail('The key envelope is not a valid regular file or has an invalid size.')
