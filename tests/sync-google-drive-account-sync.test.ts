@@ -1,11 +1,56 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown, pauseGoogleDriveAccountSync, runGoogleDriveAccountSync, waitForGoogleDriveAccountChanges } from '../src/main/database/sync-google-drive-account-sync.ts'
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
 const localId = '11111111-1111-4111-8111-111111111111'
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value !== null && typeof value === 'object') {
+    const item = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, canonical(item[key])]))
+  }
+  return value
+}
+
+function hash(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
+}
+
+function checkpointFor(registryDigest: string, origins: Array<{ deviceId: string; registrationGeneration: number }>): never {
+  const snapshotBody = {
+    protocolVersion: 1 as const,
+    snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    sourceDeviceId: localId,
+    sourceLastSequence: 0,
+    createdAt: '2026-12-26T10:00:00.000Z',
+    profile: {
+      syncId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      businessName: 'Brother Hood Movie Center',
+      phone: '', email: '', address: '', registrationNumber: '',
+      version: 1, updatedAt: null
+    },
+    businessDays: [], transactions: [], expenses: [], payments: [], tombstones: []
+  }
+  const snapshot = { ...snapshotBody, contentSha256: hash(snapshotBody) }
+  const body = {
+    protocolVersion: 2 as const,
+    checkpointId: '33333333-3333-4333-8333-333333333333',
+    workspaceId,
+    registryDigest,
+    createdAt: '2026-12-26T10:05:00.000Z',
+    snapshot,
+    originBaselines: origins.map(origin => ({ ...origin, highestContiguousSequence: 0 })),
+    schemaCompatibility: { minimum: 1 as const, maximum: 1 as const },
+    supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
+    recordCounts: { businessDays: 0, transactions: 0, expenses: 0, payments: 0, tombstones: 0 }
+  }
+  return { ...body, contentSha256: hash(body) } as never
+}
 
 function fixture(): Database.Database {
   const db = new Database(':memory:')
@@ -1149,13 +1194,19 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
   const db = fixture()
   let downloadCalls = 0
   const registryDigest = 'c'.repeat(64)
+  const registration = {
+    protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
+    deviceName: 'Test computer', supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
+    registeredAt: '2026-12-26T10:00:00.000Z'
+  }
+  const checkpoint = checkpointFor(registryDigest, [{ deviceId: localId, registrationGeneration: 1 }])
   const candidate = {
     fileId: 'drive_checkpoint_file_0000000001',
     workspaceId,
     checkpointId: '33333333-3333-4333-8333-333333333333',
     registryDigest,
     fileSha256: 'a'.repeat(64),
-    contentSha256: 'b'.repeat(64),
+    contentSha256: (checkpoint as { contentSha256: string }).contentSha256,
     size: 1024
   }
   const dependencies = {
@@ -1165,7 +1216,7 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
       discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
     }),
     reconcileDeviceRegistry: async () => ({
-      registrations: [] as never[],
+      registrations: [registration] as never[],
       registeredDeviceIds: new Set([localId]),
       registryDigest
     }),
@@ -1173,11 +1224,7 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
     discoverCheckpoints: async () => [candidate] as never[],
     downloadCheckpoint: async () => {
       downloadCalls += 1
-      return {
-        registryDigest,
-        checkpointId: candidate.checkpointId,
-        workspaceId
-      } as never
+      return checkpoint
     }
   }
   try {
@@ -1204,6 +1251,51 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
       dependencies
     })
     assert.equal(downloadCalls, 2)
+  } finally {
+    db.close()
+  }
+})
+
+test('validates a lone checkpoint against every registered account device before caching it', async () => {
+  const db = fixture()
+  const registryDigest = 'd'.repeat(64)
+  const remoteId = '44444444-4444-4444-8444-444444444444'
+  const registration = (deviceId: string) => ({
+    protocolVersion: 1, workspaceId, deviceId, registrationGeneration: 1,
+    deviceName: 'Account computer',
+    supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
+    registeredAt: '2026-12-26T10:00:00.000Z'
+  })
+  const checkpoint = checkpointFor(registryDigest, [{ deviceId: localId, registrationGeneration: 1 }])
+  const candidate = {
+    fileId: 'drive_checkpoint_file_0000000002',
+    workspaceId,
+    checkpointId: '33333333-3333-4333-8333-333333333333',
+    registryDigest,
+    fileSha256: 'a'.repeat(64),
+    contentSha256: (checkpoint as { contentSha256: string }).contentSha256,
+    size: 1024
+  }
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [registration(localId), registration(remoteId)] as never[],
+          registeredDeviceIds: new Set([localId, remoteId]),
+          registryDigest
+        }),
+        discoverCheckpoints: async () => [candidate] as never[],
+        downloadCheckpoint: async () => checkpoint
+      }
+    }), /does not cover the complete account registry/)
   } finally {
     db.close()
   }
