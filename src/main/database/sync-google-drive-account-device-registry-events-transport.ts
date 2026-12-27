@@ -208,8 +208,24 @@ export async function listGoogleDriveAccountDeviceRegistryEvents(input: {
     if (!Array.isArray(data.files) || data.files.length > 100) throw new Error('Google Drive registry event listing is invalid or oversized.')
     for (const file of data.files) {
       const ref = parseReference(file, input.workspaceId)
-      if (results.has(ref.eventId)) throw new Error('Duplicate account registry event identities exist. Automatic sync is paused.')
-      results.set(ref.eventId, ref)
+      const existing = results.get(ref.eventId)
+      if (existing) {
+        // Drive can contain duplicate immutable files after an interrupted or
+        // concurrent retry. Collapse only byte-identity claims that agree on
+        // every signed event field and content digest. The selected reference
+        // is still downloaded and its body digest-verified by the registry
+        // reconciler. Any disagreement remains a hard recovery condition.
+        if (existing.workspaceId !== ref.workspaceId ||
+            existing.deviceId !== ref.deviceId ||
+            existing.registrationGeneration !== ref.registrationGeneration ||
+            existing.eventType !== ref.eventType ||
+            existing.digest !== ref.digest) {
+          throw new Error('Conflicting duplicate account registry event identities exist. Automatic sync is paused for recovery.')
+        }
+        if (ref.fileId.localeCompare(existing.fileId) < 0) results.set(ref.eventId, ref)
+      } else {
+        results.set(ref.eventId, ref)
+      }
       if (results.size > MAX_RECORDS) throw new Error('Account registry event count exceeds the safe limit.')
     }
     pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : undefined

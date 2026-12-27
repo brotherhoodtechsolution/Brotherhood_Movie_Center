@@ -123,11 +123,28 @@ test('downloads and verifies registry event identity and digest', async () => {
   assert.deepEqual(result, event)
 })
 
-test('rejects duplicate event identities and tampered event content', async () => {
+test('deduplicates identical immutable registry event references deterministically', async () => {
+  const duplicate = { ...metadata(), id: 'drive_registry_event_987654321' }
+  const result = await listGoogleDriveAccountDeviceRegistryEvents({
+    accessToken: token, workspaceId: event.workspaceId,
+    fetcher: async () => response({ files: [duplicate, metadata()] })
+  })
+  assert.equal(result.length, 1)
+  assert.equal(result[0].eventId, event.eventId)
+  assert.equal(result[0].digest, digest)
+  assert.equal(result[0].fileId, fileId)
+})
+
+test('rejects conflicting duplicate registry event identities and tampered content', async () => {
+  const conflicting = {
+    ...metadata(),
+    id: 'drive_registry_event_987654321',
+    appProperties: { ...metadata().appProperties, digest: 'b'.repeat(64) }
+  }
   await assert.rejects(listGoogleDriveAccountDeviceRegistryEvents({
     accessToken: token, workspaceId: event.workspaceId,
-    fetcher: async () => response({ files: [metadata(), { ...metadata(), id: 'drive_registry_event_987654321' }] })
-  }), /Duplicate account registry event identities/)
+    fetcher: async () => response({ files: [metadata(), conflicting] })
+  }), /Conflicting duplicate account registry event identities/)
   await assert.rejects(downloadGoogleDriveAccountDeviceRegistryEvent({
     accessToken: token,
     reference: {
