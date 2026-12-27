@@ -790,3 +790,37 @@ test('rotates bounded receive batches so a blocked high-volume origin cannot sta
     db.close()
   }
 })
+
+
+test('marks a paginated initial scan pending even when a full page batch contains no journal records', async () => {
+  const db = dbFixture()
+  let pageCalls = 0
+  try {
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) {
+          return driveResponse({ startPageToken: 'initial-scan-boundary' })
+        }
+        if (url.pathname.endsWith('/files')) {
+          pageCalls += 1
+          return driveResponse({ files: [], nextPageToken: 'initial-page-' + pageCalls })
+        }
+        throw new Error('Unexpected request during bounded initial scan.')
+      }
+    })
+
+    assert.equal(pageCalls, 100)
+    assert.equal(result.pendingCount, 0, 'there are no staged journal records yet')
+    assert.equal(result.feedScanPending, true, 'the scan still has more Drive pages')
+    const window = db.prepare(
+      'SELECT phase, scan_kind, next_page_token FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?'
+    ).get(workspaceId) as { phase: string; scan_kind: string; next_page_token: string }
+    assert.equal(window.phase, 'collecting')
+    assert.equal(window.scan_kind, 'initial_journal')
+    assert.equal(window.next_page_token, 'initial-page-100')
+  } finally {
+    db.close()
+  }
+})
