@@ -143,6 +143,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     incomingVersion: number
     reason: string
     detectedAt: string
+    keepLocalAvailable: boolean
   }[]
 }>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
 
@@ -1219,11 +1220,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                 Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}
               </span>
               <strong>{conflict.reason}</strong>
-              {(conflict.entityType === 'transaction' || conflict.entityType === 'expense' || conflict.entityType === 'business_profile') &&
-                conflict.operation === 'UPDATE' &&
-                conflict.reason === 'The incoming version does not directly follow the local version.' &&
-                conflict.localVersion !== null &&
-                conflict.incomingVersion >= conflict.localVersion && (
+              {conflict.keepLocalAvailable && (
                 <button
                   className="sync-action-button sync-action-secondary"
                   type="button"
