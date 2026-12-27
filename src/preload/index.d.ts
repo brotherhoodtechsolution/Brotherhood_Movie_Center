@@ -12,7 +12,7 @@ interface BrotherHoodAPI {
   logout: () => Promise<{ success: boolean }>
   changePassword: (data: { currentPassword: string; newPassword: string }) => Promise<{ success: boolean }>
   getGoogleDriveSyncStatus: () => Promise<{ connected: boolean; folderConfigured: boolean; accountConnected: boolean; automaticWorkspaceConfigured: boolean; automaticSyncReady: boolean; workspaceId: string | null; syncState: string; lastSuccessfulSyncAt: string | null; lastSyncError: string | null; lastPublishedCount: number; lastReceivedCount: number; conflictCount: number; waitingForSequence: number; pendingReceiveCount: number; pendingPublishCount: number; pendingConflictCount: number; pendingConflicts: { id: string; entityType: string; operation: 'INSERT' | 'UPDATE' | 'DELETE'; localVersion: number | null; incomingVersion: number; reason: string; detectedAt: string }[] }>
-  connectGoogleDriveAutomaticSync: () => Promise<{
+  connectGoogleDriveAutomaticSync: (forceReauthorization?: boolean) => Promise<{
     success: true; connected: true; workspaceId: string;
     initialSync:
       | { status: 'published'; snapshotId: string; sourceLastSequence: number }
