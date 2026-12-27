@@ -204,16 +204,25 @@ function parseReference(value: unknown, workspaceId: string): GoogleDriveAccount
   const app = props as Record<string, unknown>
   const deviceId = app.deviceId
   const generation = Number(app.registrationGeneration)
-  if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id) || file.mimeType !== 'application/json' ||
-      typeof deviceId !== 'string' || !UUID.test(deviceId) ||
-      !/^\d{1,8}$/.test(String(app.registrationGeneration)) || !Number.isSafeInteger(generation) || generation < 1 ||
-      file.name !== PREFIX + deviceId + '-g' + generation + '.json' ||
-      app.productId !== PRODUCT || app.workspaceId !== workspaceId || app.recordType !== 'device-registration' ||
-      typeof app.digest !== 'string' || !/^[a-f0-9]{64}$/.test(app.digest) ||
-      (file.trashed !== undefined && file.trashed !== false)) {
-    throw new Error('Google Drive device registration listing metadata failed validation.')
+  const invalid: string[] = []
+  if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id)) invalid.push('id')
+  if (file.mimeType !== 'application/json') invalid.push('mimeType')
+  if (typeof deviceId !== 'string' || !UUID.test(deviceId)) invalid.push('appProperties.deviceId')
+  if (!/^\d{1,8}$/.test(String(app.registrationGeneration)) || !Number.isSafeInteger(generation) || generation < 1) {
+    invalid.push('appProperties.registrationGeneration')
   }
-  return { fileId: file.id, workspaceId, deviceId, registrationGeneration: generation, digest: app.digest }
+  if (typeof deviceId === 'string' && UUID.test(deviceId) &&
+      file.name !== PREFIX + deviceId + '-g' + generation + '.json') invalid.push('name')
+  if (app.productId !== PRODUCT) invalid.push('appProperties.productId')
+  if (app.workspaceId !== workspaceId) invalid.push('appProperties.workspaceId')
+  if (app.recordType !== 'device-registration') invalid.push('appProperties.recordType')
+  if (typeof app.digest !== 'string' || !/^[a-f0-9]{64}$/.test(app.digest)) invalid.push('appProperties.digest')
+  if (file.trashed !== undefined && file.trashed !== false) invalid.push('trashed')
+  if (invalid.length) {
+    // Report field names only; never include Drive IDs or metadata values in logs.
+    throw new Error('Google Drive device registration listing metadata failed validation (invalid fields: ' + invalid.join(', ') + ').')
+  }
+  return { fileId: file.id as string, workspaceId, deviceId: deviceId as string, registrationGeneration: generation, digest: app.digest as string }
 }
 
 /** Lists the account's registrations with strict pagination and duplicate checks. */
