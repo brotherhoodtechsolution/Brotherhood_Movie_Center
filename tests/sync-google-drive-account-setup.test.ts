@@ -54,8 +54,8 @@ test('allows an interrupted setup to retry and enables sync only after both stag
   const db = fixture()
   try {
     let registrationAttempts = 0
-    const initializeWorkspace = async () => ({ status: 'restored' })
-    const registerDevice = async () => {
+    const initializeWorkspace = async (): Promise<{ status: string }> => ({ status: 'restored' })
+    const registerDevice = async (): Promise<{ deviceId: string }> => {
       registrationAttempts += 1
       if (registrationAttempts === 1) throw new Error('temporary Drive failure')
       return { deviceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
