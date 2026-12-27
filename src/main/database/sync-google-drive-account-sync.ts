@@ -245,6 +245,7 @@ export function runGoogleDriveAccountSync(input: {
   safeStorage: SecureStorageAdapter
   workspaceId: string
   storageDirectory?: string
+  recoveryDirectory?: string
   platform?: NodeJS.Platform
   dependencies?: SyncDependencies
 }): Promise<GoogleDriveAccountSyncResult> {
@@ -294,6 +295,7 @@ export function runGoogleDriveAccountSync(input: {
           db: input.db,
           safeStorage: input.safeStorage,
           storageDirectory: input.storageDirectory,
+          ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
           accessToken,
           registration: localRegistration,
           ...(input.platform ? { platform: input.platform } : {})
