@@ -48,6 +48,27 @@ function readCurrentEntity(db: Database.Database, conflict: ConflictRow): {
   amountPaid?: number
   openingPaidBalance?: number
 } {
+  if (conflict.entity_type === 'business_profile') {
+    const row = db.prepare(`
+      SELECT id, version, sync_id AS syncId, business_name AS businessName,
+        phone, email, address, registration_number AS registrationNumber
+      FROM business_profile WHERE sync_id = ?
+    `).get(conflict.entity_sync_id) as {
+      id: number; version: number; syncId: string; businessName: string
+      phone: string; email: string; address: string; registrationNumber: string
+    } | undefined
+    if (!row) throw new Error('The conflicted business profile no longer exists. Manual reconciliation is required.')
+    return {
+      id: row.id,
+      version: row.version,
+      payload: {
+        syncId: row.syncId, version: row.version, businessName: row.businessName,
+        phone: row.phone, email: row.email, address: row.address,
+        registrationNumber: row.registrationNumber
+      }
+    }
+  }
+
   if (conflict.entity_type === 'expense') {
     const row = db.prepare(`
       SELECT e.id, e.version, e.sync_id AS syncId, e.entry_order AS entryOrder,
@@ -138,7 +159,7 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
     if (conflict.reason !== 'The incoming version does not directly follow the local version.') {
       throw new Error('Only straightforward version-gap conflicts can use automatic keep-local resolution. This conflict requires manual reconciliation.')
     }
-    if (!['transaction', 'expense'].includes(conflict.entity_type) ||
+    if (!['transaction', 'expense', 'business_profile'].includes(conflict.entity_type) ||
         conflict.operation !== 'UPDATE' ||
         conflict.local_version === null ||
         !Number.isSafeInteger(conflict.local_version) ||
@@ -217,7 +238,8 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
     }
 
     const baseVersion = Math.max(current.version, conflict.incoming_version)
-    const table = conflict.entity_type === 'transaction' ? 'daily_transactions' : 'daily_expenses'
+    const table = conflict.entity_type === 'transaction' ? 'daily_transactions'
+      : conflict.entity_type === 'expense' ? 'daily_expenses' : 'business_profile'
     const before = db.prepare(
       'SELECT COUNT(*) AS count FROM sync_queue'
     ).get() as { count: number }
