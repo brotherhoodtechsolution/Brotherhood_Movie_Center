@@ -112,6 +112,8 @@ test('missing primary and recovery keys never generate a replacement for a regis
   const db = createDatabase()
 
   try {
+    await ensureLocalDeviceSigningKey(db, createTestSafeStorage(), primaryDirectory, 'win32')
+    unlinkSync(join(primaryDirectory, 'device-signing-key.json'))
     await assert.rejects(
       ensureLocalDeviceSigningKey(db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory),
       /Registered local credential exists but its private key file is missing/
