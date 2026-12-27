@@ -429,6 +429,28 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     verifiedEventReferences.push({ reference, event })
   }
 
+  // Retirement acknowledgement coverage is meaningful only for the exact
+  // membership snapshot that was checked. A new registration or retirement
+  // event published while acknowledgements were being downloaded must not be
+  // silently omitted from the coverage decision. Re-read every registry
+  // membership stream and fail closed if any immutable reference changed.
+  const [registrationsAfterCoverage, eventsAfterCoverage,
+    finalizationsAfterCoverage, retirementEventsAfterCoverage] = await Promise.all([
+    list({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher }),
+    listEvents({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher }),
+    listRetirementFinalizations({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher }),
+    listRetirementEventsV2({ accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher })
+  ])
+  const referenceDigest = (items: readonly unknown[]) => digest([...items].sort((left, right) =>
+    canonical(left).localeCompare(canonical(right))))
+  const expectedEventReferences = verifiedEventReferences.map(item => item.reference)
+  if (referenceDigest(registrationsAfterCoverage) !== referenceDigest(references) ||
+      referenceDigest(eventsAfterCoverage) !== referenceDigest(expectedEventReferences) ||
+      referenceDigest(finalizationsAfterCoverage) !== referenceDigest(finalizationReferences) ||
+      referenceDigest(retirementEventsAfterCoverage) !== referenceDigest(retirementEventReferences)) {
+    throw new Error('The Google account device registry changed while retirement coverage was being verified. Retry synchronization to verify the complete current membership.')
+  }
+
   verifiedCredentialDigests.sort((a, b) =>
     a.deviceId.localeCompare(b.deviceId) || a.registrationGeneration - b.registrationGeneration)
   const completeRegistryDigest = digest({
