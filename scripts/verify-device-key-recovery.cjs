@@ -64,7 +64,49 @@ app.whenReady().then(async () => {
       return
     }
 
-    const decrypted = await safeStorage.decryptStringAsync(encrypted)
+    console.log('Electron version:', process.versions.electron)
+    console.log('Windows secure-storage backend:',
+      typeof safeStorage.getSelectedStorageBackend === 'function'
+        ? safeStorage.getSelectedStorageBackend()
+        : 'not reported')
+    console.log('Synchronous secure storage available:',
+      typeof safeStorage.isEncryptionAvailable === 'function'
+        ? safeStorage.isEncryptionAvailable()
+        : 'not reported')
+    console.log('Asynchronous secure storage available:',
+      typeof safeStorage.isAsyncEncryptionAvailable === 'function'
+        ? safeStorage.isAsyncEncryptionAvailable()
+        : 'not reported')
+
+    let decrypted
+    const decryptErrors = []
+    if (typeof safeStorage.decryptString === 'function') {
+      try {
+        decrypted = safeStorage.decryptString(encrypted)
+        console.log('Decryption method: synchronous')
+      } catch (error) {
+        decryptErrors.push(`synchronous: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else {
+      decryptErrors.push('synchronous: API unavailable')
+    }
+
+    if (decrypted === undefined && typeof safeStorage.decryptStringAsync === 'function' &&
+        safeStorage.isAsyncEncryptionAvailable()) {
+      try {
+        decrypted = await safeStorage.decryptStringAsync(encrypted)
+        console.log('Decryption method: asynchronous')
+      } catch (error) {
+        decryptErrors.push(`asynchronous: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else if (decrypted === undefined) {
+      decryptErrors.push('asynchronous: API unavailable or OS-backed async encryption unavailable')
+    }
+
+    if (decrypted === undefined) {
+      fail(`No supported Electron safeStorage API could decrypt this key envelope (${decryptErrors.join('; ')}).`)
+      return
+    }
     const privateKey = createPrivateKey(decrypted)
     if (privateKey.asymmetricKeyType !== 'ed25519') {
       fail('The decrypted private key is not Ed25519.')
