@@ -26,6 +26,7 @@ type FixtureOptions = {
   localVersion?: number
   incomingVersion?: number
   reason?: string
+  unit?: number | string
 }
 
 function fixture(options: FixtureOptions = {}): Database.Database {
@@ -69,11 +70,11 @@ function fixture(options: FixtureOptions = {}): Database.Database {
       INSERT INTO daily_transactions(
         business_day_id, entry_order, category, unit, price, customer_name,
         amount_paid, opening_paid_balance, sync_id, version
-      ) VALUES (1, 1, 'print', 1, 100, 'Customer', ?, ?, ?, ?)
-    `).run(options.amountPaid ?? 0, options.openingPaidBalance ?? 0, entityId, localVersion)
+      ) VALUES (1, 1, 'print', ?, 100, 'Customer', ?, ?, ?, ?)
+    `).run(options.unit ?? 1, options.amountPaid ?? 0, options.openingPaidBalance ?? 0, entityId, localVersion)
     localPayload = {
       syncId: entityId, version: localVersion, businessDaySyncId: businessDayId,
-      entryOrder: 1, category: 'print', unit: 1, price: 100,
+      entryOrder: 1, category: 'print', unit: options.unit ?? 1, price: 100,
       customerName: 'Customer', amountPaid: options.amountPaid ?? 0,
       openingPaidBalance: options.openingPaidBalance ?? 0
     }
@@ -356,5 +357,17 @@ test('keeps the local business profile and publishes a corrective version for a 
     assert.equal(queued.entityVersion, 4)
     assert.equal(JSON.parse(queued.payload).businessName, 'Brother Hood Movie Center')
     assert.equal((db.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status, 'resolved')
+  } finally { db.close() }
+})
+
+
+test('keeps a textual transaction quantity unit during conflict correction', () => {
+  const db = fixture({ entityType: 'transaction', unit: 'box' })
+  try {
+    const result = resolveGoogleDriveSyncConflictKeepLocal(db, { conflictId, actorUserId: 1, workspaceId })
+    assert.equal(result.policy, 'keep_local')
+    const row = db.prepare('SELECT unit, version FROM daily_transactions WHERE sync_id = ?').get(entityId) as { unit: string; version: number }
+    assert.equal(row.unit, 'box')
+    assert.equal(row.version, 4)
   } finally { db.close() }
 })
