@@ -14,7 +14,7 @@ const conflictId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const changeId = 'ffffffffffffffffffffffffffffffff'
 
 type FixtureOptions = {
-  entityType?: 'transaction' | 'expense' | 'business_day'
+  entityType?: 'transaction' | 'expense' | 'business_day' | 'business_profile'
   operation?: 'UPDATE' | 'DELETE'
   amountPaid?: number
   openingPaidBalance?: number
@@ -92,12 +92,20 @@ function fixture(options: FixtureOptions = {}): Database.Database {
       entryOrder: 1, usedFor: 'Office supplies', cost: 20
     }
     incomingPayload = { ...localPayload, version: incomingVersion, cost: 35 }
-  } else {
+  } else if (entityType === 'business_day') {
     localPayload = {
       syncId: entityId, version: 1, ethiopianYear: 2018,
       ethiopianMonth: 1, ethiopianDay: 1, gregorianDate: null
     }
     incomingPayload = { ...localPayload, version: 3 }
+  } else {
+    db.prepare('UPDATE business_profile SET sync_id = ?, version = ? WHERE id = 1').run(entityId, localVersion)
+    localPayload = {
+      syncId: entityId, version: localVersion,
+      businessName: 'Brother Hood Movie Center', phone: '', email: '',
+      address: '', registrationNumber: ''
+    }
+    incomingPayload = { ...localPayload, version: incomingVersion, businessName: 'Remote Business Name' }
   }
   db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
 
@@ -320,4 +328,33 @@ test('rolls back the entity version and conflict state if corrective journal pub
   } finally {
     db.close()
   }
+})
+
+
+test('keeps the local business profile and publishes a corrective version for a version-gap conflict', () => {
+  const db = fixture({ entityType: 'business_profile' })
+  try {
+    const result = resolveGoogleDriveSyncConflictKeepLocal(db, {
+      conflictId, actorUserId: 1, workspaceId
+    })
+    assert.equal(result.resultingEntityVersion, 4)
+    const profile = db.prepare(`
+      SELECT business_name AS businessName, phone, email, address,
+        registration_number AS registrationNumber, version
+      FROM business_profile WHERE id = 1
+    `).get()
+    assert.deepEqual(profile, {
+      businessName: 'Brother Hood Movie Center',
+      phone: '', email: '', address: '', registrationNumber: '', version: 4
+    })
+    const queued = db.prepare(`
+      SELECT entity_type AS entityType, operation, entity_version AS entityVersion, payload
+      FROM sync_queue WHERE entity_sync_id = ?
+    `).get(entityId) as { entityType: string; operation: string; entityVersion: number; payload: string }
+    assert.equal(queued.entityType, 'business_profile')
+    assert.equal(queued.operation, 'UPDATE')
+    assert.equal(queued.entityVersion, 4)
+    assert.equal(JSON.parse(queued.payload).businessName, 'Brother Hood Movie Center')
+    assert.equal((db.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status, 'resolved')
+  } finally { db.close() }
 })
