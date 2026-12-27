@@ -1169,7 +1169,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <div className="sync-info-icon"><Cloud size={19} /></div>
         <div>
           <span>GOOGLE ACCOUNT</span>
-          <strong>{googleDriveLoading ? 'Checking...' : googleDriveWorkspaceReady ? 'Connected · Sync active' : googleDriveConnected ? 'Connected · Setup incomplete' : 'Not connected'}</strong>
+          <strong>{googleDriveLoading ? 'Checking...' : !googleDriveConnected ? 'Not connected' : !googleDriveWorkspaceReady ? 'Connected · Setup incomplete' : googleDriveSyncStatus.syncState === 'offline' ? 'Connected · Waiting for internet' : googleDriveSyncStatus.syncState === 'error' ? 'Connected · Needs attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Connected · Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Connected · Synchronizing' : 'Connected · Automatic sync ready'}</strong>
           <p>Connected computers use the same private cloud workspace. Initial restore is automatic on an empty computer.</p>
         </div>
       </div>
@@ -1178,6 +1178,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       <h4>Automatic account sync</h4>
       <p>Use the same Google account on every computer. No folder selection, device pairing, QR code, or manual send/receive step is needed for the new account-based sync.</p>
       <p>Google sign-in credentials are protected by this computer&apos;s operating-system secure storage. Keep two-step verification enabled on your Google account.</p>
+      <p><strong>Privacy:</strong> synced business records are stored in this Google account&apos;s app data. The app verifies data integrity, but does not provide end-to-end encryption against Google or anyone who can access this Google account. Only connect computers you trust.</p>
       <p>To switch to a different Google account, disconnect this computer first. Disconnecting removes only this computer&apos;s saved connection; it does not delete cloud data or local business records.</p>
       <div className="sync-readiness-note">
         <strong>How it works</strong>
