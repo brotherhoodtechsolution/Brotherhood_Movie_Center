@@ -198,9 +198,7 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         const receiverState = resolveAccountCheckpointReceiverState({
           hasBusinessHistory: hasGoogleDriveBootstrapBusinessHistory(input.db),
           hasPriorWorkspaceImport: Boolean(priorImport),
-          isLocalDeviceRegistered: registry.registrations.some(
-            registration => registration.deviceId === local?.setting_value
-          ),
+          isLocalDeviceRegistered: registry.activeDeviceIds?.has(local?.setting_value ?? '') ?? false,
           localDeviceId: local?.setting_value ?? null,
           checkpointSourceDeviceId: checkpoint.snapshot.sourceDeviceId
         })
