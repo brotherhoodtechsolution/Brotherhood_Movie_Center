@@ -809,6 +809,64 @@ test('defers checkpoint capture without failing sync when the bounded local outb
   }
 })
 
+test('verifies every checkpoint candidate before accepting a registry checkpoint set', async () => {
+  const db = fixture()
+  const registryDigest = 'c'.repeat(64)
+  const references = [
+    {
+      registryDigest,
+      checkpointId: '11111111-1111-4111-8111-111111111111',
+      fileId: 'drive_checkpoint_file_111',
+      fileSha256: 'a'.repeat(64),
+      contentSha256: 'b'.repeat(64),
+      size: 1024
+    },
+    {
+      registryDigest,
+      checkpointId: '22222222-2222-4222-8222-222222222222',
+      fileId: 'drive_checkpoint_file_222',
+      fileSha256: 'c'.repeat(64),
+      contentSha256: 'd'.repeat(64),
+      size: 2048
+    }
+  ]
+  const downloaded: string[] = []
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [] as never[],
+          registeredDeviceIds: new Set([localId]),
+          registryDigest
+        }),
+        discoverCheckpoints: async () => references as never[],
+        downloadCheckpoint: async ({ reference }) => {
+          downloaded.push(reference.checkpointId)
+          if (downloaded.length === 2) {
+            throw new Error('The second checkpoint body failed integrity verification.')
+          }
+          return {
+            registryDigest,
+            checkpointId: reference.checkpointId,
+            workspaceId
+          } as never
+        }
+      }
+    }), /second checkpoint body failed integrity verification/)
+    assert.deepEqual(downloaded, references.map(reference => reference.checkpointId))
+  } finally {
+    db.close()
+  }
+})
+
 test('does not trust checkpoint metadata when downloaded checkpoint verification fails', async () => {
   const db = fixture()
   let captureCalls = 0
