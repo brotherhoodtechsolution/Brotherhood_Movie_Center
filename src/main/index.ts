@@ -231,7 +231,7 @@ app.whenReady().then(async () => {
   // storage helper verifies the active DB credential and decrypts the private
   // key before writing a canonical copy. The legacy source is never removed.
   const legacyDevelopmentSecureSyncDirectory = join(
-    secureSyncDirectory,
+    app.getPath('userData'),
     'BrotherHoodMovieCenter',
     'secure-sync'
   )
