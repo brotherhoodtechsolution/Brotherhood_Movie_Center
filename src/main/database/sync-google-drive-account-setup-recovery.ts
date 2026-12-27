@@ -61,9 +61,17 @@ export function createGoogleDriveAccountSetupRecovery(input: {
           safeStorage: input.safeStorage,
           storageDirectory: input.storageDirectory
         })
-        if (result.status === 'skipped' || result.status === 'already-ready') {
+        if (result.status === 'already-ready') {
           terminal = true
           clearTimer()
+          return
+        }
+        if (result.status === 'skipped') {
+          // No account may be connected yet when the app starts. Keep the
+          // lightweight poll alive so a connection created later in this same
+          // session can still recover automatically without an app restart.
+          failures = 0
+          nextAttemptAt = 0
           return
         }
         failures = 0
