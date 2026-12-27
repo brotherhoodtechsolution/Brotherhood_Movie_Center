@@ -235,6 +235,46 @@ test('automatic account scheduler retries queued work after an offline request r
 })
 
 
+test('scheduler performs its first eligible sync immediately on startup', async () => {
+  const db = createSettingsDatabase()
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+  setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+  setting.run('google_drive_auto_sync_ready', 'true')
+  createAccountSyncTables(db)
+  let attempts = 0
+  let signalStarted!: () => void
+  const started = new Promise<void>(resolve => { signalStarted = resolve })
+  const scheduler = createGoogleDriveSyncScheduler({
+    db,
+    safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+    getAutomaticAccessToken: async () => {
+      attempts += 1
+      signalStarted()
+      return 'startup_google_access_token'
+    },
+    publishCloudChange: async () => ({ status: 'idle' }),
+    receiveCloudChanges: async () => ({
+      discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+    })
+  })
+  try {
+    scheduler.start()
+    await Promise.race([
+      started,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Startup sync did not begin immediately.')), 1_000))
+    ])
+    await scheduler.stop()
+    assert.equal(attempts, 1)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'idle')
+  } finally {
+    await scheduler.stop()
+    db.close()
+  }
+})
+
 function createAccountSyncTables(db: Database.Database): void {
   db.exec(`
     CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
