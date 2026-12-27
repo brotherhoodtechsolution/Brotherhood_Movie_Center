@@ -82,7 +82,7 @@ function metadata(acknowledgement: GoogleDriveAccountDeviceRetirementAcknowledge
   }
 }
 
-function mockFetcher(acknowledgement: GoogleDriveAccountDeviceRetirementAcknowledgement, existing: boolean) {
+function mockFetcher(acknowledgement: GoogleDriveAccountDeviceRetirementAcknowledgement, existing: boolean): { fetcher: typeof fetch; calls: string[] } {
   const file = metadata(acknowledgement)
   const calls: string[] = []
   let published = existing
