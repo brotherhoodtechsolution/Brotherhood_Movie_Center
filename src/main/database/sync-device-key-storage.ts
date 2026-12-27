@@ -151,9 +151,9 @@ async function decryptAndValidatePrivateKey(
   safeStorage: SecureStorageAdapter
 ): Promise<{ privateKey: KeyObject; rotatedCiphertext?: string }> {
   let decrypted: { result: string; shouldReEncrypt: boolean }
-  const encrypted = Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64')
+  const encryptedPayload = Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64')
   try {
-    decrypted = await safeStorage.decryptStringAsync(encrypted)
+    decrypted = await safeStorage.decryptStringAsync(encryptedPayload)
   } catch (asyncError) {
     // Electron's async safeStorage API can reject older Windows DPAPI payloads
     // that remain readable through the synchronous API. Try that compatibility
@@ -165,7 +165,7 @@ async function decryptAndValidatePrivateKey(
     }
     try {
       decrypted = {
-        result: safeStorage.decryptString(encrypted),
+        result: safeStorage.decryptString(encryptedPayload),
         shouldReEncrypt: false
       }
     } catch {
