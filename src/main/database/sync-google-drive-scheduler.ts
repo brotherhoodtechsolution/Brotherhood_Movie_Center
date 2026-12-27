@@ -187,7 +187,8 @@ export function createGoogleDriveSyncScheduler(input: {
         void runScheduled().catch((error) => input.onError?.(error))
       }, intervalMs)
       timer.unref?.()
-      // Startup is automatic, so it must respect any retry deadline restored from SQLite.\n      void runScheduled().catch((error) => input.onError?.(error))
+      // Startup is automatic, so it must respect any retry deadline restored from SQLite.
+      void runScheduled().catch((error) => input.onError?.(error))
     },
     stop: async () => {
       if (timer) clearInterval(timer)
