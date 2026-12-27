@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { generateKeyPairSync } from 'node:crypto'
+import Database from 'better-sqlite3'
+import { test } from 'node:test'
+import { ensureLocalDeviceSigningKey, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
+
+const DEVICE_ID = '95f78a37-5041-43c1-80a3-99b7729e58fd'
+
+function createDatabase(): Database.Database {
+  const db = new Database(':memory:')
+  db.exec(`
+    CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+    CREATE TABLE devices(id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE device_credentials(
+      credential_id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      algorithm TEXT NOT NULL,
+      public_key_der_base64 TEXT NOT NULL,
+      key_fingerprint_sha256 TEXT NOT NULL,
+      status TEXT NOT NULL,
+      activated_at TEXT
+    );
+    INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', '${DEVICE_ID}');
+    INSERT INTO devices(id, status) VALUES ('${DEVICE_ID}', 'active');
+  `)
+  return db
+}
+
+function createTestSafeStorage(): SecureStorageAdapter {
+  return {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => 'test',
+    encryptStringAsync: async value => Buffer.from(value, 'utf8'),
+    decryptStringAsync: async value => ({ result: value.toString('utf8'), shouldReEncrypt: false })
+  }
+}
+
+test('device signing key is mirrored encrypted and restored only for the matching registered identity', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  mkdirSync(primaryDirectory, { recursive: true })
+  const db = createDatabase()
+
+  try {
+    const first = await ensureLocalDeviceSigningKey(
+      db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory
+    )
+    const backupPath = join(recoveryDirectory, DEVICE_ID, 'device-signing-key.json')
+    const primaryPath = join(primaryDirectory, 'device-signing-key.json')
+    assert.equal(existsSync(backupPath), true)
+    assert.equal(existsSync(primaryPath), true)
+
+    const backupBefore = readFileSync(backupPath, 'utf8')
+    unlinkSync(primaryPath)
+
+    const restored = await ensureLocalDeviceSigningKey(
+      db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory
+    )
+    assert.equal(restored.deviceId, first.deviceId)
+    assert.equal(restored.publicKeyDerBase64, first.publicKeyDerBase64)
+    assert.equal(existsSync(primaryPath), true)
+    assert.equal(readFileSync(backupPath, 'utf8'), backupBefore)
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('device signing key recovery refuses a backup whose public key differs from the active credential', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-mismatch-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  const db = createDatabase()
+
+  try {
+    const first = await ensureLocalDeviceSigningKey(
+      db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory
+    )
+    const primaryPath = join(primaryDirectory, 'device-signing-key.json')
+    const backupPath = join(recoveryDirectory, DEVICE_ID, 'device-signing-key.json')
+    const envelope = JSON.parse(readFileSync(backupPath, 'utf8')) as {
+      publicKeyDerBase64: string
+      encryptedPrivateKeyBase64: string
+      [key: string]: unknown
+    }
+    const other = generateKeyPairSync('ed25519').publicKey
+      .export({ format: 'der', type: 'spki' }).toString('base64')
+    envelope.publicKeyDerBase64 = other
+    writeFileSync(backupPath, JSON.stringify(envelope), 'utf8')
+    unlinkSync(primaryPath)
+
+    await assert.rejects(
+      ensureLocalDeviceSigningKey(db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory),
+      /does not match this device's active registered credential/
+    )
+    assert.equal(existsSync(primaryPath), false)
+    assert.equal(first.deviceId, DEVICE_ID)
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('missing primary and recovery keys never generate a replacement for a registered device', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-missing-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  const db = createDatabase()
+
+  try {
+    await assert.rejects(
+      ensureLocalDeviceSigningKey(db, createTestSafeStorage(), primaryDirectory, 'win32', recoveryDirectory),
+      /Registered local credential exists but its private key file is missing/
+    )
+    assert.equal(existsSync(join(primaryDirectory, 'device-signing-key.json')), false)
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
