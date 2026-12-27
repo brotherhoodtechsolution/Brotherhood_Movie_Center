@@ -95,7 +95,7 @@ function readCurrentSnapshot(db: Database.Database, conflict: ConflictEligibilit
       WHERE t.sync_id = ?
     `).get(conflict.entity_sync_id) as {
       id: number; version: number; syncId: string; entryOrder: number; category: string
-      unit: number; price: number; customerName: string; amountPaid: number
+      unit: number | string; price: number; customerName: string; amountPaid: number
       openingPaidBalance: number; businessDaySyncId: string
     } | undefined
     if (!row) return null
