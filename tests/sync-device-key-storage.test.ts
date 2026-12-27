@@ -52,10 +52,31 @@ function createTestSafeStorage(): SecureStorageAdapter {
   }
 }
 
-test('device signing key falls back to synchronous safeStorage for legacy Windows ciphertext', async () => {
+test('device signing key restores a registered legacy Windows key through synchronous safeStorage', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-sync-fallback-'))
   const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  const recoveryDeviceDirectory = join(recoveryDirectory, DEVICE_ID)
+  mkdirSync(recoveryDeviceDirectory, { recursive: true })
   const db = createDatabase()
+  const pair = generateKeyPairSync('ed25519')
+  const privateKeyPem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+  const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const fingerprint = createHash('sha256')
+    .update(Buffer.from(publicKeyDerBase64, 'base64'))
+    .digest('hex')
+  db.prepare(`
+    INSERT INTO device_credentials (
+      credential_id, device_id, algorithm, public_key_der_base64,
+      key_fingerprint_sha256, status, activated_at
+    ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+  `).run('legacy-credential', DEVICE_ID, publicKeyDerBase64, fingerprint)
+  writeFileSync(join(recoveryDeviceDirectory, 'device-signing-key.json'), JSON.stringify({
+    version: 1,
+    deviceId: DEVICE_ID,
+    publicKeyDerBase64,
+    encryptedPrivateKeyBase64: Buffer.from(privateKeyPem, 'utf8').toString('base64')
+  }), 'utf8')
   const legacyStorage: SecureStorageAdapter = {
     isAsyncEncryptionAvailable: async () => true,
     getSelectedStorageBackend: () => 'test',
@@ -68,10 +89,10 @@ test('device signing key falls back to synchronous safeStorage for legacy Window
 
   try {
     const result = await ensureLocalDeviceSigningKey(
-      db, legacyStorage, primaryDirectory, 'win32'
+      db, legacyStorage, primaryDirectory, 'win32', recoveryDirectory
     )
     assert.equal(result.deviceId, DEVICE_ID)
-    assert.equal(result.keyFingerprint.length, 64)
+    assert.equal(result.keyFingerprint, fingerprint)
     assert.equal(existsSync(join(primaryDirectory, 'device-signing-key.json')), true)
   } finally {
     db.close()
