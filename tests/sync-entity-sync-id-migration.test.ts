@@ -16,13 +16,13 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
 
     rfc4122EntitySyncIdsMigration.up(db)
 
-    db.prepare(`
+    const businessDayInsert = db.prepare(`
       INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date)
       VALUES (2019, 4, 1, '2026-12-28')
     `).run()
-    const businessDayId = Number(db.prepare('SELECT last_insert_rowid() AS id').get()?.id)
+    const businessDayId = Number(businessDayInsert.lastInsertRowid)
 
-    db.prepare(`
+    const transactionInsert = db.prepare(`
       INSERT INTO daily_transactions(
         business_day_id, entry_order, category, unit, price,
         customer_name, amount_paid, opening_paid_balance
@@ -34,7 +34,7 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
       VALUES (?, 1, 'Sync test expense', 15)
     `).run(businessDayId)
 
-    const transactionId = Number(db.prepare('SELECT id FROM daily_transactions LIMIT 1').get()?.id)
+    const transactionId = Number(transactionInsert.lastInsertRowid)
     db.prepare('INSERT INTO bill_payments(transaction_id, amount) VALUES (?, ?)').run(transactionId, 5)
 
     const rows = db.prepare(`
