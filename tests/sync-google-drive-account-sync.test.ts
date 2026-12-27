@@ -1260,7 +1260,15 @@ test('validates a lone checkpoint against every registered account device before
   const db = fixture()
   const registryDigest = 'd'.repeat(64)
   const remoteId = '44444444-4444-4444-8444-444444444444'
-  const registration = (deviceId: string) => ({
+  const registration = (deviceId: string): {
+    protocolVersion: number
+    workspaceId: string
+    deviceId: string
+    registrationGeneration: number
+    deviceName: string
+    supportedEntityTypes: string[]
+    registeredAt: string
+  } => ({
     protocolVersion: 1, workspaceId, deviceId, registrationGeneration: 1,
     deviceName: 'Account computer',
     supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
