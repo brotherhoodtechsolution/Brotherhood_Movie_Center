@@ -67,12 +67,12 @@ testRunner('publishes only when no owner exists and verifies the uploaded immuta
   let uploaded = false
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input)
-    if (url.includes('/files?')) return json({ files: uploaded ? [metadata('ownerfile1234567890')] : [] })
     if (url.includes('/upload/drive/v3/files')) {
       uploaded = true
       assert.equal(init?.method, 'POST')
       return json(metadata('ownerfile1234567890'))
     }
+    if (url.includes('/files?')) return json({ files: uploaded ? [metadata('ownerfile1234567890')] : [] })
     return media(record)
   }
   const result = await publishGoogleDriveAccountOwner({ accessToken: token, record, fetcher })
