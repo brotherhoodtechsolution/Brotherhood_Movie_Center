@@ -476,14 +476,16 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     }
   }
 
-  const handleConnectGoogleDrive = async (): Promise<void> => {
+  const handleConnectGoogleDrive = async (forceReauthorization = false): Promise<void> => {
     setGoogleDriveBusy(true)
     setGoogleDriveError('')
-    setGoogleDriveMessage(googleDriveConnected && !googleDriveWorkspaceReady
-      ? 'Verifying the saved Google account and resuming automatic setup...'
-      : 'Sign in to the Google account you want to use for automatic synchronization.')
+    setGoogleDriveMessage(forceReauthorization
+      ? 'Reconnecting to Google. Choose the same Google account to preserve this computer’s existing workspace.'
+      : googleDriveConnected && !googleDriveWorkspaceReady
+        ? 'Verifying the saved Google account and resuming automatic setup...'
+        : 'Sign in to the Google account you want to use for automatic synchronization.')
     try {
-      const result = await window.api.connectGoogleDriveAutomaticSync()
+      const result = await window.api.connectGoogleDriveAutomaticSync(forceReauthorization)
       const status = await window.api.getGoogleDriveSyncStatus()
       setGoogleDriveConnected(status.accountConnected)
       setGoogleDriveWorkspaceReady(status.automaticWorkspaceConfigured)
@@ -1250,6 +1252,11 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
           {googleDriveBusy ? 'Connecting...' : googleDriveConnected && !googleDriveWorkspaceReady ? 'Resume automatic setup' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
         </button>
+        {googleDriveConnected && !googleDriveWorkspaceReady && (
+          <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleConnectGoogleDrive(true)} disabled={googleDriveBusy || googleDriveLoading}>
+            Reconnect Google account
+          </button>
+        )}
         <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
           Disconnect
         </button>
