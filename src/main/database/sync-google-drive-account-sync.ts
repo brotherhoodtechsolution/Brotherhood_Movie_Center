@@ -316,8 +316,9 @@ export function runGoogleDriveAccountSync(input: {
       })
       const pendingReceiveCount = received.pendingCount ?? 0
       const pendingPublishCount = countUnpublishedLocalCloudChanges(input.db, input.workspaceId)
+      const feedScanPending = received.feedScanPending === true
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 &&
-        pendingReceiveCount === 0 && pendingPublishCount === 0
+        !feedScanPending && pendingReceiveCount === 0 && pendingPublishCount === 0
       const credentialBindings = registry?.credentialBindings
       let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
       if (syncCompletedCleanly && registry && credentialBindings && input.storageDirectory) {
@@ -426,7 +427,7 @@ export function runGoogleDriveAccountSync(input: {
       saveSyncStatus(input.db, {
         google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0
           ? 'attention'
-          : pendingReceiveCount > 0 || pendingPublishCount > 0 ? 'syncing' : 'idle',
+          : feedScanPending || pendingReceiveCount > 0 || pendingPublishCount > 0 ? 'syncing' : 'idle',
         ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
         google_drive_auto_last_error: '',
         google_drive_auto_last_published_count: String(publishedCount),
