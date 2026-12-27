@@ -177,8 +177,8 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
         setGoogleDriveConnected(status.accountConnected)
         setGoogleDriveWorkspaceReady(status.automaticWorkspaceConfigured)
         setGoogleDriveSyncStatus(status)
-        if (status.lastSyncError) setGoogleDriveError(status.lastSyncError)
-        else setGoogleDriveError('')
+        // Preserve connection/setup errors until the user explicitly retries or refreshes.
+        // Clearing this here hid failures immediately after the connect handler returned.
       } catch (error) {
         if (active) setGoogleDriveError(error instanceof Error ? error.message : 'Could not read Google Drive connection status.')
       } finally {
