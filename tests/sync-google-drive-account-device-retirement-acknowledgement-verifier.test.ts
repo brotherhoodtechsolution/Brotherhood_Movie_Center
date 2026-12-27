@@ -49,7 +49,7 @@ function digest(value: unknown): string {
   }
   return createHash('sha256').update(canonical(value), 'utf8').digest('hex')
 }
-async function signedBinding(reg: GoogleDriveAccountDeviceRegistration) {
+async function signedBinding(reg: GoogleDriveAccountDeviceRegistration): Promise<{ pair: ReturnType<typeof generateKeyPairSync>; binding: GoogleDriveAccountDeviceCredentialBinding }> {
   const pair = generateKeyPairSync('ed25519')
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
     registration: reg,
