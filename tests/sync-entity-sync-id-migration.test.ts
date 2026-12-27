@@ -70,6 +70,24 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
     const legacyPaidPayload = JSON.parse(rows.filter((row) => row.entity_type === 'transaction')[1].payload)
     assert.equal(legacyPaidPayload.amountPaid, 80)
     assert.equal(legacyPaidPayload.openingPaidBalance, 80)
+
+    const queuedBeforeRemoteApply = Number(
+      db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get()?.count
+    )
+    db.prepare('UPDATE sync_apply_context SET active = 1 WHERE id = 1').run()
+    try {
+      db.prepare(`
+        INSERT INTO business_days(
+          ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date, sync_id
+        ) VALUES (2020, 1, 1, '2027-09-11', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+      `).run()
+    } finally {
+      db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
+    }
+    const queuedAfterRemoteApply = Number(
+      db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get()?.count
+    )
+    assert.equal(queuedAfterRemoteApply, queuedBeforeRemoteApply)
   } finally {
     db.close()
   }
