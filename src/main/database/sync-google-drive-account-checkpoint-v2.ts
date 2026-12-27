@@ -164,8 +164,31 @@ function readOriginBaselines(
         registration.registration_generation < 1 || registration.protocol_version !== 1) {
       throw new Error('Checkpoint registry contains an unsupported registration generation.')
     }
-    if (registration.status !== 'active') {
-      throw new Error('Checkpoint capture is paused while a registered computer is not active.')
+    const retired = registration.status === 'retired'
+    if (registration.status !== 'active' && !retired) {
+      throw new Error('Checkpoint capture is paused while a registered computer requires recovery.')
+    }
+    if (retired && registration.device_id === localId) {
+      throw new Error('A retired computer cannot create a new account checkpoint.')
+    }
+    const retirementCoverage = retired
+      ? db.prepare(`
+          SELECT final_sequence, acknowledgement_count, acknowledgement_coverage_digest
+          FROM sync_cloud_account_device_retirement_coverage
+          WHERE workspace_id = ? AND device_id = ? AND registration_generation = ?
+        `).get(workspaceId, registration.device_id, registration.registration_generation) as {
+          final_sequence: number
+          acknowledgement_count: number
+          acknowledgement_coverage_digest: string
+        } | undefined
+      : undefined
+    if (retired && (!retirementCoverage ||
+        !Number.isSafeInteger(retirementCoverage.final_sequence) ||
+        retirementCoverage.final_sequence < 0 ||
+        !Number.isSafeInteger(retirementCoverage.acknowledgement_count) ||
+        retirementCoverage.acknowledgement_count < 0 ||
+        !/^[a-f0-9]{64}$/.test(retirementCoverage.acknowledgement_coverage_digest))) {
+      throw new Error('Checkpoint capture is blocked because the retired origin has no verified final-sequence coverage proof.')
     }
 
     if (registration.device_id === localId) {
@@ -209,10 +232,15 @@ function readOriginBaselines(
     if (conflict) {
       throw new Error('Checkpoint capture is blocked by an unresolved synchronization conflict.')
     }
+    if (retired && cursor.last_applied_sequence !== retirementCoverage?.final_sequence) {
+      throw new Error('Checkpoint capture is blocked until this computer has applied the retired origin final sequence.')
+    }
     baselines.push({
       originDeviceId: registration.device_id,
       registrationGeneration: registration.registration_generation,
-      highestContiguousSequence: cursor.last_applied_sequence
+      highestContiguousSequence: retired
+        ? retirementCoverage!.final_sequence
+        : cursor.last_applied_sequence
     })
   }
 
