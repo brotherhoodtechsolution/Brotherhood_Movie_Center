@@ -146,6 +146,15 @@ test('keeps a simple expense unchanged locally and publishes a corrective next-v
     assert.equal(audit.policy, 'keep_local')
     assert.deepEqual(JSON.parse(audit.resulting_change_ids_json), result.resultingChangeIds)
     assert.match(audit.decision_digest, /^[a-f0-9]{64}$/)
+    const applicationAudit = db.prepare(`
+      SELECT action, user_id AS userId, entity FROM audit_logs
+      WHERE action = 'resolve-sync-conflict-keep-local'
+    `).get()
+    assert.deepEqual(applicationAudit, {
+      action: 'resolve-sync-conflict-keep-local',
+      userId: 1,
+      entity: 'sync-conflict'
+    })
   } finally {
     db.close()
   }
