@@ -8,12 +8,13 @@ interface AcceptedOrder {
   acceptedByName: string | null
 }
 
-export default function OrderAcceptanceNotifications(): React.JSX.Element | null {
+export default function OrderAcceptanceNotifications({ locked }: { locked: boolean }): React.JSX.Element | null {
   const [message, setMessage] = useState('')
   const acceptedIds = useRef<Set<number> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
+    if (locked) return
     let active = true
     const checkOrders = async (): Promise<void> => {
       try {
@@ -44,7 +45,7 @@ export default function OrderAcceptanceNotifications(): React.JSX.Element | null
       clearInterval(interval)
       if (timer.current) clearTimeout(timer.current)
     }
-  }, [])
+  }, [locked])
 
   if (!message) return null
   return (
