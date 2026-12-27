@@ -190,6 +190,10 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
       throw new Error('The local record changed after this conflict was detected. Refresh and reconcile manually.')
     }
 
+    if (conflict.incoming_version < current.version) {
+      throw new Error('The incoming version is older than the current local version. A safe single-event correction is not possible.')
+    }
+
     if (conflict.entity_type === 'transaction' &&
         ((current.paymentCount ?? 0) > 0 || (current.amountPaid ?? 0) !== 0 ||
          (current.openingPaidBalance ?? 0) !== 0)) {
