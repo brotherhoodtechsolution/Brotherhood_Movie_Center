@@ -2,6 +2,7 @@ import { app, shell, BrowserWindow, ipcMain, nativeImage, safeStorage, dialog } 
 import { join } from 'path'
 import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getDatabase, closeDatabase } from './database/connection'
@@ -13,9 +14,14 @@ import { registerAuthHandlers } from './auth'
 import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 import { createGoogleDriveAccountSetupRecovery } from './database/sync-google-drive-account-setup-recovery'
+import { ensureLocalDeviceSigningKey } from './database/sync-device-key-storage'
 
-// Use the company name instead of Electron's default development identity.
-app.setName('Brotherhood Tech Solution')
+// Keep Electron safeStorage's application identity aligned with the profile
+// that owns each installation's encrypted credentials.
+const isDevelopmentBuild = !app.isPackaged
+app.setName(isDevelopmentBuild
+  ? 'Brotherhood Tech Solution Development'
+  : 'Brotherhood Tech Solution')
 
 // Keep unpackaged development runs isolated from the installed application's
 // userData, including the local database and synchronization settings.
@@ -219,6 +225,41 @@ app.whenReady().then(async () => {
     'Backups',
     'secure-sync'
   )
+
+  // A previous development profile stored the signing envelope one directory
+  // below userData. Recover it only when the canonical file is absent; the
+  // storage helper verifies the active DB credential and decrypts the private
+  // key before writing a canonical copy. The legacy source is never removed.
+  const legacyDevelopmentSecureSyncDirectory = join(
+    secureSyncDirectory,
+    'BrotherHoodMovieCenter',
+    'secure-sync'
+  )
+  const canonicalDeviceKeyPath = join(secureSyncDirectory, 'device-signing-key.json')
+  const legacyDevelopmentDeviceKeyPath = join(
+    legacyDevelopmentSecureSyncDirectory,
+    'device-signing-key.json'
+  )
+  if (!app.isPackaged &&
+      !existsSync(canonicalDeviceKeyPath) &&
+      existsSync(legacyDevelopmentDeviceKeyPath)) {
+    try {
+      await ensureLocalDeviceSigningKey(
+        database,
+        safeStorage,
+        secureSyncDirectory,
+        process.platform,
+        secureSyncRecoveryDirectory,
+        [legacyDevelopmentSecureSyncDirectory]
+      )
+      console.log('Recovered the existing development device signing key from its legacy profile location.')
+    } catch (error) {
+      console.error(
+        'Existing development device signing key could not be migrated; the original key and identity were preserved:',
+        error
+      )
+    }
+  }
 
   registerAuthHandlers({
     safeStorage,
