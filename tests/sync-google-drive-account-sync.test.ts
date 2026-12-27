@@ -213,6 +213,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
   const order: string[] = []
   let registryCalls = 0
   let checkpointCalls = 0
+  let acknowledgementVerificationCalls = 0
   const registration = {
     protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
     deviceName: 'Test computer', supportedEntityTypes: ['business_day', 'transaction'],
@@ -261,6 +262,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
         buildAcknowledgementsV2: async () => [],
         verifyAcknowledgementsV2: async () => [],
         verifyRetirementAcknowledgementCoverage: async () => { order.push('verify-peer-coverage') },
+        verifyAcknowledgementsV2: async () => { acknowledgementVerificationCalls += 1; return [] },
         createRetirementEvent: async () => {
           order.push('create-retirement-event')
           return { eventId: '88888888-8888-4888-8888-888888888888' } as never
@@ -290,6 +292,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
       'create-retirement-event', 'publish-retirement-event'
     ])
     assert.equal(checkpointCalls, 0)
+    assert.equal(acknowledgementVerificationCalls, 0)
   } finally {
     db.close()
   }
