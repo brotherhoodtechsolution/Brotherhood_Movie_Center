@@ -479,7 +479,9 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
   const handleConnectGoogleDrive = async (): Promise<void> => {
     setGoogleDriveBusy(true)
     setGoogleDriveError('')
-    setGoogleDriveMessage('Sign in to the Google account you want to use for automatic synchronization.')
+    setGoogleDriveMessage(googleDriveConnected && !googleDriveWorkspaceReady
+      ? 'Verifying the saved Google account and resuming automatic setup...'
+      : 'Sign in to the Google account you want to use for automatic synchronization.')
     try {
       const result = await window.api.connectGoogleDriveAutomaticSync()
       const status = await window.api.getGoogleDriveSyncStatus()
@@ -1187,7 +1189,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       </div>
       {googleDriveConnected && !googleDriveLoading && !googleDriveWorkspaceReady && (
         <p className="sync-readiness-note" id="sync-readiness-explanation" role="status">
-          Your Google account is connected, but this computer&apos;s automatic workspace is not ready yet. Select “Finish automatic setup” to reconnect the same Google account and complete workspace setup. Sync now stays disabled until the workspace is confirmed.
+          Your Google account is connected, but this computer&apos;s automatic workspace is not ready yet. Select “Resume automatic setup” to continue with the already-saved Google account; you will not need to sign in again. Sync now stays disabled until the workspace is confirmed.
         </p>
       )}
       <div className="documents-setting-info">
@@ -1246,7 +1248,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
           {googleDriveLoading ? 'Checking...' : 'Refresh status'}
         </button>
         <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
-          {googleDriveBusy ? 'Connecting...' : googleDriveConnected && !googleDriveWorkspaceReady ? 'Finish automatic setup' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
+          {googleDriveBusy ? 'Connecting...' : googleDriveConnected && !googleDriveWorkspaceReady ? 'Resume automatic setup' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
         </button>
         <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
           Disconnect
