@@ -12,6 +12,7 @@ import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
 import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
+import { resumeGoogleDriveAccountSetupAtStartup } from './database/sync-google-drive-account-startup'
 
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
@@ -215,12 +216,28 @@ app.whenReady().then(async () => {
     storageDirectory: join(app.getPath('userData'), 'secure-sync')
   })
 
+  const secureSyncDirectory = join(app.getPath('userData'), 'secure-sync')
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
     safeStorage,
-    storageDirectory: join(app.getPath('userData'), 'secure-sync'),
+    storageDirectory: secureSyncDirectory,
     onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
   })
+
+  // If a previous launch was interrupted after OAuth credentials were saved,
+  // resume the same verified account/workspace before starting its sync cycle.
+  void resumeGoogleDriveAccountSetupAtStartup({
+    db: database,
+    safeStorage,
+    storageDirectory: secureSyncDirectory
+  }).then(async (result) => {
+    if (result.status === 'resumed') {
+      await activeGoogleDriveSyncScheduler?.runNow()
+    }
+  }).catch((error) => {
+    console.error('Automatic Google Drive setup recovery is paused:', error)
+  })
+
   activeGoogleDriveSyncScheduler.start()
 
   // Register database communication handlers
