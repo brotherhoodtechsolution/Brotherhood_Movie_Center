@@ -102,10 +102,13 @@ export async function verifyGoogleDriveAccountDeviceRetirementAcknowledgementCov
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher: input.fetcher
   })
   const targetDigest = digest(input.finalization)
-  const matching = references.filter(reference =>
+  const targetReferences = references.filter(reference =>
     reference.retiredDeviceId === input.retiredRegistration.deviceId &&
-    reference.retiredRegistrationGeneration === input.retiredRegistration.registrationGeneration &&
-    reference.finalizationId === input.finalization.finalizationId)
+    reference.retiredRegistrationGeneration === input.retiredRegistration.registrationGeneration)
+  if (targetReferences.some(reference => reference.finalizationId !== input.finalization.finalizationId)) {
+    throw new Error('Conflicting retirement acknowledgements reference a different finalization for this device generation.')
+  }
+  const matching = targetReferences
   const byAcknowledger = new Map<string, GoogleDriveAccountDeviceRetirementAcknowledgementReference>()
   for (const reference of matching) {
     if (!registrations.has(reference.acknowledgingDeviceId) ||
