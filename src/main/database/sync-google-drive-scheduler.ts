@@ -38,6 +38,7 @@ export function createGoogleDriveSyncScheduler(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
   storageDirectory?: string
+  recoveryDirectory?: string
   platform?: NodeJS.Platform
   intervalMs?: number
   onError?: (error: unknown) => void
@@ -153,6 +154,7 @@ export function createGoogleDriveSyncScheduler(input: {
             db: input.db,
             safeStorage: input.safeStorage,
             ...(input.storageDirectory ? { storageDirectory: input.storageDirectory } : {}),
+            ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
             platform,
             workspaceId: automaticWorkspaceId,
             dependencies: {
