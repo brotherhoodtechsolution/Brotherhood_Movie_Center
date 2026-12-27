@@ -28,6 +28,7 @@ export function importGoogleDriveAccountCheckpointV2(input: {
   registryOrigins: readonly AccountCheckpointRegistryOrigin[]
   driveFileId: string
   fileSha256: string
+  onImported?: () => void
 }): SyncBootstrapImportResult & { checkpointId: string; importedOriginCount: number } {
   assertValidAccountCloudCheckpointV2(input.checkpoint)
   if (!UUID.test(input.workspaceId) || input.checkpoint.workspaceId !== input.workspaceId ||
@@ -60,7 +61,8 @@ export function importGoogleDriveAccountCheckpointV2(input: {
     workspaceId: input.workspaceId,
     driveFileId: input.driveFileId,
     fileSha256: input.fileSha256,
-    originBaselines: input.checkpoint.originBaselines
+    originBaselines: input.checkpoint.originBaselines,
+    ...(input.onImported ? { onImported: input.onImported } : {})
   })
   return {
     ...imported,
