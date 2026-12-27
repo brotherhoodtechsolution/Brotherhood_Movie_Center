@@ -79,6 +79,29 @@ export function assertAccountCheckpointRegistryCompatibility(
   }
 }
 
+export function assertInitialAccountSnapshotPublicationAllowed(input: {
+  cloudRegistrationCount: number
+  cloudRegistryEventCount: number
+  cloudCredentialBindingCount: number
+  localRegistrationCount: number
+}): void {
+  const counts = [
+    input.cloudRegistrationCount,
+    input.cloudRegistryEventCount,
+    input.cloudCredentialBindingCount,
+    input.localRegistrationCount
+  ]
+  if (counts.some(count => !Number.isSafeInteger(count) || count < 0)) {
+    throw new Error('Account device-history counts are invalid. Initial snapshot publication is paused.')
+  }
+  if (counts.some(count => count > 0)) {
+    throw new Error(
+      'This Google account already has device-registration history but no compatible cloud snapshot. ' +
+      'Initial snapshot publication is paused to prevent replacing or splitting the existing account history.'
+    )
+  }
+}
+
 export function hasGoogleDriveBootstrapBusinessHistory(db: Database.Database): boolean {
   const history = db.prepare(`
     SELECT
@@ -335,6 +358,20 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
   if (!hasGoogleDriveBootstrapBusinessHistory(input.db)) {
     throw new Error('No initial cloud snapshot exists yet. Connect the computer containing the existing business records first; an empty computer will not create an empty master snapshot.')
   }
+  const [cloudRegistrations, cloudRegistryEvents, cloudCredentialBindings] = await Promise.all([
+    listGoogleDriveAccountDeviceRegistrations({ accessToken, workspaceId: input.workspaceId, fetcher }),
+    listGoogleDriveAccountDeviceRegistryEvents({ accessToken, workspaceId: input.workspaceId, fetcher }),
+    listGoogleDriveAccountDeviceCredentialBindings({ accessToken, workspaceId: input.workspaceId, fetcher })
+  ])
+  const localRegistrationCount = (input.db.prepare(
+    'SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations WHERE workspace_id = ?'
+  ).get(input.workspaceId) as { count: number }).count
+  assertInitialAccountSnapshotPublicationAllowed({
+    cloudRegistrationCount: cloudRegistrations.length,
+    cloudRegistryEventCount: cloudRegistryEvents.length,
+    cloudCredentialBindingCount: cloudCredentialBindings.length,
+    localRegistrationCount
+  })
   const snapshot = createSyncBootstrapSnapshot(input.db)
   const published = await publishGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, snapshot, fetcher
