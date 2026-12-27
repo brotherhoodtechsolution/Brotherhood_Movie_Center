@@ -264,6 +264,23 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
 
   const cursors = new Map<string, number>()
   for (const [originDeviceId, changes] of byOrigin) {
+    const registry = input.db.prepare(`
+      SELECT status FROM sync_cloud_account_device_registrations
+      WHERE workspace_id = ? AND device_id = ?
+    `).get(input.workspaceId, originDeviceId) as { status: string } | undefined
+    const retirement = input.db.prepare(`
+      SELECT final_sequence FROM sync_cloud_account_device_retirement_coverage
+      WHERE workspace_id = ? AND device_id = ?
+    `).get(input.workspaceId, originDeviceId) as { final_sequence: number } | undefined
+    if (registry?.status === 'retired') {
+      if (!retirement || !Number.isSafeInteger(retirement.final_sequence) ||
+          retirement.final_sequence < 0 ||
+          changes.some(change => change.deviceSequence > retirement.final_sequence)) {
+        throw new Error('A retired computer published a change after its verified final sequence. Automatic sync is paused for recovery.')
+      }
+    } else if (retirement) {
+      throw new Error('Retired-origin coverage conflicts with the current account registry status.')
+    }
     const cursorExists = input.db.prepare('SELECT 1 AS present FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
       .get(input.workspaceId, originDeviceId)
     if (!cursorExists) ensureCloudOrigin(input.db, input.workspaceId, originDeviceId, changes[0].deviceSequence)
