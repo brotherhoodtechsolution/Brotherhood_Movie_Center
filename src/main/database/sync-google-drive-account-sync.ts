@@ -475,7 +475,10 @@ export function runGoogleDriveAccountSync(input: {
           retirementEventPublished = true
         }
       }
-      const verifiedAcknowledgements = syncCompletedCleanly && registry?.credentialBindings
+      // A retirement event changes account membership. Do not report an
+      // acknowledgement count verified against the pre-retirement registry
+      // snapshot; the next cycle reconciles the newly published event first.
+      const verifiedAcknowledgements = syncCompletedCleanly && registry?.credentialBindings && !retirementEventPublished
         ? await (input.dependencies?.verifyAcknowledgementsV2 ?? verifyGoogleDriveAccountAcknowledgementsV2)({
             db: input.db,
             accessToken,
