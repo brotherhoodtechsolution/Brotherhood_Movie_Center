@@ -21,6 +21,7 @@ export async function publishLocalGoogleDriveAccountDeviceCredentialBinding(inpu
   db: Database.Database
   safeStorage: SecureStorageAdapter
   storageDirectory: string
+  recoveryDirectory?: string
   accessToken: string
   registration: GoogleDriveAccountDeviceRegistration
   platform?: NodeJS.Platform
@@ -31,7 +32,8 @@ export async function publishLocalGoogleDriveAccountDeviceCredentialBinding(inpu
     input.db,
     input.safeStorage,
     input.storageDirectory,
-    platform
+    platform,
+    input.recoveryDirectory
   )
   if (localKey.deviceId !== input.registration.deviceId) {
     throw new Error('This computer signing key does not match its account device registration.')
