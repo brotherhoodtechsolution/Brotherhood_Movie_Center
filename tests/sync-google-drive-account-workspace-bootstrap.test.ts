@@ -95,6 +95,16 @@ test('recognizes the original source computer without importing its own checkpoi
   }), 'already-initialized')
 })
 
+test('restores a registered device when its local business data is empty', () => {
+  assert.equal(resolveAccountCheckpointReceiverState({
+    hasBusinessHistory: false,
+    hasPriorWorkspaceImport: false,
+    isLocalDeviceRegistered: true,
+    localDeviceId: '22222222-2222-4222-8222-222222222222',
+    checkpointSourceDeviceId: '11111111-1111-4111-8111-111111111111'
+  }), 'restore')
+})
+
 test('recognizes an already registered account device after another computer publishes a newer checkpoint', () => {
   assert.equal(resolveAccountCheckpointReceiverState({
     hasBusinessHistory: true,
