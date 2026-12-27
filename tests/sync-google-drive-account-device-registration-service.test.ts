@@ -45,15 +45,15 @@ test('retries partial account device registration without changing immutable rec
   const credentialAttempts: string[] = []
   let failFirstEvent = true
 
-  const dependencies = {
+  const dependencies: NonNullable<Parameters<typeof registerGoogleDriveAccountDevice>[0]['dependencies']> = {
     getAccessToken: async () => 'google_access_token_value_long_enough_for_validation',
-    publishRegistration: async ({ registration }: { registration: { deviceId: string; registrationGeneration: number } }) => {
+    publishRegistration: async ({ registration }) => {
       const key = registration.deviceId + ':' + registration.registrationGeneration
       registrationAttempts.push(key)
       registrations.set(key, registrations.get(key) ?? 'drive_registration_123456789')
       return { fileId: registrations.get(key) as string, digest: 'a'.repeat(64) }
     },
-    publishRegistryEvent: async ({ event }: { event: { eventId: string } }) => {
+    publishRegistryEvent: async ({ event }) => {
       eventAttempts.push(event.eventId)
       if (failFirstEvent) {
         failFirstEvent = false
@@ -70,7 +70,7 @@ test('retries partial account device registration without changing immutable rec
         digest: 'b'.repeat(64)
       }
     },
-    publishCredentialBinding: async ({ registration }: { registration: { deviceId: string } }) => {
+    publishCredentialBinding: async ({ registration }) => {
       credentialAttempts.push(registration.deviceId)
     }
   }
