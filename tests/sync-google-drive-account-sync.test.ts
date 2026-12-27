@@ -613,7 +613,12 @@ test('publishes acknowledgements after receive processing and reports their coun
           registryDigest: 'f'.repeat(64)
         }),
         discoverCheckpoints: async () => [{
-          registryDigest: 'f'.repeat(64), checkpointId: '11111111-1111-4111-8111-111111111111'
+          registryDigest: 'f'.repeat(64),
+          checkpointId: '11111111-1111-4111-8111-111111111111',
+          fileId: 'drive_checkpoint_file_ack',
+          fileSha256: 'a'.repeat(64),
+          contentSha256: 'b'.repeat(64),
+          size: 1024
         } as never],
         downloadCheckpoint: async ({ accessToken, reference }) => {
           assert.equal(accessToken, 'access-token')
@@ -889,7 +894,12 @@ test('does not trust checkpoint metadata when downloaded checkpoint verification
         }),
         verifyAcknowledgements: async () => [],
         discoverCheckpoints: async () => [{
-          registryDigest: 'e'.repeat(64), checkpointId: '22222222-2222-4222-8222-222222222222'
+          registryDigest: 'e'.repeat(64),
+          checkpointId: '22222222-2222-4222-8222-222222222222',
+          fileId: 'drive_checkpoint_file_invalid',
+          fileSha256: 'c'.repeat(64),
+          contentSha256: 'd'.repeat(64),
+          size: 1024
         } as never],
         downloadCheckpoint: async () => {
           throw new Error('Downloaded Google Drive checkpoint failed its size or file integrity check.')
