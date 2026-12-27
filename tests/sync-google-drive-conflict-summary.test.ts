@@ -13,7 +13,7 @@ const entityId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const conflictId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const changeId = 'ffffffffffffffffffffffffffffffff'
 
-function fixture(options: { entityType?: 'expense' | 'transaction'; paid?: boolean } = {}): Database.Database {
+function fixture(options: { entityType?: 'expense' | 'transaction'; paid?: boolean; unit?: number | string } = {}): Database.Database {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
@@ -41,11 +41,11 @@ function fixture(options: { entityType?: 'expense' | 'transaction'; paid?: boole
       INSERT INTO daily_transactions(
         business_day_id, entry_order, category, unit, price, customer_name,
         amount_paid, opening_paid_balance, sync_id, version
-      ) VALUES (1, 1, 'print', 1, 100, 'Customer', ?, 0, ?, 1)
-    `).run(options.paid ? 10 : 0, entityId)
+      ) VALUES (1, 1, 'print', ?, 100, 'Customer', ?, 0, ?, 1)
+    `).run(options.unit ?? 1, options.paid ? 10 : 0, entityId)
     localPayload = {
       syncId: entityId, version: 1, businessDaySyncId: businessDayId,
-      entryOrder: 1, category: 'print', unit: 1, price: 100,
+      entryOrder: 1, category: 'print', unit: options.unit ?? 1, price: 100,
       customerName: 'Customer', amountPaid: options.paid ? 10 : 0,
       openingPaidBalance: 0
     }
@@ -182,4 +182,11 @@ test('does not offer keep-local when the receive cursor or local snapshot is sta
   } finally {
     changedDb.close()
   }
+})
+
+
+test('offers keep-local for a textual transaction quantity unit', () => {
+  const db = fixture({ entityType: 'transaction', unit: 'box' })
+  try { assert.equal(listPendingGoogleDriveSyncConflicts(db)[0].keepLocalAvailable, true) }
+  finally { db.close() }
 })
