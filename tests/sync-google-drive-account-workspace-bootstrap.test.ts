@@ -5,10 +5,37 @@ import { initializeDatabase } from '../src/main/database/schema.ts'
 import { runMigrations } from '../src/main/database/migrations/index.ts'
 import {
   assertAccountCheckpointRegistryCompatibility,
+  assertInitialAccountSnapshotPublicationAllowed,
   assertLegacyAccountSnapshotRegistryCompatibility,
   hasGoogleDriveBootstrapBusinessHistory,
   resolveAccountCheckpointReceiverState
 } from '../src/main/database/sync-google-drive-account-workspace-bootstrap.ts'
+
+test('allows the first account snapshot only when no cloud or local device history exists', () => {
+  assert.doesNotThrow(() => assertInitialAccountSnapshotPublicationAllowed({
+    cloudRegistrationCount: 0,
+    cloudRegistryEventCount: 0,
+    cloudCredentialBindingCount: 0,
+    localRegistrationCount: 0
+  }))
+})
+
+test('blocks initial snapshot publication when account device history exists without a snapshot', () => {
+  for (const key of [
+    'cloudRegistrationCount',
+    'cloudRegistryEventCount',
+    'cloudCredentialBindingCount',
+    'localRegistrationCount'
+  ] as const) {
+    assert.throws(() => assertInitialAccountSnapshotPublicationAllowed({
+      cloudRegistrationCount: 0,
+      cloudRegistryEventCount: 0,
+      cloudCredentialBindingCount: 0,
+      localRegistrationCount: 0,
+      [key]: 1
+    }), /already has device-registration history but no compatible cloud snapshot/)
+  }
+})
 
 test('default empty business profile does not create an empty cloud master', () => {
   const db = new Database(':memory:')
