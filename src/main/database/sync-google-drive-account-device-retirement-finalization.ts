@@ -12,7 +12,6 @@ import {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const HASH = /^[a-f0-9]{64}$/
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/
-const DEVICE_SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const SIGNATURE_CONTEXT = Buffer.from('BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:', 'utf8')
 
 export interface GoogleDriveAccountDeviceRetirementFinalizationBody {
@@ -147,7 +146,7 @@ export async function createGoogleDriveAccountDeviceRetirementFinalization(input
   signMessage: (message: Uint8Array) => Promise<string>
 }): Promise<GoogleDriveAccountDeviceRetirementFinalization> {
   const body = buildGoogleDriveAccountDeviceRetirementFinalizationBody(input)
-  const message = Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
+  const message = Buffer.from(canonical(body), 'utf8')
   try {
     const signatureBase64Url = await input.signMessage(message)
     if (typeof signatureBase64Url !== 'string' || !SIGNATURE.test(signatureBase64Url)) {
@@ -218,7 +217,7 @@ export function verifyGoogleDriveAccountDeviceRetirementFinalization(input: {
       signature.fill(0)
       return false
     }
-    const message = Buffer.concat([DEVICE_SIGNATURE_CONTEXT, SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
+    const message = Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
     try {
       return cryptoVerify(null, message, publicKey, signature)
     } finally {
