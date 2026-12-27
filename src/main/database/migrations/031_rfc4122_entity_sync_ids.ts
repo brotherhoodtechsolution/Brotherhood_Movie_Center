@@ -51,6 +51,9 @@ export const rfc4122EntitySyncIdsMigration: Migration = {
         DROP TRIGGER IF EXISTS "trg_sync_${table}_insert";
         CREATE TRIGGER "trg_sync_${table}_insert"
         AFTER INSERT ON "${table}"
+        WHEN NOT EXISTS (
+          SELECT 1 FROM sync_apply_context WHERE id = 1 AND active = 1
+        )
         BEGIN
           UPDATE "${table}"
           SET sync_id = COALESCE(sync_id, ${generatedUuid}),
@@ -99,6 +102,9 @@ export const rfc4122EntitySyncIdsMigration: Migration = {
       DROP TRIGGER IF EXISTS trg_sync_bill_payments_insert;
       CREATE TRIGGER trg_sync_bill_payments_insert
       AFTER INSERT ON bill_payments
+      WHEN NOT EXISTS (
+        SELECT 1 FROM sync_apply_context WHERE id = 1 AND active = 1
+      )
       BEGIN
         UPDATE bill_payments
         SET sync_id = COALESCE(sync_id, ${generatedUuid}),
