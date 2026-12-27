@@ -17,16 +17,24 @@ Implemented in the current feature branch:
 
 Still required before this redesign can be considered complete:
 
-- A reviewed conflict-resolution workflow. The current UI is diagnostic only;
-  it does not offer a button that chooses local or incoming data. Conflicted
-  origins remain paused so the application does not silently overwrite data.
+- Complete conflict-resolution coverage. The UI exposes an audited
+  keep-local action for narrowly validated version-gap updates. Other conflict
+  types remain visible and paused for manual reconciliation; there is no
+  general-purpose incoming/local overwrite action.
+- A user-facing, transaction-safe device-retirement initiation workflow.
+  Registry verification, signed finalization/event records, peer acknowledgements,
+  and coordinator publication safeguards exist, but the app does not yet expose
+  the complete action that freezes local writes, drains the outbox, creates and
+  publishes the retiring device's finalization, and then resumes only the safe
+  retirement protocol.
 - A full Main PC ↔ clean Windows Sandbox acceptance test, including restore,
   two-way changes, offline edits, app restart, and token refresh.
 - Upgrade testing that proves an existing non-empty installation and its
   pending local outbox survive the migration.
-- Safe checkpoint membership/acknowledgement before any cloud journal
-  compaction. Cloud journal objects are intentionally retained; do not delete
-  them to reduce storage until every reconnecting device can be proven safe.
+- Keep cloud journal retention conservative. Checkpoint vectors and
+  acknowledgement coverage are verified before checkpoint publication, but
+  cloud journal compaction is intentionally not implemented. Do not delete
+  journal objects until every reconnecting device can be proven safe.
 - Final audit and retirement of legacy peer/LAN modules only after compatibility
   and recovery paths are no longer needed.
 
