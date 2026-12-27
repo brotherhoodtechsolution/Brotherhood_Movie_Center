@@ -199,6 +199,46 @@ function persistEnvelope(directory: string, envelope: StoredDeviceKeyEnvelope, r
   }
 }
 
+function recoveryEnvelopePath(recoveryDirectory: string, deviceId: string): string {
+  return join(recoveryDirectory, deviceId, KEY_FILE_NAME)
+}
+
+function hasMatchingActiveCredential(
+  db: Database.Database,
+  deviceId: string,
+  fingerprint: string
+): boolean {
+  const row = db.prepare(`
+    SELECT key_fingerprint_sha256
+    FROM device_credentials
+    WHERE device_id = ? AND status = 'active'
+    LIMIT 1
+  `).get(deviceId) as { key_fingerprint_sha256: string } | undefined
+  return Boolean(row && row.key_fingerprint_sha256 === fingerprint)
+}
+
+/**
+ * Mirrors only the encrypted OS-bound envelope. The recovery copy is scoped
+ * by device ID and is never allowed to replace a different credential.
+ */
+function mirrorRecoveryEnvelope(
+  recoveryDirectory: string | undefined,
+  envelope: StoredDeviceKeyEnvelope
+): void {
+  if (!recoveryDirectory) return
+  const directory = join(recoveryDirectory, envelope.deviceId)
+  assertSafeDirectory(directory)
+  const filePath = recoveryEnvelopePath(recoveryDirectory, envelope.deviceId)
+  if (existsSync(filePath)) {
+    const existing = readEnvelope(filePath, envelope.deviceId)
+    if (existing?.publicKeyDerBase64 !== envelope.publicKeyDerBase64) {
+      throw new Error('A different signing identity already exists in the recovery backup. The backup was preserved.')
+    }
+    return
+  }
+  persistEnvelope(directory, envelope)
+}
+
 function registerLocalCredential(
   db: Database.Database,
   deviceId: string,
@@ -254,20 +294,35 @@ export async function ensureLocalDeviceSigningKey(
   db: Database.Database,
   safeStorage: SecureStorageAdapter,
   storageDirectory: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  recoveryDirectory?: string
 ): Promise<LocalDeviceKeyInfo> {
   await assertSecureStorageAvailable(safeStorage, platform)
   const deviceId = getLocalDeviceId(db)
   assertSafeDirectory(storageDirectory)
   const filePath = join(storageDirectory, KEY_FILE_NAME)
   let envelope = readEnvelope(filePath, deviceId)
+  if (!envelope && recoveryDirectory) {
+    const backupPath = recoveryEnvelopePath(recoveryDirectory, deviceId)
+    if (existsSync(backupPath)) {
+      const backupEnvelope = readEnvelope(backupPath, deviceId)
+      if (!backupEnvelope) throw new Error('The device signing-key recovery backup is unavailable.')
+      const backupFingerprint = validatePublicKey(backupEnvelope.publicKeyDerBase64).fingerprint
+      if (!hasMatchingActiveCredential(db, deviceId, backupFingerprint)) {
+        throw new Error('The recovery key does not match this device\'s active registered credential. No identity was changed.')
+      }
+      await decryptAndValidatePrivateKey(backupEnvelope, safeStorage)
+      persistEnvelope(storageDirectory, backupEnvelope)
+      envelope = backupEnvelope
+    }
+  }
   if (!envelope) {
     const existing = db.prepare(`
       SELECT credential_id FROM device_credentials
       WHERE device_id = ? AND status IN ('active', 'pending', 'revoked')
     `).get(deviceId)
     if (existing) {
-      throw new Error('Registered local credential exists but its private key file is missing. Recovery review is required.')
+      throw new Error('Registered local credential exists but its private key file is missing. No matching recovery backup was found; recovery review is required.')
     }
     envelope = await createEncryptedEnvelope(deviceId, safeStorage)
     persistEnvelope(storageDirectory, envelope)
@@ -279,6 +334,12 @@ export async function ensureLocalDeviceSigningKey(
   }
   const parsed = validatePublicKey(envelope.publicKeyDerBase64)
   const credentialId = registerLocalCredential(db, deviceId, envelope.publicKeyDerBase64)
+  try {
+    mirrorRecoveryEnvelope(recoveryDirectory, envelope)
+  } catch (error) {
+    // A recovery-copy problem must not disable an otherwise valid signing key.
+    console.warn('Device signing-key recovery backup could not be refreshed:', error)
+  }
   return {
     deviceId,
     publicKeyDerBase64: envelope.publicKeyDerBase64,
