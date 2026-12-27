@@ -1279,7 +1279,7 @@ test('validates a lone checkpoint against every registered account device before
     supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
     registeredAt: '2026-12-26T10:00:00.000Z'
   })
-  const checkpoint = checkpointFor(registryDigest, [{ deviceId: localId, registrationGeneration: 1 }])
+  const checkpoint = checkpointFor(registryDigest, [{ originDeviceId: localId, registrationGeneration: 1 }])
   const candidate = {
     fileId: 'drive_checkpoint_file_0000000002',
     workspaceId,
