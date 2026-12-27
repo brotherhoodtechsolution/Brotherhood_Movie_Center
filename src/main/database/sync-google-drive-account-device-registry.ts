@@ -24,9 +24,9 @@ import {
 import {
   downloadGoogleDriveAccountDeviceRetirementEventV2,
   listGoogleDriveAccountDeviceRetirementEventsV2,
-  type GoogleDriveAccountDeviceRetirementEventV2,
   type GoogleDriveAccountDeviceRetirementEventV2Reference
 } from './sync-google-drive-account-device-retirement-event-v2-transport.ts'
+import type { GoogleDriveAccountDeviceRetirementEventV2 } from './sync-google-drive-account-device-retirement-event-v2.ts'
 import {
   verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage
 } from './sync-google-drive-account-device-retirement-acknowledgement-verifier.ts'
