@@ -18,7 +18,7 @@ function fixture(options: { entityType?: 'expense' | 'transaction'; paid?: boole
   db.pragma('foreign_keys = ON')
   initializeDatabase(db)
   runMigrations(db)
-  db.prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?), ('google_drive_auto_workspace_id', ?)")
+  db.prepare("INSERT OR REPLACE INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?), ('google_drive_auto_workspace_id', ?)")
     .run(localId, workspaceId)
   db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'cloud source', 'cloud')").run(remoteId)
   db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 1, 'conflict')").run(remoteId)
