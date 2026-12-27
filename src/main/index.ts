@@ -212,16 +212,24 @@ app.whenReady().then(async () => {
   }, 60 * 60 * 1000)
 
   // Register authentication before application data handlers.
+  const secureSyncDirectory = join(app.getPath('userData'), 'secure-sync')
+  const secureSyncRecoveryDirectory = join(
+    app.getPath('documents'),
+    app.isPackaged ? 'BrotherHood Movie Center' : 'BrotherHood Movie Center Development',
+    'Backups',
+    'secure-sync'
+  )
+
   registerAuthHandlers({
     safeStorage,
-    storageDirectory: join(app.getPath('userData'), 'secure-sync')
+    storageDirectory: secureSyncDirectory,
+    recoveryDirectory: secureSyncRecoveryDirectory
   })
-
-  const secureSyncDirectory = join(app.getPath('userData'), 'secure-sync')
   activeGoogleDriveSyncScheduler = createGoogleDriveSyncScheduler({
     db: database,
     safeStorage,
     storageDirectory: secureSyncDirectory,
+    recoveryDirectory: secureSyncRecoveryDirectory,
     onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
   })
 
@@ -232,6 +240,7 @@ app.whenReady().then(async () => {
     db: database,
     safeStorage,
     storageDirectory: secureSyncDirectory,
+    recoveryDirectory: secureSyncRecoveryDirectory,
     runSyncNow: async () => { await activeGoogleDriveSyncScheduler?.runNow() },
     onError: (error) => console.error('Automatic Google Drive setup recovery will retry:', error)
   })
