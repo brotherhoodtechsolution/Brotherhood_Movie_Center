@@ -189,3 +189,42 @@ test('refuses checkpoint import when stale local account registry history alread
     receiver.close()
   }
 })
+
+
+test('refuses checkpoint import when interrupted cloud feed staging already exists', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db: source, workspaceId, createdAt: '2026-12-26T12:00:00.000Z'
+    })
+    receiver.prepare(`
+      INSERT INTO sync_cloud_receive_feed_windows(
+        workspace_id, scan_kind, start_page_token, next_page_token, phase
+      ) VALUES (?, 'change_feed', 'start-token', 'next-token', 'collecting')
+    `).run(workspaceId)
+    receiver.prepare(`
+      INSERT INTO sync_cloud_receive_feed_staging(
+        workspace_id, file_id, change_id, origin_device_id, device_sequence, content_digest
+      ) VALUES (?, 'drive_staged_file', ?, ?, 1, ?)
+    `).run(workspaceId, 'c'.repeat(32), sourceId, 'd'.repeat(64))
+
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64)
+    }), /no business history/)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging').get() as { count: number }).count, 1)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
