@@ -7,6 +7,7 @@ import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-
 import { assertGoogleAccountSubjectMatchesSaved } from './database/sync-google-drive-oauth'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
+import { completeGoogleDriveAccountSetup } from './database/sync-google-drive-account-setup'
 import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
@@ -193,26 +194,24 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     } finally {
       encryptedRefreshToken.fill(0)
     }
-    const initialSync = await initializeGoogleDriveAccountWorkspace({
+    const { initialSync, deviceRegistration } = await completeGoogleDriveAccountSetup({
       db,
-      safeStorage: options.safeStorage,
-      workspaceId: workspace.workspaceId
-    })
-    const deviceRegistration = await registerGoogleDriveAccountDevice({
-      db,
-      safeStorage: options.safeStorage,
-      storageDirectory: options.storageDirectory,
-      workspaceId: workspace.workspaceId
+      workspaceId: workspace.workspaceId,
+      initializeWorkspace: () => initializeGoogleDriveAccountWorkspace({
+        db,
+        safeStorage: options.safeStorage,
+        workspaceId: workspace.workspaceId
+      }),
+      registerDevice: () => registerGoogleDriveAccountDevice({
+        db,
+        safeStorage: options.safeStorage,
+        storageDirectory: options.storageDirectory,
+        workspaceId: workspace.workspaceId
+      })
     })
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'register-account-device', 'google-drive-sync', ?)").run(
       actor.id, 'Registered this computer in the account workspace as ' + deviceRegistration.registration.deviceName
     )
-    db.prepare(`
-      INSERT INTO app_settings(setting_key, setting_value, updated_at)
-      VALUES ('google_drive_auto_sync_ready', 'true', CURRENT_TIMESTAMP)
-      ON CONFLICT(setting_key) DO UPDATE SET
-        setting_value = 'true', updated_at = CURRENT_TIMESTAMP
-    `).run()
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'initialize-account-sync', 'google-drive-sync', ?)")
       .run(actor.id, initialSync.status === 'published'
         ? 'Published the initial account workspace snapshot'
