@@ -12,7 +12,7 @@ import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
 import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
-import { resumeGoogleDriveAccountSetupAtStartup } from './database/sync-google-drive-account-startup'
+import { createGoogleDriveAccountSetupRecovery } from './database/sync-google-drive-account-setup-recovery'
 
 // Use the company name instead of Electron's default development identity.
 app.setName('Brotherhood Tech Solution')
@@ -70,6 +70,7 @@ async function runAutomaticBackup(): Promise<void> {
 }
 
 let activeGoogleDriveSyncScheduler: ReturnType<typeof createGoogleDriveSyncScheduler> | null = null
+let activeGoogleDriveSetupRecovery: ReturnType<typeof createGoogleDriveAccountSetupRecovery> | null = null
 
 let splashWindow: BrowserWindow | null = null
 let splashStartedAt = 0
@@ -224,19 +225,17 @@ app.whenReady().then(async () => {
     onError: (error) => console.error('Background Google Drive sync cycle failed:', error)
   })
 
-  // If a previous launch was interrupted after OAuth credentials were saved,
-  // resume the same verified account/workspace before starting its sync cycle.
-  void resumeGoogleDriveAccountSetupAtStartup({
+  // Resume interrupted account setup immediately and retry transient failures
+  // with bounded backoff while the app remains open. Normal sync stays gated
+  // until restore and device registration have both completed.
+  activeGoogleDriveSetupRecovery = createGoogleDriveAccountSetupRecovery({
     db: database,
     safeStorage,
-    storageDirectory: secureSyncDirectory
-  }).then(async (result) => {
-    if (result.status === 'resumed') {
-      await activeGoogleDriveSyncScheduler?.runNow()
-    }
-  }).catch((error) => {
-    console.error('Automatic Google Drive setup recovery is paused:', error)
+    storageDirectory: secureSyncDirectory,
+    runSyncNow: async () => { await activeGoogleDriveSyncScheduler?.runNow() },
+    onError: (error) => console.error('Automatic Google Drive setup recovery will retry:', error)
   })
+  activeGoogleDriveSetupRecovery.start()
 
   activeGoogleDriveSyncScheduler.start()
 
@@ -292,6 +291,7 @@ app.on('before-quit', (event) => {
   const syncDrain = beginGoogleDriveAccountSyncShutdown(database)
 
   void Promise.all([
+    activeGoogleDriveSetupRecovery?.stop(),
     activeGoogleDriveSyncScheduler?.stop(),
     syncDrain
   ]).then(() => {
