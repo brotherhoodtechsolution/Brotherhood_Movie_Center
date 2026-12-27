@@ -57,6 +57,7 @@ function stableFinalizationId(input: {
   workspaceId: string
   deviceId: string
   registrationGeneration: number
+  priorCheckpointSequence: number
   finalSequence: number
   journalDigest: string
 }): string {
@@ -112,6 +113,7 @@ export function buildGoogleDriveAccountDeviceRetirementFinalizationBody(input: {
     workspaceId: registration.workspaceId,
     deviceId: registration.deviceId,
     registrationGeneration: registration.registrationGeneration,
+    priorCheckpointSequence: input.priorCheckpointSequence,
     finalSequence: input.finalSequence,
     journalDigest: input.journalDigest
   }
@@ -188,6 +190,7 @@ export function verifyGoogleDriveAccountDeviceRetirementFinalization(input: {
       workspaceId: finalization.workspaceId,
       deviceId: finalization.deviceId,
       registrationGeneration: finalization.registrationGeneration,
+      priorCheckpointSequence: finalization.priorCheckpointSequence,
       finalSequence: finalization.finalSequence,
       journalDigest: finalization.journalDigest
     })
