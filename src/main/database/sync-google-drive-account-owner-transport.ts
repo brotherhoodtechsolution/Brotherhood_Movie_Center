@@ -31,7 +31,7 @@ function canonical(value: unknown): string {
   throw new Error('Workspace owner record contains an unsupported value.')
 }
 function assertToken(token: string): void {
-  if (typeof token !== 'string' || token.length < 20 || token.length > 8192 || /[\\r\\n]/.test(token)) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 8192 || /[\r\n]/.test(token)) {
     throw new Error('Google Drive access token is invalid.')
   }
 }
@@ -212,10 +212,10 @@ export async function publishGoogleDriveAccountOwner(input: {
       workspaceId: record.workspaceId, digest: contentSha256
     }
   }
-  const head = Buffer.from('--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n' +
-    JSON.stringify(metadata) + '\\r\\n--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n')
+  const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n')
   const body = Buffer.from(canonical(record), 'utf8')
-  const tail = Buffer.from('\\r\\n--' + boundary + '--')
+  const tail = Buffer.from('\r\n--' + boundary + '--')
   if (head.length + body.length + tail.length > MAX_BYTES) {
     head.fill(0); body.fill(0); tail.fill(0)
     throw new Error('Google Drive workspace owner record exceeds the size limit.')
