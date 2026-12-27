@@ -488,7 +488,9 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setGoogleDriveSyncStatus(status)
       setGoogleDriveMessage(result.initialSync.status === 'published'
         ? 'Google account connected. This computer published the initial cloud snapshot. Other empty computers using this account can restore it automatically.'
-        : 'Google account connected. Initial business data was restored from the cloud snapshot on this computer.')
+        : result.initialSync.status === 'restored'
+          ? 'Google account connected. The latest available cloud checkpoint and changes were restored on this computer.'
+          : 'Google account connected. This computer already has its business data; nothing was overwritten.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Google Drive connection failed.')
       setGoogleDriveMessage('')
