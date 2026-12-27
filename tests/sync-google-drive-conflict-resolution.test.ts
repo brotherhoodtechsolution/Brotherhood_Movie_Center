@@ -286,3 +286,38 @@ test('refuses non-version-gap conflicts and records protected by deletion tombst
     assert.equal((tombstoneDb.prepare('SELECT version FROM daily_expenses WHERE sync_id = ?').get(entityId) as { version: number }).version, 1)
   } finally { tombstoneDb.close() }
 })
+
+
+test('rolls back the entity version and conflict state if corrective journal publication fails', () => {
+  const db = fixture()
+  try {
+    db.exec(`
+      CREATE TRIGGER test_block_corrective_sync_queue
+      BEFORE INSERT ON sync_queue
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated corrective journal failure');
+      END;
+    `)
+    assert.throws(
+      () => resolveGoogleDriveSyncConflictKeepLocal(db, { conflictId, actorUserId: 1, workspaceId }),
+      /simulated corrective journal failure/
+    )
+    assert.equal(
+      (db.prepare('SELECT version FROM daily_expenses WHERE sync_id = ?').get(entityId) as { version: number }).version,
+      1
+    )
+    assert.equal(
+      (db.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status,
+      'pending'
+    )
+    assert.equal(
+      (db.prepare('SELECT sync_status FROM sync_state WHERE device_id = ?').get(remoteId) as { sync_status: string }).sync_status,
+      'conflict'
+    )
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_conflict_resolution_audit').get() as { count: number }).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'resolve-sync-conflict-keep-local'').get() as { count: number }).count, 0)
+  } finally {
+    db.close()
+  }
+})
