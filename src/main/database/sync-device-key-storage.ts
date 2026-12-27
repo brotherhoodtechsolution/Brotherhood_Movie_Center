@@ -26,6 +26,8 @@ export interface SecureStorageAdapter {
   getSelectedStorageBackend(): string
   encryptStringAsync(value: string): Promise<Buffer>
   decryptStringAsync(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>
+  /** Legacy Windows DPAPI ciphertext may only be readable through Electron's sync API. */
+  decryptString?(value: Buffer): string
 }
 
 interface StoredDeviceKeyEnvelope {
@@ -149,10 +151,28 @@ async function decryptAndValidatePrivateKey(
   safeStorage: SecureStorageAdapter
 ): Promise<{ privateKey: KeyObject; rotatedCiphertext?: string }> {
   let decrypted: { result: string; shouldReEncrypt: boolean }
+  const encrypted = Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64')
   try {
-    decrypted = await safeStorage.decryptStringAsync(Buffer.from(envelope.encryptedPrivateKeyBase64, 'base64'))
-  } catch {
-    throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.')
+    decrypted = await safeStorage.decryptStringAsync(encrypted)
+  } catch (asyncError) {
+    // Electron's async safeStorage API can reject older Windows DPAPI payloads
+    // that remain readable through the synchronous API. Try that compatibility
+    // path before declaring the registered device identity unrecoverable.
+    if (!safeStorage.decryptString) {
+      throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.', {
+        cause: asyncError
+      })
+    }
+    try {
+      decrypted = {
+        result: safeStorage.decryptString(encrypted),
+        shouldReEncrypt: false
+      }
+    } catch {
+      throw new Error('Device private key cannot be decrypted by this computer. Sync identity recovery is required.', {
+        cause: asyncError
+      })
+    }
   }
   let privateKey: KeyObject
   try {
