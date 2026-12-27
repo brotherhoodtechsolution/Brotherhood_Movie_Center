@@ -18,7 +18,8 @@ import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
-import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
+import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
+import { selectDominantAccountCloudCheckpointV2, type AccountCloudCheckpointSelectionCandidate } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
 
 export interface GoogleDriveAccountSyncResult {
@@ -72,14 +73,16 @@ type VerifiedCheckpointCacheEntry = {
   fileSha256: string
   contentSha256: string
   size: number
+  checkpoint: AccountCloudCheckpointV2
   verifiedAt: number
 }
 
 // Checkpoint candidates are immutable by application design. Keep a short-lived
-// process-local verification result so the 15-second sync poll does not download
-// the same potentially large checkpoint on every cycle. A changed Drive reference,
-// registry digest, process restart, or cache expiry forces full body verification.
-const verifiedCheckpointCache = new WeakMap<Database.Database, VerifiedCheckpointCacheEntry>()
+// process-local verification result for every candidate so the 15-second sync
+// poll can compare the complete checkpoint set without repeatedly downloading
+// large immutable bodies. A changed Drive reference, registry digest, process
+// restart, or cache expiry forces full body verification.
+const verifiedCheckpointCache = new WeakMap<Database.Database, VerifiedCheckpointCacheEntry[]>()
 const VERIFIED_CHECKPOINT_CACHE_TTL_MS = 5 * 60 * 1000
 
 function checkpointCacheMatches(
@@ -497,35 +500,54 @@ export function runGoogleDriveAccountSync(input: {
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
         })
-        const matchingCandidate = candidates.find(candidate => candidate.registryDigest === registry.registryDigest)
-        if (matchingCandidate) {
-          const cached = verifiedCheckpointCache.get(input.db)
-          const cacheValid = checkpointCacheMatches(
-            cached, input.workspaceId, registry.registryDigest, matchingCandidate, Date.now()
-          )
-          if (!cacheValid) {
-            // Metadata alone is not proof that a checkpoint is usable. Verify the
-            // downloaded immutable body before caching its exact transport identity.
-            const verifiedCheckpoint = await (input.dependencies?.downloadCheckpoint ?? downloadGoogleDriveAccountCheckpointV2Candidate)({
-              accessToken, reference: matchingCandidate
+        const matchingCandidates = candidates.filter(candidate => candidate.registryDigest === registry.registryDigest)
+        if (matchingCandidates.length > 0) {
+          const previousCache = verifiedCheckpointCache.get(input.db) ?? []
+          const nextCache: VerifiedCheckpointCacheEntry[] = []
+          const selectionCandidates: AccountCloudCheckpointSelectionCandidate[] = []
+          for (const reference of matchingCandidates) {
+            const cached = previousCache.find(entry => checkpointCacheMatches(
+              entry, input.workspaceId, registry.registryDigest, reference, Date.now()
+            ))
+            const checkpoint = cached?.checkpoint ?? await (input.dependencies?.downloadCheckpoint ?? downloadGoogleDriveAccountCheckpointV2Candidate)({
+              accessToken, reference
             })
-            if (verifiedCheckpoint.registryDigest !== registry.registryDigest ||
-                verifiedCheckpoint.checkpointId !== matchingCandidate.checkpointId ||
-                verifiedCheckpoint.workspaceId !== input.workspaceId) {
+            if (checkpoint.registryDigest !== registry.registryDigest ||
+                checkpoint.checkpointId !== reference.checkpointId ||
+                checkpoint.workspaceId !== input.workspaceId) {
               verifiedCheckpointCache.delete(input.db)
-              throw new Error('The existing cloud checkpoint does not match its verified registry or workspace. Synchronization is paused.')
+              throw new Error('An existing cloud checkpoint does not match its verified registry or workspace. Synchronization is paused.')
             }
-            verifiedCheckpointCache.set(input.db, {
+            selectionCandidates.push({ checkpoint, registryDigest: reference.registryDigest })
+            nextCache.push({
               workspaceId: input.workspaceId,
               registryDigest: registry.registryDigest,
-              checkpointId: matchingCandidate.checkpointId,
-              fileId: matchingCandidate.fileId,
-              fileSha256: matchingCandidate.fileSha256,
-              contentSha256: matchingCandidate.contentSha256,
-              size: matchingCandidate.size,
-              verifiedAt: Date.now()
+              checkpointId: reference.checkpointId,
+              fileId: reference.fileId,
+              fileSha256: reference.fileSha256,
+              contentSha256: reference.contentSha256,
+              size: reference.size,
+              checkpoint,
+              verifiedAt: cached?.verifiedAt ?? Date.now()
             })
           }
+          const selection = selectDominantAccountCloudCheckpointV2({
+            workspaceId: input.workspaceId,
+            registryDigest: registry.registryDigest,
+            registryOrigins: registry.registrations.map(registration => ({
+              deviceId: registration.deviceId,
+              registrationGeneration: registration.registrationGeneration
+            })),
+            candidates: selectionCandidates
+          })
+          if (selection.status === 'conflict') {
+            verifiedCheckpointCache.delete(input.db)
+            throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
+          }
+          if (selection.status === 'no-candidates') {
+            throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
+          }
+          verifiedCheckpointCache.set(input.db, nextCache)
         } else {
           verifiedCheckpointCache.delete(input.db)
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
