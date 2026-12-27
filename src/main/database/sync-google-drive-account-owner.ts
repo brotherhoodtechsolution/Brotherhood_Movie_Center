@@ -28,7 +28,7 @@ function canonicalJson(value: unknown): string {
       JSON.stringify(key) + ':' + canonicalJson(object[key])
     ).join(',') + '}'
   }
-  return JSON.stringify(value)
+  return JSON.stringify(value) ?? 'null'
 }
 
 export function assertValidGoogleDriveAccountOwnerRecord(value: unknown): asserts value is GoogleDriveAccountOwnerRecord {
@@ -105,7 +105,7 @@ export function selectGoogleDriveAccountOwnerRecord(
   if (normalized.some((candidate) => canonicalJson(candidate.record) !== identity)) {
     throw new Error('Conflicting Google Drive workspace owner records exist. Automatic setup is paused for recovery.')
   }
-  return [...normalized].sort((left, right) => left.fileId.localeCompare(right.fileId))[0]
+  return [...normalized].sort((left, right) => left.fileId < right.fileId ? -1 : left.fileId > right.fileId ? 1 : 0)[0]
 }
 
 export function assertGoogleDriveAccountOwnerMatches(input: {
