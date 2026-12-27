@@ -29,6 +29,7 @@ export async function resumeGoogleDriveAccountSetupAtStartup(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
   storageDirectory: string
+  recoveryDirectory?: string
   platform?: NodeJS.Platform
   fetcher?: typeof fetch
   dependencies?: Partial<ResumeGoogleDriveStartupSetupDependencies>
@@ -84,6 +85,7 @@ export async function resumeGoogleDriveAccountSetupAtStartup(input: {
       db: input.db,
       safeStorage: input.safeStorage,
       storageDirectory: input.storageDirectory,
+      ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
       workspaceId,
       ...(input.platform ? { platform: input.platform } : {}),
       ...(input.fetcher ? { fetcher: input.fetcher } : {})
