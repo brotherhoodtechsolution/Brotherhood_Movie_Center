@@ -100,10 +100,12 @@ export function hasGoogleDriveBootstrapBusinessHistory(db: Database.Database): b
 export function resolveAccountCheckpointReceiverState(input: {
   hasBusinessHistory: boolean
   hasPriorWorkspaceImport: boolean
+  isLocalDeviceRegistered: boolean
   localDeviceId: string | null
   checkpointSourceDeviceId: string
 }): 'already-initialized' | 'restore' {
   if (input.hasPriorWorkspaceImport ||
+      input.isLocalDeviceRegistered ||
       (input.localDeviceId !== null && input.localDeviceId === input.checkpointSourceDeviceId)) {
     return 'already-initialized'
   }
@@ -196,6 +198,9 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         const receiverState = resolveAccountCheckpointReceiverState({
           hasBusinessHistory: hasGoogleDriveBootstrapBusinessHistory(input.db),
           hasPriorWorkspaceImport: Boolean(priorImport),
+          isLocalDeviceRegistered: registry.registrations.some(
+            registration => registration.deviceId === local?.setting_value
+          ),
           localDeviceId: local?.setting_value ?? null,
           checkpointSourceDeviceId: checkpoint.snapshot.sourceDeviceId
         })
