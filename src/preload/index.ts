@@ -19,6 +19,7 @@ const api = {
   connectGoogleDriveAutomaticSync: () => ipcRenderer.invoke('sync-google-drive:connect-account'),
   disconnectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:disconnect'),
   runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
+  resolveGoogleDriveConflictKeepLocal: (conflictId: string) => ipcRenderer.invoke('sync-google-drive:resolve-conflict-keep-local', { conflictId }),
   getOrders: () => ipcRenderer.invoke('orders:list'),
   createOrder: (data: { customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string }) => ipcRenderer.invoke('orders:create', data),
   acceptOrder: (id: number) => ipcRenderer.invoke('orders:accept', id),
