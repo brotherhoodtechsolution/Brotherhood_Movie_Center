@@ -4,6 +4,7 @@ import test from 'node:test'
 import Database from 'better-sqlite3'
 import { receiveGoogleDriveAccountCloudChanges } from '../src/main/database/sync-google-drive-account-cloud-receiver.ts'
 import { googleDriveCloudReceiveStagingMigration } from '../src/main/database/migrations/028_google_drive_cloud_receive_staging.ts'
+import { googleDriveAccountDeviceRetirementCoverageMigration } from '../src/main/database/migrations/030_google_drive_account_device_retirement_coverage.ts'
 import type { IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
@@ -18,9 +19,15 @@ function dbFixture(): Database.Database {
     CREATE TABLE sync_state(device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL DEFAULT 0, sync_status TEXT NOT NULL DEFAULT 'idle');
     CREATE TABLE sync_cloud_receive_cursors(workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(workspace_id, origin_device_id));
     CREATE TABLE sync_peer_delivery_state(peer_device_id TEXT PRIMARY KEY, bootstrap_status TEXT NOT NULL DEFAULT 'pending');
+    CREATE TABLE sync_cloud_account_device_registrations (
+      workspace_id TEXT NOT NULL, device_id TEXT NOT NULL,
+      registration_generation INTEGER NOT NULL, status TEXT NOT NULL,
+      PRIMARY KEY(workspace_id, device_id, registration_generation)
+    );
     CREATE TRIGGER cloud_peer AFTER INSERT ON devices WHEN NEW.id <> (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id') BEGIN INSERT OR IGNORE INTO sync_peer_delivery_state(peer_device_id) VALUES (NEW.id); END;
   `)
   googleDriveCloudReceiveStagingMigration.up(db)
+  googleDriveAccountDeviceRetirementCoverageMigration.up(db)
   db.prepare("INSERT INTO app_settings VALUES ('sync_device_id', ?)").run(localId)
   return db
 }
@@ -40,6 +47,81 @@ function ref(id: string, sequence: number): Record<string, unknown> {
     }
   }
 }
+
+function insertRetiredOrigin(db: Database.Database, finalSequence: number): void {
+  db.prepare(`
+    INSERT INTO sync_cloud_account_device_registrations(
+      workspace_id, device_id, registration_generation, status
+    ) VALUES (?, ?, 1, 'retired')
+  `).run(workspaceId, remoteId)
+  db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'retired cloud origin', 'cloud')").run(remoteId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(remoteId)
+  db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)")
+    .run(workspaceId, remoteId)
+  db.prepare(`
+    INSERT INTO sync_cloud_account_device_retirement_coverage (
+      workspace_id, device_id, registration_generation, finalization_id,
+      finalization_digest, prior_checkpoint_sequence, final_sequence,
+      retirement_event_id, retirement_event_digest, acknowledgement_count,
+      acknowledgement_coverage_digest, retired_at, verified_at
+    ) VALUES (?, ?, 1, ?, ?, 0, ?, ?, ?, 1, ?, ?, ?)
+  `).run(
+    workspaceId, remoteId,
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'a'.repeat(64),
+    finalSequence, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    'b'.repeat(64), 'c'.repeat(64),
+    '2026-12-27T10:00:00.000Z', '2026-12-27T10:01:00.000Z'
+  )
+}
+
+test('continues receiving a retired origin through its exact verified final sequence', async () => {
+  const db = dbFixture()
+  const change = validCloudChange(1)
+  const reference = cloudReference(change)
+  try {
+    insertRetiredOrigin(db, 1)
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: [reference] })
+        return driveResponse(change)
+      },
+      applyChange: (incoming) => {
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(incoming.deviceSequence, workspaceId, remoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(incoming.deviceSequence, remoteId)
+        return { status: 'applied', changeId: incoming.changeId, lastSequence: incoming.deviceSequence }
+      }
+    })
+    assert.equal(result.applied, 1)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 1)
+  } finally { db.close() }
+})
+
+test('rejects any journal publication after a retired origin final sequence', async () => {
+  const db = dbFixture()
+  const change = validCloudChange(2)
+  const reference = cloudReference(change)
+  try {
+    insertRetiredOrigin(db, 1)
+    await assert.rejects(receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: [reference] })
+        return driveResponse(change)
+      }
+    }), /published a change after its verified final sequence/)
+  } finally { db.close() }
+})
+
 test('does not enroll a new account device when its first sequence is missing', async () => {
   const db = dbFixture()
   try {
