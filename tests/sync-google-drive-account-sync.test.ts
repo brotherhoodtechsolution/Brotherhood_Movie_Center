@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import Database from 'better-sqlite3'
-import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync, waitForGoogleDriveAccountChanges } from '../src/main/database/sync-google-drive-account-sync.ts'
+import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown, pauseGoogleDriveAccountSync, runGoogleDriveAccountSync, waitForGoogleDriveAccountChanges } from '../src/main/database/sync-google-drive-account-sync.ts'
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
@@ -245,6 +245,75 @@ test('failed account sync records an error and permits a later retry', async () 
     state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
     assert.equal(state.setting_value, 'idle')
   } finally {
+    db.close()
+  }
+})
+
+
+test('shutdown gate blocks new manual/scheduled sync cycles and waits for an active cycle to finish', async () => {
+  const db = fixture()
+  const tokenGate = deferred<string>()
+  let tokenCalls = 0
+  const input = {
+    db,
+    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    workspaceId,
+    dependencies: {
+      getAccessToken: async () => {
+        tokenCalls += 1
+        return tokenGate.promise
+      },
+      publishChange: async () => ({ status: 'idle' as const }),
+      receiveChanges: async () => ({
+        discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+      })
+    }
+  }
+  try {
+    const active = runGoogleDriveAccountSync(input)
+    await Promise.resolve()
+    assert.equal(tokenCalls, 1)
+
+    let drained = false
+    const shutdown = beginGoogleDriveAccountSyncShutdown(db).then(() => { drained = true })
+    await assert.rejects(runGoogleDriveAccountSync(input), /application is shutting down/)
+    assert.equal(drained, false)
+    assert.equal(tokenCalls, 1)
+
+    tokenGate.resolve('access-token')
+    await active
+    await shutdown
+    assert.equal(drained, true)
+    await assert.rejects(pauseGoogleDriveAccountSync(db), /application is shutting down/)
+  } finally {
+    cancelGoogleDriveAccountSyncShutdown(db)
+    db.close()
+  }
+})
+
+test('cancelling shutdown reopens sync and account-change entry points', async () => {
+  const db = fixture()
+  try {
+    await beginGoogleDriveAccountSyncShutdown(db)
+    await assert.rejects(pauseGoogleDriveAccountSync(db), /application is shutting down/)
+    cancelGoogleDriveAccountSyncShutdown(db)
+    const resume = await pauseGoogleDriveAccountSync(db)
+    resume()
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    })
+    assert.equal(result.mode, 'automatic')
+  } finally {
+    cancelGoogleDriveAccountSyncShutdown(db)
     db.close()
   }
 })
