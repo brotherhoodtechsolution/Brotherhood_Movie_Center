@@ -158,6 +158,56 @@ test('publishes a signed retirement acknowledgement only after the clean journal
   }
 })
 
+test('does not acknowledge a retirement while the Drive journal scan is incomplete', async () => {
+  const db = fixture()
+  let buildCalls = 0
+  let publishCalls = 0
+  const registration = {
+    protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
+    deviceName: 'Test computer', supportedEntityTypes: ['business_day', 'transaction'],
+    registeredAt: '2026-12-26T10:00:00.000Z'
+  }
+  const pendingRetirement = {
+    registration: { ...registration, deviceId: '44444444-4444-4444-8444-444444444444' },
+    credentialBinding: { bindingId: '55555555-5555-4555-8555-555555555555' },
+    finalization: { finalizationId: '66666666-6666-4666-8666-666666666666', finalSequence: 3 }
+  }
+  try {
+    await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-device-key-directory',
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishLocalCredentialBinding: async () => ({}) as never,
+        publishChange: async () => ({ status: 'idle' as const }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [registration],
+          credentialBindings: [{ registration, binding: { bindingId: '33333333-3333-4333-8333-333333333333' } }] as never[],
+          registeredDeviceIds: new Set([localId]),
+          activeDeviceIds: new Set([localId, pendingRetirement.registration.deviceId]),
+          pendingRetirements: [pendingRetirement] as never[],
+          registryDigest: 'a'.repeat(64)
+        }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0,
+          skippedOwnChanges: 0, pendingCount: 0, feedScanPending: true
+        }),
+        buildRetirementAcknowledgement: async () => {
+          buildCalls += 1
+          return {} as never
+        },
+        publishRetirementAcknowledgement: async () => { publishCalls += 1; return {} as never }
+      }
+    })
+    assert.equal(buildCalls, 0)
+    assert.equal(publishCalls, 0)
+  } finally {
+    db.close()
+  }
+})
+
 test('network failure reports offline while preserving local-first retry behavior', async () => {
   const db = fixture()
   try {
