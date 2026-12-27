@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 'use strict'
 
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type */
+
 // Read-only recovery diagnostic. This script never writes a key, database, or
 // application setting. Run it with Electron, not ordinary Node.js.
 const { app, safeStorage } = require('electron')
