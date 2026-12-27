@@ -236,6 +236,19 @@ test('automatic account scheduler retries queued work after an offline request r
 
 
 test('automatic scheduler backs off after temporary Drive failures and retries when the delay expires', async () => {
+  db.exec(`
+    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
+    CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
+    CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
+    CREATE TABLE sync_queue (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_cloud_publications (change_id TEXT PRIMARY KEY);
+    CREATE TABLE sync_cloud_snapshot_source_baselines (
+      workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_sequence INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, origin_device_id)
+    );
+  `)
+
   const db = createSettingsDatabase()
   const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
@@ -251,6 +264,10 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
       intervalMs: 15_000,
       now: () => clock,
+      publishCloudChange: async () => ({ status: 'idle' }),
+      receiveCloudChanges: async () => ({
+        discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+      }),
       onError: error => errors.push(error),
       getAutomaticAccessToken: async () => {
         attempts += 1
@@ -279,6 +296,19 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
 })
 
 test('manual sync bypasses automatic retry backoff', async () => {
+  db.exec(`
+    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
+    CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
+    CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
+    CREATE TABLE sync_queue (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_cloud_publications (change_id TEXT PRIMARY KEY);
+    CREATE TABLE sync_cloud_snapshot_source_baselines (
+      workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_sequence INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, origin_device_id)
+    );
+  `)
+
   const db = createSettingsDatabase()
   const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)') 
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
@@ -291,6 +321,10 @@ test('manual sync bypasses automatic retry backoff', async () => {
       db,
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
       now: () => 5_000,
+      publishCloudChange: async () => ({ status: 'idle' }),
+      receiveCloudChanges: async () => ({
+        discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+      }),
       getAutomaticAccessToken: async () => {
         attempts += 1
         if (attempts === 1) throw new TypeError('fetch failed')
