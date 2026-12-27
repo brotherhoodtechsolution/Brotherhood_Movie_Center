@@ -316,7 +316,7 @@ test('rolls back the entity version and conflict state if corrective journal pub
     )
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_conflict_resolution_audit').get() as { count: number }).count, 0)
-    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'resolve-sync-conflict-keep-local'').get() as { count: number }).count, 0)
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'resolve-sync-conflict-keep-local'").get() as { count: number }).count, 0)
   } finally {
     db.close()
   }
