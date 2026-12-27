@@ -5,6 +5,7 @@ export const GOOGLE_DRIVE_DESKTOP_CLIENT_ID =
 export const GOOGLE_DRIVE_PROJECT_NUMBER = '387652633630'
 export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
 export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
+export const GOOGLE_OPENID_SCOPE = 'openid'
 export const GOOGLE_DRIVE_REQUIRED_SCOPES = [GOOGLE_DRIVE_FILE_SCOPE, GOOGLE_DRIVE_APPDATA_SCOPE] as const
 export const GOOGLE_DRIVE_OAUTH_SCOPE = GOOGLE_DRIVE_REQUIRED_SCOPES.join(' ')
 
@@ -74,7 +75,7 @@ export function createGoogleDriveOAuthRequest(
     client_id: clientId,
     redirect_uri: redirect.toString(),
     response_type: 'code',
-    scope: GOOGLE_DRIVE_OAUTH_SCOPE,
+    scope: options.picker === false ? [...GOOGLE_DRIVE_REQUIRED_SCOPES, GOOGLE_OPENID_SCOPE].join(' ') : GOOGLE_DRIVE_OAUTH_SCOPE,
     access_type: 'offline',
     prompt: 'consent select_account',
     ...(options.picker === false ? {} : {
@@ -253,6 +254,46 @@ export async function exchangeGoogleDriveAuthorizationCode(
     redirect_uri: input.redirectUri,
     ...(getGoogleDriveClientSecret() ? { client_secret: getGoogleDriveClientSecret()! } : {})
   }), fetcher)
+}
+
+export async function fetchGoogleAccountSubject(
+  accessToken: string,
+  fetcher: typeof fetch = fetch
+): Promise<string> {
+  if (typeof accessToken !== 'string' || accessToken.length < 20 || accessToken.length > 8192) {
+    throw new Error('Google account identity cannot be verified with an invalid access token.')
+  }
+  const response = await fetcher('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { authorization: 'Bearer ' + accessToken },
+    signal: AbortSignal.timeout(15_000)
+  })
+  const text = await response.text()
+  if (text.length > 16 * 1024) throw new Error('Google account identity response exceeded the allowed size.')
+  if (!response.ok) throw new Error('Google account identity could not be verified. Reconnect and approve the account identity permission.')
+  let value: unknown
+  try { value = JSON.parse(text) } catch {
+    throw new Error('Google account identity response was unreadable.')
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Google account identity response was invalid.')
+  }
+  const subject = (value as Record<string, unknown>).sub
+  if (typeof subject !== 'string' || subject.length < 1 || subject.length > 255 || !/^[\\x21-\\x7E]+$/.test(subject)) {
+    throw new Error('Google did not return a valid stable account identifier.')
+  }
+  return subject
+}
+
+export function assertGoogleAccountSubjectMatchesSaved(
+  savedSubject: string | undefined,
+  authorizedSubject: string
+): void {
+  if (typeof authorizedSubject !== 'string' || authorizedSubject.length < 1 || authorizedSubject.length > 255 || !/^[\\x21-\\x7E]+$/.test(authorizedSubject)) {
+    throw new Error('Google account identity is invalid.')
+  }
+  if (savedSubject && savedSubject !== authorizedSubject) {
+    throw new Error('This computer is already connected to a different Google account. Disconnect the current account first; disconnecting does not delete local business data or cloud data.')
+  }
 }
 
 export async function refreshGoogleDriveAccessToken(
