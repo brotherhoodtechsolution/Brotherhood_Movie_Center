@@ -289,6 +289,24 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           checkpointSourceDeviceId: checkpoint.snapshot.sourceDeviceId
         })
         if (receiverState === 'already-initialized') {
+          if (priorImport && input.recovery) {
+            const markRecovery = input.db.transaction(() =>
+              writeAdminRecoveryMarker(input.db, input.workspaceId, input.recovery!)
+            )
+            markRecovery()
+            return {
+              status: 'restored',
+              snapshotId: checkpoint.snapshot.snapshotId,
+              sourceLastSequence: checkpoint.snapshot.sourceLastSequence,
+              imported: {
+                businessDays: checkpoint.snapshot.businessDays.length,
+                transactions: checkpoint.snapshot.transactions.length,
+                expenses: checkpoint.snapshot.expenses.length,
+                payments: checkpoint.snapshot.payments.length,
+                tombstones: checkpoint.snapshot.tombstones.length
+              }
+            }
+          }
           return {
             status: 'already-initialized',
             snapshotId: checkpoint.snapshot.snapshotId,
