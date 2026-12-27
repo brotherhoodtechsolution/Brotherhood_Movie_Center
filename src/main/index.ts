@@ -10,7 +10,7 @@ import { runMigrations } from './database/migrations'
 import { registerDatabaseHandlers } from './database/handlers'
 import { registerExcelHandlers } from './excel/handlers'
 import { registerAuthHandlers } from './auth'
-import { waitForGoogleDriveAccountChanges } from './database/sync-google-drive-account-sync'
+import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown } from './database/sync-google-drive-account-sync'
 import { createGoogleDriveSyncScheduler } from './database/sync-google-drive-scheduler'
 
 // Use the company name instead of Electron's default development identity.
@@ -269,15 +269,20 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (shutdownInProgress) return
   shutdownInProgress = true
+  const database = getDatabase()
+  // Install the database-scoped gate synchronously before awaiting scheduler
+  // shutdown, so IPC/manual requests cannot race database closure.
+  const syncDrain = beginGoogleDriveAccountSyncShutdown(database)
 
   void Promise.all([
     activeGoogleDriveSyncScheduler?.stop(),
-    activeGoogleDriveSyncScheduler ? waitForGoogleDriveAccountChanges(getDatabase()) : Promise.resolve()
+    syncDrain
   ]).then(() => {
     shutdownComplete = true
     closeDatabase()
     app.quit()
   }).catch((error) => {
+    cancelGoogleDriveAccountSyncShutdown(database)
     console.error('Unable to stop background services cleanly; application shutdown was cancelled:', error)
     dialog.showErrorBox(
       'Background services could not be stopped',
