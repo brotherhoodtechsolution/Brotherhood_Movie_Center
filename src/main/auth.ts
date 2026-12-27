@@ -153,6 +153,10 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const savedReady = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_ready'"
     ).get() as { setting_value: string } | undefined
+    if ((savedRefreshToken?.setting_value || savedGoogleSubject?.setting_value) &&
+        !savedWorkspace?.setting_value) {
+      throw new Error('This computer has saved Google account credentials but no saved workspace identity. Automatic setup is paused rather than creating a replacement workspace.')
+    }
 
     let workspace: GoogleDriveAutomaticWorkspace
     let googleSubject: string
