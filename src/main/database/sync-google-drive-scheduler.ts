@@ -45,6 +45,8 @@ export function createGoogleDriveSyncScheduler(input: {
   receiveCloudChanges?: typeof receiveGoogleDriveAccountCloudChanges
   getAutomaticAccessToken?: typeof getGoogleDriveAutomaticAccessToken
   now?: () => number
+  /** Injectable random source for deterministic retry-backoff tests. */
+  random?: () => number
 }): GoogleDriveSyncScheduler {
   const intervalMs = input.intervalMs ?? DEFAULT_INTERVAL_MS
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 15_000 || intervalMs > 15 * 60_000) {
@@ -52,6 +54,7 @@ export function createGoogleDriveSyncScheduler(input: {
   }
   const platform = input.platform ?? process.platform
   const now = input.now ?? Date.now
+  const random = input.random ?? Math.random
   const retrySettingKeys = [
     'google_drive_auto_retry_failure_count',
     'google_drive_auto_retry_after'
@@ -110,7 +113,15 @@ export function createGoogleDriveSyncScheduler(input: {
   const recordFailure = (): void => {
     consecutiveFailures = Math.min(consecutiveFailures + 1, 10)
     const multiplier = 2 ** consecutiveFailures
-    const delay = Math.min(intervalMs * multiplier, MAX_AUTOMATIC_RETRY_DELAY_MS)
+    const baseDelay = Math.min(intervalMs * multiplier, MAX_AUTOMATIC_RETRY_DELAY_MS)
+    // Spread computers across a bounded +/-20% window after a shared outage so
+    // they do not all retry the Google Drive API at the same instant.
+    const sample = random()
+    const normalizedSample = Number.isFinite(sample)
+      ? Math.min(Math.max(sample, 0), 1 - Number.EPSILON)
+      : 0.5
+    const jitteredDelay = Math.round(baseDelay * (0.8 + normalizedSample * 0.4))
+    const delay = Math.min(jitteredDelay, MAX_AUTOMATIC_RETRY_DELAY_MS)
     nextAutomaticAttemptAt = now() + delay
     persistRetryState()
   }
