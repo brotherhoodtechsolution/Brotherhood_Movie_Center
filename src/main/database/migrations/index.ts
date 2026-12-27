@@ -30,6 +30,7 @@ import { googleDriveAccountDeviceRegistryEventsMigration } from './027_google_dr
 import { googleDriveCloudReceiveStagingMigration } from './028_google_drive_cloud_receive_staging.ts'
 import { syncConflictResolutionAuditMigration } from './029_sync_conflict_resolution_audit.ts'
 import { googleDriveAccountDeviceRetirementCoverageMigration } from './030_google_drive_account_device_retirement_coverage.ts'
+import { rfc4122EntitySyncIdsMigration } from './031_rfc4122_entity_sync_ids.ts'
 
 export interface Migration {
   version: number
@@ -67,7 +68,8 @@ const migrations: Migration[] = [
   googleDriveAccountDeviceRegistryEventsMigration,
   googleDriveCloudReceiveStagingMigration,
   syncConflictResolutionAuditMigration,
-  googleDriveAccountDeviceRetirementCoverageMigration
+  googleDriveAccountDeviceRetirementCoverageMigration,
+  rfc4122EntitySyncIdsMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
