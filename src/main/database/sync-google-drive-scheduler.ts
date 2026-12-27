@@ -80,6 +80,10 @@ export function createGoogleDriveSyncScheduler(input: {
   // Retry timing survives application restarts. Invalid or implausibly distant
   // values are discarded so corrupted settings cannot block sync indefinitely.
   const restoreRetryState = (): void => {
+    // Account setup/disconnect may clear persisted retry state while this
+    // scheduler remains alive. Always reset memory before loading SQLite.
+    consecutiveFailures = 0
+    nextAutomaticAttemptAt = 0
     const rows = input.db.prepare(
       'SELECT setting_key AS key, setting_value AS value FROM app_settings WHERE setting_key IN (?, ?)'
     ).all(...retrySettingKeys) as { key: string; value: string }[]
@@ -176,6 +180,9 @@ export function createGoogleDriveSyncScheduler(input: {
 
   const runScheduled = async (): Promise<void> => {
     if (activeRun) return activeRun
+    // Reload on every poll so a completed account setup or disconnect can
+    // invalidate a retry deadline without restarting the application.
+    restoreRetryState()
     if (now() < nextAutomaticAttemptAt) return
     return runCycle()
   }
