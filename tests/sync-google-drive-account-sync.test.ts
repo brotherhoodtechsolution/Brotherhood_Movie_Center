@@ -211,6 +211,7 @@ test('does not acknowledge a retirement while the Drive journal scan is incomple
 test('publishes a retiring computer event only after peer coverage is verified and skips a stale checkpoint', async () => {
   const db = fixture()
   const order: string[] = []
+  let registryCalls = 0
   let checkpointCalls = 0
   const registration = {
     protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
@@ -238,7 +239,10 @@ test('publishes a retiring computer event only after peer coverage is verified a
         getAccessToken: async () => 'access-token',
         publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
         publishChange: async () => ({ status: 'idle' as const }),
-        reconcileDeviceRegistry: async () => ({
+        reconcileDeviceRegistry: async () => {
+          registryCalls += 1
+          if (registryCalls > 1) order.push('recheck-registry')
+          return {
           registrations: [registration, peerRegistration],
           credentialBindings: [
             { registration, binding: localBinding },
@@ -248,7 +252,8 @@ test('publishes a retiring computer event only after peer coverage is verified a
           activeDeviceIds: new Set([localId, peerRegistration.deviceId]),
           pendingRetirements: [pendingRetirement] as never[],
           registryDigest: 'a'.repeat(64)
-        }),
+          }
+        },
         receiveChanges: async () => {
           order.push('receive')
           return { discovered: 0, applied: 3, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
@@ -281,7 +286,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
     assert.equal(result.receivedCount, 3)
     assert.equal(result.checkpointPublished, false)
     assert.deepEqual(order, [
-      'credential-binding', 'receive', 'verify-peer-coverage',
+      'credential-binding', 'receive', 'verify-peer-coverage', 'recheck-registry',
       'create-retirement-event', 'publish-retirement-event'
     ])
     assert.equal(checkpointCalls, 0)
