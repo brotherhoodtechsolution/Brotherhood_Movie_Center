@@ -250,7 +250,7 @@ function createAccountSyncTables(db: Database.Database): void {
   `)
 }
 
-test('automatic scheduler backs off after temporary Drive failures and retries when the delay expires', async () => {
+test('automatic retry deadline survives scheduler restart and clears after recovery', async () => {
   const db = createSettingsDatabase()
   const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
@@ -261,36 +261,61 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
   let clock = 1_000
   let attempts = 0
   const errors: unknown[] = []
+  const dependencies = {
+    publishCloudChange: async () => ({ status: 'idle' as const }),
+    receiveCloudChanges: async () => ({
+      discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+    }),
+    getAutomaticAccessToken: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('Google Drive is temporarily unavailable (HTTP 429). Retry later.')
+      return 'recovered_google_access_token'
+    }
+  }
   try {
-    const scheduler = createGoogleDriveSyncScheduler({
+    const firstScheduler = createGoogleDriveSyncScheduler({
       db,
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
       intervalMs: 15_000,
       now: () => clock,
-      publishCloudChange: async () => ({ status: 'idle' }),
-      receiveCloudChanges: async () => ({
-        discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
-      }),
-      onError: error => errors.push(error),
-      getAutomaticAccessToken: async () => {
-        attempts += 1
-        if (attempts === 1) throw new Error('Google Drive is temporarily unavailable (HTTP 429). Retry later.')
-        return 'recovered_google_access_token'
-      }
+      ...dependencies,
+      onError: error => errors.push(error)
     })
 
-    await scheduler.runScheduled()
+    await firstScheduler.runScheduled()
     assert.equal(attempts, 1)
     assert.equal(errors.length, 1)
+    const savedRetry = db.prepare(`
+      SELECT setting_key, setting_value FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')
+    `).all() as { setting_key: string; setting_value: string }[]
+    const retryState = new Map(savedRetry.map(item => [item.setting_key, item.setting_value]))
+    assert.equal(retryState.get('google_drive_auto_retry_failure_count'), '1')
+    assert.equal(retryState.get('google_drive_auto_retry_after'), '31000')
 
+    // A fresh scheduler instance simulates an application restart while the
+    // same durable SQLite settings remain available.
+    const restartedScheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      intervalMs: 15_000,
+      now: () => clock,
+      ...dependencies,
+      onError: error => errors.push(error)
+    })
     clock += 29_999
-    await scheduler.runScheduled()
-    assert.equal(attempts, 1, 'scheduled polling must respect the 30-second first retry delay')
+    await restartedScheduler.runScheduled()
+    assert.equal(attempts, 1, 'restarted scheduler must restore and respect the saved retry deadline')
 
     clock += 1
-    await scheduler.runScheduled()
+    await restartedScheduler.runScheduled()
     assert.equal(attempts, 2)
     assert.equal(errors.length, 1)
+    const remaining = db.prepare(`
+      SELECT COUNT(*) AS count FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')
+    `).get() as { count: number }
+    assert.equal(remaining.count, 0, 'successful sync must clear persisted retry state')
     const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
     assert.equal(state.setting_value, 'idle')
   } finally {
@@ -298,7 +323,7 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
   }
 })
 
-test('manual sync bypasses automatic retry backoff', async () => {
+test('manual sync bypasses a retry deadline restored after scheduler restart', async () => {
   const db = createSettingsDatabase()
   const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
@@ -308,11 +333,9 @@ test('manual sync bypasses automatic retry backoff', async () => {
   createAccountSyncTables(db)
   let attempts = 0
   try {
-    const scheduler = createGoogleDriveSyncScheduler({
-      db,
-      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+    const dependencies = {
       now: () => 5_000,
-      publishCloudChange: async () => ({ status: 'idle' }),
+      publishCloudChange: async () => ({ status: 'idle' as const }),
       receiveCloudChanges: async () => ({
         discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
       }),
@@ -321,13 +344,29 @@ test('manual sync bypasses automatic retry backoff', async () => {
         if (attempts === 1) throw new TypeError('fetch failed')
         return 'recovered_google_access_token'
       }
+    }
+    const firstScheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      ...dependencies
     })
-    await scheduler.runScheduled()
+    await firstScheduler.runScheduled()
     assert.equal(attempts, 1)
-    await scheduler.runScheduled()
-    assert.equal(attempts, 1)
-    await scheduler.runNow()
-    assert.equal(attempts, 2)
+
+    const restartedScheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      ...dependencies
+    })
+    await restartedScheduler.runScheduled()
+    assert.equal(attempts, 1, 'automatic retry must respect the restored deadline')
+    await restartedScheduler.runNow()
+    assert.equal(attempts, 2, 'manual retry must bypass the restored deadline')
+    const remaining = db.prepare(`
+      SELECT COUNT(*) AS count FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')
+    `).get() as { count: number }
+    assert.equal(remaining.count, 0)
   } finally {
     db.close()
   }
