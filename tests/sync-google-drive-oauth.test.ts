@@ -4,6 +4,9 @@ import {
   GOOGLE_DRIVE_APPDATA_SCOPE,
   GOOGLE_DRIVE_OAUTH_SCOPE,
   GOOGLE_DRIVE_PROJECT_NUMBER,
+  GOOGLE_OPENID_SCOPE,
+  assertGoogleAccountSubjectMatchesSaved,
+  fetchGoogleAccountSubject,
   createGoogleDriveOAuthRequest,
   exchangeGoogleDriveAuthorizationCode,
   parseGoogleDrivePickerCallback,
@@ -30,6 +33,30 @@ test('Google Drive OAuth request uses desktop PKCE and the least-privilege Picke
   assert.equal(request.codeChallenge.length, 43)
   assert.equal(request.state.length, 43)
   assert.equal(GOOGLE_DRIVE_PROJECT_NUMBER, '387652633630')
+})
+
+test('account-only Google OAuth requests OpenID identity without changing the legacy Picker scope', () => {
+  const accountRequest = new URL(createGoogleDriveOAuthRequest(redirectUri, undefined, { picker: false }).authorizationUrl)
+  const scopes = accountRequest.searchParams.get('scope')?.split(' ') ?? []
+  assert.ok(scopes.includes(GOOGLE_OPENID_SCOPE))
+  assert.ok(scopes.includes(GOOGLE_DRIVE_APPDATA_SCOPE))
+  assert.ok(scopes.includes('https://www.googleapis.com/auth/drive.file'))
+  const pickerRequest = new URL(createGoogleDriveOAuthRequest(redirectUri).authorizationUrl)
+  assert.equal(pickerRequest.searchParams.get('scope')?.split(' ').includes(GOOGLE_OPENID_SCOPE), false)
+})
+
+test('Google account identity uses the stable subject and rejects malformed responses', async () => {
+  const subject = await fetchGoogleAccountSubject('access_token_value_that_is_long_enough', async (input, init) => {
+    assert.equal(String(input), 'https://openidconnect.googleapis.com/v1/userinfo')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer access_token_value_that_is_long_enough')
+    return new Response(JSON.stringify({ sub: 'google-stable-subject-123' }), { status: 200 })
+  })
+  assert.equal(subject, 'google-stable-subject-123')
+  assert.doesNotThrow(() => assertGoogleAccountSubjectMatchesSaved(undefined, subject))
+  assert.doesNotThrow(() => assertGoogleAccountSubjectMatchesSaved(subject, subject))
+  assert.throws(() => assertGoogleAccountSubjectMatchesSaved(subject, 'another-google-subject'), /different Google account/)
+  await assert.rejects(fetchGoogleAccountSubject('access_token_value_that_is_long_enough', async () =>
+    new Response(JSON.stringify({ sub: '' }), { status: 200 })), /stable account identifier/)
 })
 
 test('Google Drive OAuth rejects non-loopback redirect URIs', () => {
