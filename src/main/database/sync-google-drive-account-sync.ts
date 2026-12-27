@@ -49,6 +49,9 @@ type SyncDependencies = {
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
   buildRetirementAcknowledgement?: typeof createLocalGoogleDriveAccountDeviceRetirementAcknowledgement
   publishRetirementAcknowledgement?: typeof publishGoogleDriveAccountDeviceRetirementAcknowledgement
+  createRetirementEvent?: typeof createGoogleDriveAccountDeviceRetirementEventV2
+  verifyRetirementAcknowledgementCoverage?: typeof verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage
+  publishRetirementEvent?: typeof publishGoogleDriveAccountDeviceRetirementEventV2
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
@@ -423,7 +426,8 @@ export function runGoogleDriveAccountSync(input: {
           const activeBindings = registry.credentialBindings.filter(item =>
             registry.activeDeviceIds!.has(item.registration.deviceId)
           )
-          await verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage({
+          await (input.dependencies?.verifyRetirementAcknowledgementCoverage ??
+            verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage)({
             accessToken,
             workspaceId: input.workspaceId,
             retiredRegistration: pending.registration,
@@ -432,7 +436,8 @@ export function runGoogleDriveAccountSync(input: {
             activeRegistrations,
             credentialBindings: activeBindings
           })
-          const event = await createGoogleDriveAccountDeviceRetirementEventV2({
+          const event = await (input.dependencies?.createRetirementEvent ??
+            createGoogleDriveAccountDeviceRetirementEventV2)({
             registration: pending.registration,
             credentialBinding: binding,
             finalization: pending.finalization,
@@ -443,7 +448,8 @@ export function runGoogleDriveAccountSync(input: {
               'BMC-ACCOUNT-DEVICE-RETIREMENT-EVENT-V2:'
             )
           })
-          await publishGoogleDriveAccountDeviceRetirementEventV2({
+          await (input.dependencies?.publishRetirementEvent ??
+            publishGoogleDriveAccountDeviceRetirementEventV2)({
             accessToken, registration: pending.registration,
             credentialBinding: binding, finalization: pending.finalization, event
           })
