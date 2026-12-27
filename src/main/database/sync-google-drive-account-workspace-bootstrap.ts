@@ -105,8 +105,8 @@ export function resolveAccountCheckpointReceiverState(input: {
   checkpointSourceDeviceId: string
 }): 'already-initialized' | 'restore' {
   if (input.hasPriorWorkspaceImport ||
-      input.isLocalDeviceRegistered ||
-      (input.localDeviceId !== null && input.localDeviceId === input.checkpointSourceDeviceId)) {
+      (input.localDeviceId !== null && input.localDeviceId === input.checkpointSourceDeviceId) ||
+      (input.isLocalDeviceRegistered && input.hasBusinessHistory)) {
     return 'already-initialized'
   }
   if (input.hasBusinessHistory) {
