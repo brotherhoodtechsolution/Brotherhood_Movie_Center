@@ -19,6 +19,7 @@ interface BrotherHoodAPI {
       | { status: 'restored'; snapshotId: string; sourceLastSequence: number; imported: {
           businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number
         } }
+      | { status: 'already-initialized'; snapshotId: string; sourceLastSequence: number }
   }>
   disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
   resolveGoogleDriveConflictKeepLocal: (conflictId: string) => Promise<{ conflictId: string; policy: 'keep_local'; resultingChangeIds: string[]; resultingEntityVersion: number }>;
