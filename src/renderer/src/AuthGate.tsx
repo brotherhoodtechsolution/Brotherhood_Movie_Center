@@ -141,7 +141,7 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
       setUnlocking(false)
     }
   }
-  if (session && adminRecoveryRequired) return (
+  if (session && adminRecoveryRequired && !locked) return (
     <div className="auth-screen">
       <div className="auth-tech-floater auth-tech-floater-one" aria-hidden="true"><span>RESTORE / 02</span><i /></div>
       <div className="auth-tech-floater auth-tech-floater-two" aria-hidden="true"><span>IDENTITY</span><i /></div>
