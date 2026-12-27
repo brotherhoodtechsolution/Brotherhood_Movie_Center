@@ -186,14 +186,26 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     try {
     // Recheck after acquiring the sync gate: another overlapping account
     // connection may have completed while this request was authorizing Google.
-    const latestSavedWorkspace = db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
-    ).get() as { setting_value: string } | undefined
-    const latestSavedGoogleSubject = db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_google_subject'"
-    ).get() as { setting_value: string } | undefined
-    assertGoogleDriveAutomaticWorkspaceMatchesSaved(latestSavedWorkspace?.setting_value, workspace.workspaceId)
-    assertGoogleAccountSubjectMatchesSaved(latestSavedGoogleSubject?.setting_value, authorization.googleSubject)
+    const latestSettings = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value FROM app_settings
+      WHERE setting_key IN (
+        'google_drive_auto_workspace_id',
+        'google_drive_auto_google_subject',
+        'google_drive_auto_refresh_token_encrypted',
+        'google_drive_auto_sync_ready'
+      )
+    `).all() as { key: string; value: string }[]
+    const latest = new Map(latestSettings.map(item => [item.key, item.value]))
+    // Account settings may have been disconnected or changed while OAuth/token
+    // verification was in flight. Never resurrect or overwrite a newer connection.
+    if (latest.get('google_drive_auto_workspace_id') !== savedWorkspace?.setting_value ||
+        latest.get('google_drive_auto_google_subject') !== savedGoogleSubject?.setting_value ||
+        latest.get('google_drive_auto_refresh_token_encrypted') !== savedRefreshToken?.setting_value ||
+        latest.get('google_drive_auto_sync_ready') !== savedReady?.setting_value) {
+      throw new Error('Google account settings changed while connection setup was in progress. Refresh the status and try again.')
+    }
+    assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
+    assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, googleSubject)
     const finalActor = requireRole('admin')
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
