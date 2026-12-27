@@ -531,21 +531,23 @@ export function runGoogleDriveAccountSync(input: {
               verifiedAt: cached?.verifiedAt ?? Date.now()
             })
           }
-          const selection = selectDominantAccountCloudCheckpointV2({
-            workspaceId: input.workspaceId,
-            registryDigest: registry.registryDigest,
-            registryOrigins: registry.registrations.map(registration => ({
-              deviceId: registration.deviceId,
-              registrationGeneration: registration.registrationGeneration
-            })),
-            candidates: selectionCandidates
-          })
-          if (selection.status === 'conflict') {
-            verifiedCheckpointCache.delete(input.db)
-            throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
-          }
-          if (selection.status === 'no-candidates') {
-            throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
+          if (selectionCandidates.length > 1) {
+            const selection = selectDominantAccountCloudCheckpointV2({
+              workspaceId: input.workspaceId,
+              registryDigest: registry.registryDigest,
+              registryOrigins: registry.registrations.map(registration => ({
+                deviceId: registration.deviceId,
+                registrationGeneration: registration.registrationGeneration
+              })),
+              candidates: selectionCandidates
+            })
+            if (selection.status === 'conflict') {
+              verifiedCheckpointCache.delete(input.db)
+              throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
+            }
+            if (selection.status === 'no-candidates') {
+              throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
+            }
           }
           verifiedCheckpointCache.set(input.db, nextCache)
         } else {
