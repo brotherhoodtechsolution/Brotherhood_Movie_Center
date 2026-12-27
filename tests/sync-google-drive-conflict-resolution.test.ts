@@ -85,7 +85,7 @@ function fixture(options: FixtureOptions = {}): Database.Database {
       VALUES (1, 1, 'Office supplies', 20, ?, ?)
     `).run(entityId, localVersion)
     localPayload = {
-      syncId: entityId, version: 1, businessDaySyncId: businessDayId,
+      syncId: entityId, version: localVersion, businessDaySyncId: businessDayId,
       entryOrder: 1, usedFor: 'Office supplies', cost: 20
     }
     incomingPayload = { ...localPayload, version: incomingVersion, cost: 35 }
