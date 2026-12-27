@@ -21,6 +21,9 @@ import {
 } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { importGoogleDriveAccountCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-import.ts'
 
+const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
+const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
+
 function recordPublishedSnapshotBaseline(
   db: Database.Database, workspaceId: string, snapshotId: string, sourceDeviceId: string, lastSequence: number
 ): void {
@@ -134,6 +137,11 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const compatibleReferences = checkpointReferences.filter(
       reference => reference.registryDigest === registry.registryDigest
     )
+    const totalCandidateBytes = compatibleReferences.reduce((total, reference) => total + reference.size, 0)
+    if (compatibleReferences.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
+        !Number.isSafeInteger(totalCandidateBytes) || totalCandidateBytes > MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES) {
+      throw new Error('The account has too many compatible cloud checkpoints to verify safely. Automatic restore is paused for checkpoint recovery.')
+    }
     assertAccountCheckpointRegistryCompatibility(
       checkpointReferences.map(reference => reference.registryDigest),
       registry.registryDigest
