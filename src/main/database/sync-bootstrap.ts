@@ -16,7 +16,7 @@ type Transaction = {
   businessDaySyncId: string
   entryOrder: number
   category: string
-  unit: number
+  unit: number | string
   price: number
   customerName: string
   amountPaid: number
@@ -277,7 +277,14 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
         !categories.has(item.category) || !Number.isSafeInteger(item.version) || item.version < 1) {
       throw new Error('Invalid transaction relationship or metadata in bootstrap.')
     }
-    assertNonNegative(item.unit, 'unit'); assertNonNegative(item.price, 'price')
+    // SQLite's REAL-affinity column can still contain text values. The app supports
+    // descriptive quantity units (for example, "unit", "box", or "piece"), so
+    // preserve those strings while continuing to validate legacy numeric values.
+    if (typeof item.unit === 'number') assertNonNegative(item.unit, 'unit')
+    else if (typeof item.unit !== 'string' || !item.unit.trim()) {
+      throw new Error('Invalid transaction unit in bootstrap.')
+    }
+    assertNonNegative(item.price, 'price')
     assertNonNegative(item.amountPaid, 'amountPaid'); assertNonNegative(item.openingPaidBalance, 'openingPaidBalance')
     if (item.amountPaid > item.price || item.openingPaidBalance > item.amountPaid) {
       throw new Error('Invalid transaction paid balance in bootstrap.')
