@@ -173,3 +173,63 @@ test('automatic account scheduler records a recoverable error state when cloud s
     db.close()
   }
 })
+
+
+test('automatic account scheduler retries queued work after an offline request recovers', async () => {
+  const db = createSettingsDatabase()
+  const localId = '11111111-1111-4111-8111-111111111111'
+  const workspaceId = '22222222-2222-4222-8222-222222222222'
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+  setting.run('sync_device_id', localId)
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', workspaceId)
+  setting.run('google_drive_auto_sync_ready', 'true')
+  db.exec(`
+    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
+    CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
+    CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
+    CREATE TABLE sync_queue (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL);
+    CREATE TABLE sync_cloud_publications (change_id TEXT PRIMARY KEY);
+    CREATE TABLE sync_cloud_snapshot_source_baselines (
+      workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_sequence INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, origin_device_id)
+    );
+  `)
+  let tokenAttempts = 0
+  let receiveAttempts = 0
+  const errors: unknown[] = []
+  try {
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      onError: error => errors.push(error),
+      getAutomaticAccessToken: async () => {
+        tokenAttempts += 1
+        if (tokenAttempts === 1) throw new TypeError('fetch failed')
+        return 'recovered_google_access_token'
+      },
+      publishCloudChange: async () => ({ status: 'idle' }),
+      receiveCloudChanges: async () => {
+        receiveAttempts += 1
+        return { discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+      }
+    })
+
+    await scheduler.runNow()
+    let state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'offline')
+    assert.equal(receiveAttempts, 0)
+
+    // The next scheduled/manual poll reuses the same scheduler and retries the
+    // durable local queue; it does not require reconnecting the Google account.
+    await scheduler.runNow()
+    state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'idle')
+    assert.equal(tokenAttempts, 2)
+    assert.equal(receiveAttempts, 1)
+    assert.equal(errors.length, 1)
+  } finally {
+    db.close()
+  }
+})
