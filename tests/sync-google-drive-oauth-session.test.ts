@@ -55,7 +55,7 @@ test('account-only authorization does not invoke Drive Picker or request a folde
   const result = await authorizeGoogleDriveAccount(async (url) => {
     openedUrl = url
     const authorization = new URL(url)
-    assert.equal(authorization.searchParams.get('scope'), 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata')
+    assert.equal(authorization.searchParams.get('scope'), 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata openid')
     assert.equal(authorization.searchParams.has('trigger_onepick'), false)
     assert.equal(authorization.searchParams.has('allow_folder_selection'), false)
     assert.equal(authorization.searchParams.has('mimetypes'), false)
@@ -67,17 +67,22 @@ test('account-only authorization does not invoke Drive Picker or request a folde
     const response = await fetch(callback)
     assert.equal(response.status, 200)
   }, async (_url, init) => {
+    if (String(_url) === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer access_token_value_that_is_long_enough')
+      return new Response(JSON.stringify({ sub: 'google-stable-subject-123' }), { status: 200 })
+    }
     tokenRequestBody = String(init?.body)
     return new Response(JSON.stringify({
       access_token: 'access_token_value_that_is_long_enough',
       refresh_token: 'refresh_token_value_that_is_long_enough',
       expires_in: 3600,
       token_type: 'Bearer',
-      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata'
+      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata openid'
     }), { status: 200 })
   })
   assert.ok(openedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'))
   assert.equal(result.tokens.refreshToken, 'refresh_token_value_that_is_long_enough')
+  assert.equal(result.googleSubject, 'google-stable-subject-123')
   assert.equal(new URLSearchParams(tokenRequestBody).has('client_secret'), false)
 })
 
