@@ -692,3 +692,101 @@ test('drains a staged backlog in bounded batches without advancing the feed curs
     db.close()
   }
 })
+
+
+test('rotates bounded receive batches so a blocked high-volume origin cannot starve another computer', async () => {
+  const db = dbFixture()
+  const otherRemoteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const blockedTotal = 10_000
+  try {
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'blocked cloud source', 'cloud')").run(remoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'conflict')").run(remoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, remoteId)
+
+    db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'healthy cloud source', 'cloud')").run(otherRemoteId)
+    db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(otherRemoteId)
+    db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, otherRemoteId)
+
+    saveFeedToken(db, 'fairness-start-token')
+    db.prepare(`
+      INSERT INTO sync_cloud_receive_feed_windows (
+        workspace_id, scan_kind, start_page_token, next_page_token, final_page_token, phase
+      ) VALUES (?, 'change_feed', 'fairness-start-token', '', 'fairness-next-token', 'applying')
+    `).run(workspaceId)
+
+    const insert = db.prepare(`
+      INSERT INTO sync_cloud_receive_feed_staging (
+        workspace_id, file_id, change_id, origin_device_id, device_sequence, content_digest
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    const stage = db.transaction(() => {
+      for (let sequence = 1; sequence <= blockedTotal; sequence += 1) {
+        const change = validCloudChange(sequence)
+        const reference = cloudReference(change)
+        const app = reference.appProperties as Record<string, string>
+        insert.run(workspaceId, String(reference.id), String(app.changeId), remoteId, sequence, String(app.digest))
+      }
+      const healthyChange = validCloudChange(1, otherRemoteId)
+      const healthyReference = cloudReference(healthyChange)
+      const healthyApp = healthyReference.appProperties as Record<string, string>
+      insert.run(workspaceId, String(healthyReference.id), String(healthyApp.changeId),
+        otherRemoteId, 1, String(healthyApp.digest))
+    })
+    stage()
+
+    let downloadedHealthy = false
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      const fileId = new URL(String(input)).pathname.split('/').at(-1) ?? ''
+      if (fileId.includes(otherRemoteId.slice(-4))) {
+        downloadedHealthy = true
+        return driveResponse(validCloudChange(1, otherRemoteId))
+      }
+      throw new Error('The blocked origin must not be downloaded while paused.')
+    }
+
+    const first = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId, otherRemoteId]),
+      fetcher
+    })
+    assert.equal(first.conflicts, 1)
+    assert.equal(first.applied, 0)
+    assert.equal(first.pendingCount, blockedTotal + 1)
+    assert.equal(downloadedHealthy, false)
+    assert.equal(
+      (db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?')
+        .get('google_drive_auto_receive_fair_origin_' + workspaceId) as { setting_value: string }).setting_value,
+      remoteId
+    )
+
+    const second = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId, otherRemoteId]),
+      fetcher,
+      applyChange: (change) => {
+        assert.equal(change.originDeviceId, otherRemoteId)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, otherRemoteId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, otherRemoteId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.equal(downloadedHealthy, true)
+    assert.equal(second.applied, 1)
+    assert.equal(second.pendingCount, blockedTotal)
+    assert.equal(
+      (db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+        .get(workspaceId, otherRemoteId) as { last_applied_sequence: number }).last_applied_sequence,
+      1
+    )
+    assert.equal(
+      (db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ? AND origin_device_id = ?')
+        .get(workspaceId, otherRemoteId) as { count: number }).count,
+      0
+    )
+    assert.equal(readFeedToken(db), 'fairness-start-token')
+  } finally {
+    db.close()
+  }
+})
