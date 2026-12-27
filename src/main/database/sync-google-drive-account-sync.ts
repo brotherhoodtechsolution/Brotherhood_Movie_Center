@@ -10,6 +10,8 @@ import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-dri
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-service.ts'
+import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
 import { createAccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
@@ -25,6 +27,7 @@ export interface GoogleDriveAccountSyncResult {
   waitingForSequence: number
   acknowledgementCount: number
   verifiedAcknowledgementCount: number
+  retirementAcknowledgementCount: number
   checkpointPublished: boolean
 }
 
@@ -41,6 +44,8 @@ type SyncDependencies = {
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
+  buildRetirementAcknowledgement?: typeof createLocalGoogleDriveAccountDeviceRetirementAcknowledgement
+  publishRetirementAcknowledgement?: typeof publishGoogleDriveAccountDeviceRetirementAcknowledgement
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
@@ -349,6 +354,49 @@ export function runGoogleDriveAccountSync(input: {
         })
         acknowledgementCount += 1
       }
+      // Retirement acknowledgements are published only after the receiver
+      // has durably applied every available journal page. Registry reconciliation
+      // exposes signed finalizations that do not yet have a retirement event;
+      // the retiring computer remains active until all peers acknowledge.
+      let retirementAcknowledgementCount = 0
+      if (syncCompletedCleanly && registry?.pendingRetirements?.length &&
+          registry.credentialBindings && registry.activeDeviceIds && input.storageDirectory) {
+        const localId = input.db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+        ).get() as { setting_value: string } | undefined
+        const localRegistration = registry.registrations.find(item => item.deviceId === localId?.setting_value)
+        const localBinding = registry.credentialBindings.find(item =>
+          item.registration.deviceId === localId?.setting_value
+        )?.binding
+        if (!localRegistration || !localBinding || !registry.activeDeviceIds.has(localRegistration.deviceId)) {
+          throw new Error('This computer cannot acknowledge retirement because its active registered signing identity is unavailable.')
+        }
+        for (const pending of registry.pendingRetirements) {
+          if (pending.registration.deviceId === localRegistration.deviceId) continue
+          const acknowledgement = await (input.dependencies?.buildRetirementAcknowledgement ??
+            createLocalGoogleDriveAccountDeviceRetirementAcknowledgement)({
+              db: input.db,
+              safeStorage: input.safeStorage,
+              storageDirectory: input.storageDirectory,
+              workspaceId: input.workspaceId,
+              activeDeviceIds: registry.activeDeviceIds,
+              acknowledgingRegistration: localRegistration,
+              acknowledgingCredentialBinding: localBinding,
+              retiredRegistration: pending.registration,
+              retiredCredentialBinding: pending.credentialBinding,
+              finalization: pending.finalization,
+              ...(input.platform ? { platform: input.platform } : {})
+            })
+          await (input.dependencies?.publishRetirementAcknowledgement ??
+            publishGoogleDriveAccountDeviceRetirementAcknowledgement)({
+              accessToken,
+              acknowledgingRegistration: localRegistration,
+              credentialBinding: localBinding,
+              acknowledgement
+            })
+          retirementAcknowledgementCount += 1
+        }
+      }
       const verifiedAcknowledgements = registry?.credentialBindings
         ? await (input.dependencies?.verifyAcknowledgementsV2 ?? verifyGoogleDriveAccountAcknowledgementsV2)({
             db: input.db,
@@ -422,6 +470,7 @@ export function runGoogleDriveAccountSync(input: {
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
         verifiedAcknowledgementCount: verifiedAcknowledgements.length,
+        retirementAcknowledgementCount,
         checkpointPublished
       }
       saveSyncStatus(input.db, {
@@ -437,7 +486,8 @@ export function runGoogleDriveAccountSync(input: {
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
         google_drive_auto_last_acknowledgement_count: String(acknowledgementCount),
-        google_drive_auto_last_verified_acknowledgement_count: String(verifiedAcknowledgements.length)
+        google_drive_auto_last_verified_acknowledgement_count: String(verifiedAcknowledgements.length),
+        google_drive_auto_last_retirement_acknowledgement_count: String(retirementAcknowledgementCount)
       })
       return result
     } catch (error) {
