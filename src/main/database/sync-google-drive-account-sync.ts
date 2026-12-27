@@ -1,5 +1,9 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { createGoogleDriveAccountDeviceRetirementEventV2 } from './sync-google-drive-account-device-retirement-event-v2.ts'
+import { publishGoogleDriveAccountDeviceRetirementEventV2 } from './sync-google-drive-account-device-retirement-event-v2-transport.ts'
+import { verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage } from './sync-google-drive-account-device-retirement-acknowledgement-verifier.ts'
+import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import { publishNextGoogleDriveCloudChange, publishGoogleDriveCloudChangesBatch } from './sync-google-drive-cloud-outbox.ts'
 import { receiveGoogleDriveAccountCloudChanges } from './sync-google-drive-account-cloud-receiver.ts'
@@ -394,6 +398,55 @@ export function runGoogleDriveAccountSync(input: {
               acknowledgement
             })
           retirementAcknowledgementCount += 1
+        }
+      }
+      // The retiring computer publishes the final signed retirement event only
+      // after every other computer in the verified active membership snapshot
+      // has durably acknowledged this exact finalization.
+      if (syncCompletedCleanly && registry?.pendingRetirements?.length &&
+          registry.credentialBindings && registry.activeDeviceIds && input.storageDirectory) {
+        const localId = input.db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+        ).get() as { setting_value: string } | undefined
+        for (const pending of registry.pendingRetirements) {
+          if (pending.registration.deviceId !== localId?.setting_value) continue
+          const binding = registry.credentialBindings.find(item =>
+            item.registration.deviceId === pending.registration.deviceId &&
+            item.registration.registrationGeneration === pending.registration.registrationGeneration
+          )?.binding
+          if (!binding || !registry.activeDeviceIds.has(pending.registration.deviceId)) {
+            throw new Error('This computer cannot complete retirement without its verified active signing identity.')
+          }
+          const activeRegistrations = registry.registrations.filter(item =>
+            registry.activeDeviceIds!.has(item.deviceId)
+          )
+          const activeBindings = registry.credentialBindings.filter(item =>
+            registry.activeDeviceIds!.has(item.registration.deviceId)
+          )
+          await verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage({
+            accessToken,
+            workspaceId: input.workspaceId,
+            retiredRegistration: pending.registration,
+            retiredCredentialBinding: binding,
+            finalization: pending.finalization,
+            activeRegistrations,
+            credentialBindings: activeBindings
+          })
+          const event = await createGoogleDriveAccountDeviceRetirementEventV2({
+            registration: pending.registration,
+            credentialBinding: binding,
+            finalization: pending.finalization,
+            occurredAt: new Date().toISOString(),
+            signMessage: message => signLocalDeviceMessage(
+              input.db, input.safeStorage, input.storageDirectory!, message,
+              input.platform ?? process.platform,
+              'BMC-ACCOUNT-DEVICE-RETIREMENT-EVENT-V2:'
+            )
+          })
+          await publishGoogleDriveAccountDeviceRetirementEventV2({
+            accessToken, registration: pending.registration,
+            credentialBinding: binding, finalization: pending.finalization, event
+          })
         }
       }
       const verifiedAcknowledgements = syncCompletedCleanly && registry?.credentialBindings
