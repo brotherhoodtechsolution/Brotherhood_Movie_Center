@@ -318,6 +318,7 @@ test('automatic retry deadline survives scheduler restart and clears after recov
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
       intervalMs: 15_000,
       now: () => clock,
+      random: () => 0.5,
       ...dependencies,
       onError: error => errors.push(error)
     })
@@ -340,6 +341,7 @@ test('automatic retry deadline survives scheduler restart and clears after recov
       safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
       intervalMs: 15_000,
       now: () => clock,
+      random: () => 0.5,
       ...dependencies,
       onError: error => errors.push(error)
     })
