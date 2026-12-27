@@ -1213,7 +1213,10 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
               </span>
               <strong>{conflict.reason}</strong>
               {(conflict.entityType === 'transaction' || conflict.entityType === 'expense') &&
-                conflict.operation === 'UPDATE' && conflict.localVersion !== null && (
+                conflict.operation === 'UPDATE' &&
+                conflict.reason === 'The incoming version does not directly follow the local version.' &&
+                conflict.localVersion !== null &&
+                conflict.incomingVersion >= conflict.localVersion && (
                 <button
                   className="sync-action-button sync-action-secondary"
                   type="button"
