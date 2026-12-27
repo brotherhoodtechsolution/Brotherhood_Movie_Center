@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import Database from 'better-sqlite3'
+import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
+import { rfc4122EntitySyncIdsMigration } from '../src/main/database/migrations/031_rfc4122_entity_sync_ids.ts'
+
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+test('migration creates RFC 4122 v4 entity IDs and preserves the transaction sync payload', () => {
+  const db = new Database(':memory:')
+  try {
+    db.pragma('foreign_keys = ON')
+    initializeDatabase(db)
+    runMigrations(db)
+
+    rfc4122EntitySyncIdsMigration.up(db)
+
+    db.prepare(`
+      INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date)
+      VALUES (2019, 4, 1, '2026-12-28')
+    `).run()
+    const businessDayId = Number(db.prepare('SELECT last_insert_rowid() AS id').get()?.id)
+
+    db.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price,
+        customer_name, amount_paid, opening_paid_balance
+      ) VALUES (?, 1, 'series_movies', 1, 100, 'Sync test', 25, 10)
+    `).run(businessDayId)
+
+    db.prepare(`
+      INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
+      VALUES (?, 1, 'Sync test expense', 15)
+    `).run(businessDayId)
+
+    const transactionId = Number(db.prepare('SELECT id FROM daily_transactions LIMIT 1').get()?.id)
+    db.prepare('INSERT INTO bill_payments(transaction_id, amount) VALUES (?, ?)').run(transactionId, 5)
+
+    const rows = db.prepare(`
+      SELECT entity_type, entity_sync_id, payload
+      FROM sync_queue
+      WHERE sync_status = 'pending'
+      ORDER BY rowid
+    `).all() as { entity_type: string; entity_sync_id: string; payload: string }[]
+
+    assert.deepEqual(rows.map((row) => row.entity_type), [
+      'business_day',
+      'transaction',
+      'expense',
+      'bill_payment'
+    ])
+
+    for (const row of rows) {
+      assert.match(row.entity_sync_id, uuidV4, `${row.entity_type} must use a v4 UUID`)
+      assert.equal(JSON.parse(row.payload).syncId, row.entity_sync_id)
+    }
+
+    const transactionPayload = JSON.parse(rows.find((row) => row.entity_type === 'transaction')!.payload)
+    assert.equal(transactionPayload.openingPaidBalance, 10)
+  } finally {
+    db.close()
+  }
+})
