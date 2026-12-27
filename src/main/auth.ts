@@ -1,5 +1,5 @@
 import { registerSecureIpcHandler } from './ipc-security'
-import { BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, shell } from 'electron'
 import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
 import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
@@ -85,6 +85,12 @@ export function requireRole(...allowedRoles: UserRole[]): AuthSession {
   const session = refreshCurrentSession()
   if (!session) throw new Error('Your session has expired. Please sign in again.')
   if (sessionLocked) throw new Error('The application is locked. Unlock it to continue.')
+  const recoveryPending = getDatabase().prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
+  ).get() as { setting_value: string } | undefined
+  if (recoveryPending?.setting_value === 'true') {
+    throw new Error('Complete administrator recovery before using the application.')
+  }
   if (!allowedRoles.includes(session.role)) {
     throw new Error('You do not have permission to perform this action')
   }
@@ -352,6 +358,17 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         : initialSync.status === 'restored'
           ? 'Restored the initial account workspace snapshot'
           : 'Preserved existing local data; account workspace was already initialized')
+    const recoveryPending = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
+    ).get() as { setting_value: string } | undefined
+    if (recoveryPending?.setting_value === 'true') {
+      const recoveryUsername = db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'"
+      ).get() as { setting_value: string } | undefined
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) window.webContents.send('auth:admin-recovery-required', recoveryUsername?.setting_value ?? '')
+      }
+    }
 
     // Release the account-change gate before starting the first incremental
     // cycle. The scheduler may race this call, but the shared coordinator
@@ -450,13 +467,91 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       SELECT setting_value AS value FROM app_settings
       WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'
     `).get() as { value: string } | undefined
+    const recoveryLogin = db.prepare(`
+      SELECT setting_value AS value FROM app_settings
+      WHERE setting_key = 'google_drive_auto_admin_recovery_temporary_username'
+    `).get() as { value: string } | undefined
     return {
       setupRequired: result.count === 0,
       session,
       locked: Boolean(session && sessionLocked),
       adminRecoveryRequired: recovery?.value === 'true',
-      adminRecoveryUsername: recovery?.value === 'true' ? recoveryUser?.value ?? null : null
+      adminRecoveryUsername: recovery?.value === 'true' ? recoveryUser?.value ?? null : null,
+      adminRecoveryLoginUsername: recovery?.value === 'true' ? recoveryLogin?.value ?? null : null
     }
+  })
+
+  registerSecureIpcHandler('auth:complete-admin-recovery', (_event, raw: unknown) => {
+    const data = raw as Record<string, unknown>
+    if (!currentSession || sessionLocked) throw new Error('Sign in with the temporary local administrator account before recovery.')
+    const password = validatePassword(data?.password)
+    const markerRows = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value FROM app_settings
+      WHERE setting_key IN (
+        'google_drive_auto_admin_recovery_required',
+        'google_drive_auto_admin_recovery_workspace_id',
+        'google_drive_auto_admin_recovery_user_id',
+        'google_drive_auto_admin_recovery_temporary_username',
+        'google_drive_auto_admin_recovery_original_username'
+      )
+    `).all() as { key: string; value: string }[]
+    const marker = new Map(markerRows.map(row => [row.key, row.value]))
+    const userId = Number(marker.get('google_drive_auto_admin_recovery_user_id'))
+    const temporaryUsername = marker.get('google_drive_auto_admin_recovery_temporary_username')
+    const originalUsername = normalizeUsername(marker.get('google_drive_auto_admin_recovery_original_username'))
+    const workspaceId = marker.get('google_drive_auto_admin_recovery_workspace_id')
+    if (marker.get('google_drive_auto_admin_recovery_required') !== 'true' ||
+        !Number.isSafeInteger(userId) || userId !== currentSession.id ||
+        !temporaryUsername || temporaryUsername !== currentSession.username ||
+        !workspaceId || workspaceId.length < 1) {
+      throw new Error('The pending administrator recovery does not match this signed-in account and workspace.')
+    }
+    const save = db.transaction(() => {
+      const account = db.prepare(`
+        SELECT id, app_role AS role, is_active AS isActive
+        FROM users WHERE id = ? AND username = ? COLLATE NOCASE
+      `).get(userId, temporaryUsername) as { id: number; role: UserRole; isActive: number } | undefined
+      if (!account || account.role !== 'admin' || account.isActive !== 1) {
+        throw new Error('The temporary administrator account is no longer active. Recovery was not completed.')
+      }
+      const conflict = db.prepare(
+        'SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ? LIMIT 1'
+      ).get(originalUsername, userId)
+      if (conflict) throw new Error('The original administrator username is already used by another local account. No account was changed.')
+      const currentWorkspace = db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+      ).get() as { setting_value: string } | undefined
+      if (currentWorkspace?.setting_value !== workspaceId) {
+        throw new Error('The connected Google Drive workspace changed. Administrator recovery was stopped safely.')
+      }
+      db.prepare(`
+        UPDATE users SET username = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(originalUsername, hashPassword(password), userId)
+      db.prepare(`
+        INSERT INTO audit_logs(user_id, action, entity, entity_id, details)
+        VALUES (?, 'admin-recovery', 'users', ?, 'Restored the original local administrator username and established a new device password')
+      `).run(userId, userId)
+      db.prepare(`
+        DELETE FROM app_settings WHERE setting_key IN (
+          'google_drive_auto_admin_recovery_required',
+          'google_drive_auto_admin_recovery_workspace_id',
+          'google_drive_auto_admin_recovery_user_id',
+          'google_drive_auto_admin_recovery_temporary_username',
+          'google_drive_auto_admin_recovery_original_username'
+        )
+      `).run()
+    })
+    save()
+    currentSession = { id: userId, username: originalUsername, role: 'admin' }
+    loginAttemptLimiter.reset(originalUsername)
+    clearInactivityTimer()
+    resetInactivityTimer()
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 250)
+    return { success: true, restarting: true }
   })
 
   registerSecureIpcHandler('auth:setup-admin', (_event, raw: unknown) => {
