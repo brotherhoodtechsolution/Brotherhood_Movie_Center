@@ -539,23 +539,24 @@ export function runGoogleDriveAccountSync(input: {
               verifiedAt: cached?.verifiedAt ?? Date.now()
             })
           }
-          if (selectionCandidates.length > 1) {
-            const selection = selectDominantAccountCloudCheckpointV2({
-              workspaceId: input.workspaceId,
-              registryDigest: registry.registryDigest,
-              registryOrigins: registry.registrations.map(registration => ({
-                deviceId: registration.deviceId,
-                registrationGeneration: registration.registrationGeneration
-              })),
-              candidates: selectionCandidates
-            })
-            if (selection.status === 'conflict') {
-              verifiedCheckpointCache.delete(input.db)
-              throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
-            }
-            if (selection.status === 'no-candidates') {
-              throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
-            }
+          // Validate even a single candidate against the complete registry. Skipping
+          // selection for one item would let an incomplete origin vector poison the
+          // cache and make later new-computer restores fail.
+          const selection = selectDominantAccountCloudCheckpointV2({
+            workspaceId: input.workspaceId,
+            registryDigest: registry.registryDigest,
+            registryOrigins: registry.registrations.map(registration => ({
+              deviceId: registration.deviceId,
+              registrationGeneration: registration.registrationGeneration
+            })),
+            candidates: selectionCandidates
+          })
+          if (selection.status === 'conflict') {
+            verifiedCheckpointCache.delete(input.db)
+            throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
+          }
+          if (selection.status === 'no-candidates') {
+            throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
           }
           verifiedCheckpointCache.set(input.db, nextCache)
         } else {
