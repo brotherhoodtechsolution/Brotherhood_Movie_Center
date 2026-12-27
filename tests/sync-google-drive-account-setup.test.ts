@@ -35,7 +35,7 @@ test('keeps automatic sync disabled when workspace initialization fails', async 
       db, workspaceId,
       initializeWorkspace: async () => { throw new Error('simulated restore interruption') },
       registerDevice: async () => { assert.fail('registration must not run after restore failure') }
-    }), /simulated restore interruption/)
+    }), /Google Drive workspace initialization failed: simulated restore interruption/)
     assert.equal(ready(db), 'false')
   } finally { db.close() }
 })
@@ -47,7 +47,7 @@ test('keeps automatic sync disabled when device registration fails after restore
       db, workspaceId,
       initializeWorkspace: async () => ({ status: 'restored' }),
       registerDevice: async () => { throw new Error('simulated credential publication failure') }
-    }), /simulated credential publication failure/)
+    }), /Google Drive device registration failed: simulated credential publication failure/)
     assert.equal(ready(db), 'false')
   } finally { db.close() }
 })
@@ -65,7 +65,7 @@ test('allows an interrupted setup to retry and enables sync only after both stag
 
     await assert.rejects(completeGoogleDriveAccountSetup({
       db, workspaceId, initializeWorkspace, registerDevice
-    }), /temporary Drive failure/)
+    }), /Google Drive device registration failed: temporary Drive failure/)
     assert.equal(ready(db), 'false')
 
     const result = await completeGoogleDriveAccountSetup({
