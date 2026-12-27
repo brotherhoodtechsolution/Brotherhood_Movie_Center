@@ -166,7 +166,7 @@ export async function createGoogleDriveAccountDeviceRetirementAcknowledgement(in
   signMessage: (message: Uint8Array) => Promise<string>
 }): Promise<GoogleDriveAccountDeviceRetirementAcknowledgement> {
   const body = buildGoogleDriveAccountDeviceRetirementAcknowledgementBody(input)
-  const payload = Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
+  const payload = Buffer.from(canonical(body), 'utf8')
   try {
     const signatureBase64Url = await input.signMessage(payload)
     if (typeof signatureBase64Url !== 'string' || !SIGNATURE.test(signatureBase64Url)) {
