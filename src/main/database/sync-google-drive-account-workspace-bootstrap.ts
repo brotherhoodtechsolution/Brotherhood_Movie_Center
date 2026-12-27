@@ -97,6 +97,25 @@ export function hasGoogleDriveBootstrapBusinessHistory(db: Database.Database): b
   return Number.isSafeInteger(history.record_count) && history.record_count > 0
 }
 
+export function resolveAccountCheckpointReceiverState(input: {
+  hasBusinessHistory: boolean
+  hasPriorWorkspaceImport: boolean
+  localDeviceId: string | null
+  checkpointSourceDeviceId: string
+}): 'already-initialized' | 'restore' {
+  if (input.hasPriorWorkspaceImport ||
+      (input.localDeviceId !== null && input.localDeviceId === input.checkpointSourceDeviceId)) {
+    return 'already-initialized'
+  }
+  if (input.hasBusinessHistory) {
+    throw new Error(
+      'This computer already contains business records that are not linked to this Google Drive workspace. ' +
+      'Automatic restore and merge are paused to protect the existing data. Use an empty installation or resolve the account mismatch first.'
+    )
+  }
+  return 'restore'
+}
+
 
 /**
  * First account connection publishes the current computer's consistent snapshot.
@@ -174,8 +193,13 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         const priorImport = input.db.prepare(
           'SELECT 1 AS present FROM sync_cloud_snapshot_imports WHERE workspace_id = ? LIMIT 1'
         ).get(input.workspaceId)
-        if (hasGoogleDriveBootstrapBusinessHistory(input.db) ||
-            priorImport || checkpoint.snapshot.sourceDeviceId === local?.setting_value) {
+        const receiverState = resolveAccountCheckpointReceiverState({
+          hasBusinessHistory: hasGoogleDriveBootstrapBusinessHistory(input.db),
+          hasPriorWorkspaceImport: Boolean(priorImport),
+          localDeviceId: local?.setting_value ?? null,
+          checkpointSourceDeviceId: checkpoint.snapshot.sourceDeviceId
+        })
+        if (receiverState === 'already-initialized') {
           return {
             status: 'already-initialized',
             snapshotId: checkpoint.snapshot.snapshotId,
