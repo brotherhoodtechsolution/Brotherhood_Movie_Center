@@ -32,7 +32,7 @@ function canonical(value: unknown): unknown {
 }
 
 function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonical(value))
+  return JSON.stringify(canonical(value)) ?? ''
 }
 
 function digestDecision(value: unknown): string {
