@@ -422,6 +422,26 @@ test('provides a read-only verified registry view before a new computer register
   } finally { db.close() }
 })
 
+test('does not publish legacy registry backfills during read-only bootstrap inspection', async () => {
+  const db = fixture()
+  const deps = dependencies([remote])
+  deps.listEvents = async () => []
+  let publishCalls = 0
+  deps.publishEvent = async () => {
+    publishCalls += 1
+    throw new Error('read-only bootstrap must not publish registry events')
+  }
+  try {
+    const result = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId,
+      dependencies: deps, requireLocalDevice: false, persist: false
+    })
+    assert.deepEqual([...result.registeredDeviceIds], [remoteId])
+    assert.equal(publishCalls, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registry_events').get() as { count: number }).count, 0)
+  } finally { db.close() }
+})
+
 test('rejects a registered computer whose signed credential is missing', async () => {
   const db = fixture()
   const deps = dependencies([local])
