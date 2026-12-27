@@ -2517,3 +2517,44 @@ test('encrypted bootstrap package authenticates its contents and rejects tamperi
     db.close()
   }
 })
+
+
+test('incoming transactions preserve textual quantity units', () => {
+  const db = createDatabase()
+  try {
+    const day = incomingDayChange()
+    registerSyncPeer(db, day.originDeviceId)
+    assert.equal(applyIncomingSyncChange(db, day).status, 'applied')
+
+    const transactionId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const transaction: IncomingSyncChange = {
+      changeId: '22222222222242228222222222222222',
+      originDeviceId: day.originDeviceId,
+      deviceSequence: 2,
+      protocolVersion: 1,
+      entityType: 'transaction',
+      entitySyncId: transactionId,
+      operation: 'INSERT',
+      entityVersion: 1,
+      payload: {
+        syncId: transactionId,
+        version: 1,
+        businessDaySyncId: day.entitySyncId,
+        entryOrder: 1,
+        category: 'copy',
+        unit: 'box',
+        price: 40,
+        customerName: 'Text unit customer',
+        amountPaid: 0,
+        openingPaidBalance: 0
+      }
+    }
+
+    assert.equal(applyIncomingSyncChange(db, transaction).status, 'applied')
+    const saved = db.prepare('SELECT unit FROM daily_transactions WHERE sync_id = ?')
+      .get(transactionId) as { unit: number | string }
+    assert.equal(saved.unit, 'box')
+  } finally {
+    db.close()
+  }
+})
