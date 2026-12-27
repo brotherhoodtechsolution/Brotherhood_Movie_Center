@@ -73,6 +73,40 @@ app.whenReady().then(async () => {
         ? safeStorage.isAsyncEncryptionAvailable()
         : 'not reported')
 
+    // Verify this Electron process can still round-trip newly encrypted data.
+    // This is memory-only and helps distinguish an unusable backend from an
+    // older ciphertext that this Windows profile can no longer decrypt.
+    const probe = 'Brotherhood Movie Center safeStorage diagnostic probe'
+    const roundTrips = {}
+    if (typeof safeStorage.encryptString === 'function' && typeof safeStorage.decryptString === 'function') {
+      try {
+        roundTrips.syncToSync = safeStorage.decryptString(safeStorage.encryptString(probe)) === probe
+      } catch {
+        roundTrips.syncToSync = false
+      }
+    } else {
+      roundTrips.syncToSync = 'API unavailable'
+    }
+    if (typeof safeStorage.encryptStringAsync === 'function' &&
+        typeof safeStorage.decryptStringAsync === 'function' && await safeStorage.isAsyncEncryptionAvailable()) {
+      try {
+        const encryptedAsync = await safeStorage.encryptStringAsync(probe)
+        const decryptedAsync = await safeStorage.decryptStringAsync(encryptedAsync)
+        roundTrips.asyncToAsync = decryptedAsync.result === probe
+        if (typeof safeStorage.decryptString === 'function') {
+          try { roundTrips.asyncToSync = safeStorage.decryptString(encryptedAsync) === probe } catch { roundTrips.asyncToSync = false }
+        }
+        if (typeof safeStorage.encryptString === 'function') {
+          try { roundTrips.syncToAsync = (await safeStorage.decryptStringAsync(safeStorage.encryptString(probe))).result === probe } catch { roundTrips.syncToAsync = false }
+        }
+      } catch {
+        roundTrips.asyncToAsync = false
+      }
+    } else {
+      roundTrips.asyncToAsync = 'API unavailable'
+    }
+    console.log('Current-process safeStorage round-trip checks:', JSON.stringify(roundTrips))
+
     let decrypted
     const decryptErrors = []
     if (typeof safeStorage.decryptString === 'function') {
