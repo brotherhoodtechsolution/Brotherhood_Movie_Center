@@ -411,3 +411,51 @@ test('manual sync bypasses a retry deadline restored after scheduler restart', a
     db.close()
   }
 })
+
+test('scheduler clears an in-memory retry deadline when account setup resets persisted retry state', async () => {
+  const db = createSettingsDatabase()
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+  setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+  setting.run('google_drive_auto_sync_ready', 'true')
+  createAccountSyncTables(db)
+  let attempts = 0
+  try {
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      now: () => 5_000,
+      getAutomaticAccessToken: async () => {
+        attempts += 1
+        if (attempts === 1) throw new TypeError('fetch failed')
+        return 'reconnected_google_access_token'
+      },
+      publishCloudChange: async () => ({ status: 'idle' }),
+      receiveCloudChanges: async () => ({
+        discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+      })
+    })
+
+    await scheduler.runScheduled()
+    assert.equal(attempts, 1)
+    const savedRetry = db.prepare(
+      "SELECT COUNT(*) AS count FROM app_settings WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')"
+    ).get() as { count: number }
+    assert.equal(savedRetry.count, 2)
+
+    // Simulate account setup completing while the scheduler remains alive.
+    db.prepare(
+      "DELETE FROM app_settings WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')"
+    ).run()
+    await scheduler.runScheduled()
+
+    assert.equal(attempts, 2, 'a cleared persisted deadline must not remain active in scheduler memory')
+    const remainingRetry = db.prepare(
+      "SELECT COUNT(*) AS count FROM app_settings WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')"
+    ).get() as { count: number }
+    assert.equal(remainingRetry.count, 0)
+  } finally {
+    db.close()
+  }
+})
