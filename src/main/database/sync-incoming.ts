@@ -64,6 +64,13 @@ function optionalString(payload: Record<string, unknown>, key: string): string {
   return value
 }
 
+function requiredQuantityUnit(payload: Record<string, unknown>, key: string): number | string {
+  const value = payload[key]
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim().length > 0) return value
+  throw new Error('Invalid sync payload field: ' + key)
+}
+
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize)
   if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]))
@@ -104,11 +111,12 @@ function validateChange(change: IncomingSyncChange): void {
       const order = requiredNumber(change.payload, 'entryOrder')
       if (!Number.isSafeInteger(order) || order < 1) throw new Error('Invalid sync payload field: entryOrder')
       if (!['series_movies', 'amharic_movie', 'hind_eng_movies', 'copy', 'print', 'scan_music', 'repair', 'ps'].includes(requiredString(change.payload, 'category'))) throw new Error('Invalid transaction category.')
-      const unit = requiredNumber(change.payload, 'unit'), price = requiredNumber(change.payload, 'price'), paid = requiredNumber(change.payload, 'amountPaid')
+      const unit = requiredQuantityUnit(change.payload, 'unit'), price = requiredNumber(change.payload, 'price'), paid = requiredNumber(change.payload, 'amountPaid')
       const openingPaidBalance = optionalNumber(change.payload, 'openingPaidBalance')
       requireNonNegative(openingPaidBalance, 'openingPaidBalance')
       if (openingPaidBalance > paid) throw new Error('Opening paid balance cannot exceed amountPaid.')
-      requireNonNegative(unit, 'unit'); requireNonNegative(price, 'price'); requireNonNegative(paid, 'amountPaid')
+      if (typeof unit === 'number') requireNonNegative(unit, 'unit')
+      requireNonNegative(price, 'price'); requireNonNegative(paid, 'amountPaid')
       if (paid > price) throw new Error('Transaction amountPaid cannot exceed price.')
       optionalString(change.payload, 'customerName')
       break
@@ -278,7 +286,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     case 'transaction': {
       const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?').get(requiredString(p, 'businessDaySyncId')) as { id: number } | undefined
       if (!parent) throw new Error('Incoming transaction references an unknown business day.')
-      const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredNumber(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), optionalNumber(p, 'openingPaidBalance'), change.entitySyncId, version]
+      const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredQuantityUnit(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), optionalNumber(p, 'openingPaidBalance'), change.entitySyncId, version]
       if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid, opening_paid_balance, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
       else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, opening_paid_balance = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 8), version, existing!.id)
       break
