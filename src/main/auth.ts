@@ -96,7 +96,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     requireRole('admin')
     const rows = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
-      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_sync_ready',
+      WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_google_subject', 'google_drive_auto_sync_ready',
         'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error',
         'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count',
         'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count',
@@ -145,6 +145,10 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const savedWorkspace = db.prepare(`
       SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'
     `).get() as { setting_value: string } | undefined
+    const savedGoogleSubject = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_google_subject'"
+    ).get() as { setting_value: string } | undefined
+    assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, authorization.googleSubject)
     const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
       accessToken: authorization.tokens.accessToken,
       ...(savedWorkspace?.setting_value ? { expectedWorkspaceId: savedWorkspace.setting_value } : {})
@@ -158,7 +162,11 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const latestSavedWorkspace = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
     ).get() as { setting_value: string } | undefined
+    const latestSavedGoogleSubject = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_google_subject'"
+    ).get() as { setting_value: string } | undefined
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(latestSavedWorkspace?.setting_value, workspace.workspaceId)
+    assertGoogleAccountSubjectMatchesSaved(latestSavedGoogleSubject?.setting_value, authorization.googleSubject)
     const finalActor = requireRole('admin')
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
@@ -167,6 +175,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
           ['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')],
           ['google_drive_auto_workspace_file_id', workspace.fileId],
           ['google_drive_auto_workspace_id', workspace.workspaceId],
+          ['google_drive_auto_google_subject', authorization.googleSubject],
           ['google_drive_auto_sync_ready', 'false']
         ]) {
           db.prepare(`
