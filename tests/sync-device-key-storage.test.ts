@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generateKeyPairSync } from 'node:crypto'
+import { createCipheriv, createDecipheriv, generateKeyPairSync, randomBytes } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { test } from 'node:test'
 import { ensureLocalDeviceSigningKey, type SecureStorageAdapter } from '../src/main/database/sync-device-key-storage.ts'
@@ -30,11 +30,25 @@ function createDatabase(): Database.Database {
 }
 
 function createTestSafeStorage(): SecureStorageAdapter {
+  const key = Buffer.alloc(32, 0x42)
   return {
     isAsyncEncryptionAvailable: async () => true,
     getSelectedStorageBackend: () => 'test',
-    encryptStringAsync: async value => Buffer.from(value, 'utf8'),
-    decryptStringAsync: async value => ({ result: value.toString('utf8'), shouldReEncrypt: false })
+    encryptStringAsync: async value => {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
+      return Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
+    },
+    decryptStringAsync: async value => {
+      const iv = value.subarray(0, 12)
+      const tag = value.subarray(12, 28)
+      const ciphertext = value.subarray(28)
+      const decipher = createDecipheriv('aes-256-gcm', key, iv)
+      decipher.setAuthTag(tag)
+      const result = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
+      return { result, shouldReEncrypt: false }
+    }
   }
 }
 
