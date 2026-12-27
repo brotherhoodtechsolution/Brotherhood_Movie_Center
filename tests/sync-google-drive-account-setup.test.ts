@@ -15,7 +15,9 @@ function fixture(ready = 'true'): Database.Database {
   db.prepare(`
     INSERT INTO app_settings(setting_key, setting_value)
     VALUES ('google_drive_auto_workspace_id', ?),
-      ('google_drive_auto_sync_ready', ?)
+      ('google_drive_auto_sync_ready', ?),
+      ('google_drive_auto_retry_failure_count', '3'),
+      ('google_drive_auto_retry_after', '60000')
   `).run(workspaceId, ready)
   return db
 }
@@ -75,6 +77,11 @@ test('allows an interrupted setup to retry and enables sync only after both stag
     })
     assert.equal(registrationAttempts, 2)
     assert.equal(ready(db), 'true')
+    const retryState = db.prepare(`
+      SELECT COUNT(*) AS count FROM app_settings
+      WHERE setting_key IN ('google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')
+    `).get() as { count: number }
+    assert.equal(retryState.count, 0, 'completed setup must clear retry state from the previous connection')
   } finally { db.close() }
 })
 
