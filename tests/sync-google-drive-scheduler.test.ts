@@ -461,3 +461,35 @@ test('scheduler clears an in-memory retry deadline when account setup resets per
     db.close()
   }
 })
+
+test('automatic retry backoff jitters within the bounded window', async () => {
+  for (const scenario of [
+    { random: 0, expectedRetryAt: '25000' },
+    { random: 0.999999, expectedRetryAt: '37000' }
+  ]) {
+    const db = createSettingsDatabase()
+    const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+    setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+    setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+    setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+    setting.run('google_drive_auto_sync_ready', 'true')
+    try {
+      const scheduler = createGoogleDriveSyncScheduler({
+        db,
+        safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+        now: () => 1_000,
+        random: () => scenario.random,
+        getAutomaticAccessToken: async () => {
+          throw new Error('Google Drive is temporarily unavailable (HTTP 429). Retry later.')
+        }
+      })
+      await scheduler.runScheduled()
+      const retryAt = db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_retry_after'"
+      ).get() as { setting_value: string }
+      assert.equal(retryAt.setting_value, scenario.expectedRetryAt)
+    } finally {
+      db.close()
+    }
+  }
+})
