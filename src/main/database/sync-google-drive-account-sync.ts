@@ -49,6 +49,7 @@ type SyncDependencies = {
 }
 
 const activeCycles = new WeakMap<Database.Database, Promise<GoogleDriveAccountSyncResult>>()
+const shuttingDownDatabases = new WeakSet<Database.Database>()
 type AccountChangeGate = { promise: Promise<void>; release: () => void }
 const accountChangeGates = new WeakMap<Database.Database, AccountChangeGate>()
 
@@ -94,6 +95,9 @@ function checkpointCacheMatches(
  * or workspace settings are being replaced. Existing work is allowed to finish.
  */
 export async function pauseGoogleDriveAccountSync(db: Database.Database): Promise<() => void> {
+  if (shuttingDownDatabases.has(db)) {
+    throw new Error('The application is shutting down. Google account settings cannot be changed.')
+  }
   const existing = accountChangeGates.get(db)
   if (existing) {
     await existing.promise
@@ -111,6 +115,20 @@ export async function pauseGoogleDriveAccountSync(db: Database.Database): Promis
   accountChangeGates.set(db, gate)
   await waitForGoogleDriveAccountSync(db)
   return gate.release
+}
+
+/**
+ * Synchronously closes the door to new sync/account-change work, then waits
+ * for work that already entered the database-scoped gates to finish.
+ */
+export function beginGoogleDriveAccountSyncShutdown(db: Database.Database): Promise<void> {
+  shuttingDownDatabases.add(db)
+  return waitForGoogleDriveAccountChanges(db)
+}
+
+/** Re-opens the database-scoped sync gate if Electron cancels shutdown. */
+export function cancelGoogleDriveAccountSyncShutdown(db: Database.Database): void {
+  shuttingDownDatabases.delete(db)
 }
 
 export async function waitForGoogleDriveAccountSync(db: Database.Database): Promise<void> {
@@ -214,6 +232,9 @@ export function runGoogleDriveAccountSync(input: {
   platform?: NodeJS.Platform
   dependencies?: SyncDependencies
 }): Promise<GoogleDriveAccountSyncResult> {
+  if (shuttingDownDatabases.has(input.db)) {
+    return Promise.reject(new Error('The application is shutting down. A new Google Drive sync cannot be started.'))
+  }
   const gate = accountChangeGates.get(input.db)
   if (gate) return gate.promise.then(() => runGoogleDriveAccountSync(input))
   const active = activeCycles.get(input.db)
