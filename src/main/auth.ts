@@ -5,6 +5,9 @@ import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
 import { assertGoogleAccountSubjectMatchesSaved } from './database/sync-google-drive-oauth'
+import { createGoogleDriveAccountOwnerRecord, assertGoogleDriveAccountOwnerMatches } from './database/sync-google-drive-account-owner'
+import { discoverGoogleDriveAccountOwner, publishGoogleDriveAccountOwner } from './database/sync-google-drive-account-owner-transport'
+import { getGoogleDriveAutomaticAccessToken } from './database/sync-google-drive-token-provider'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace, type GoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { completeGoogleDriveAccountSetup } from './database/sync-google-drive-account-setup'
@@ -171,6 +174,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
     let workspace: GoogleDriveAutomaticWorkspace
     let googleSubject: string
+    let accessToken: string
     let encryptedRefreshToken: Buffer | null = null
     if (!forceReauthorization && savedRefreshToken?.setting_value && savedWorkspace?.setting_value &&
         savedGoogleSubject?.setting_value && savedReady?.setting_value !== 'true') {
@@ -183,12 +187,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         googleSubject: savedGoogleSubject.setting_value
       })
       googleSubject = savedGoogleSubject.setting_value
+      accessToken = await getGoogleDriveAutomaticAccessToken(db, options.safeStorage)
     } else {
       const authorization = await authorizeGoogleDriveAccount((url) => shell.openExternal(url))
       if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
         throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
       }
       googleSubject = authorization.googleSubject
+      accessToken = authorization.tokens.accessToken
       assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, googleSubject)
       workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
         accessToken: authorization.tokens.accessToken,
@@ -196,6 +202,31 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       })
       encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
     }
+    // Verify the Google account against the immutable workspace owner before
+    // saving credentials or allowing checkpoint initialization on this device.
+    const owner = await discoverGoogleDriveAccountOwner({
+      accessToken, workspaceId: workspace.workspaceId
+    })
+    if (owner) {
+      assertGoogleDriveAccountOwnerMatches({
+        record: owner.record, workspaceId: workspace.workspaceId, googleSubject
+      })
+    } else {
+      // Claim ownership only on a verified first workspace creation or on a
+      // previously initialized local master device reconnecting to its saved
+      // workspace. A fresh receiver must never claim an unowned existing cloud.
+      const mayInitializeOwner = workspace.created === true ||
+        (savedWorkspace?.setting_value === workspace.workspaceId && savedReady?.setting_value === 'true')
+      if (!mayInitializeOwner) {
+        throw new Error('This existing Brotherhood workspace has no verified Google owner record. Reconnect from the original initialized computer to establish ownership before adding another computer. No cloud or local business data was changed.')
+      }
+      const ownerRecord = createGoogleDriveAccountOwnerRecord({
+        workspaceId: workspace.workspaceId, googleSubject,
+        administratorUsername: actor.username, createdAt: new Date().toISOString()
+      })
+      await publishGoogleDriveAccountOwner({ accessToken, record: ownerRecord })
+    }
+
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
