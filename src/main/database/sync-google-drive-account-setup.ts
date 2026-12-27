@@ -33,9 +33,22 @@ export async function completeGoogleDriveAccountSetup<TWorkspace, TDevice>(input
   assertWorkspace()
   input.db.transaction(() => setSetupReady(input.db, false))()
 
-  const initialSync = await input.initializeWorkspace()
+  let initialSync: TWorkspace
+  try {
+    initialSync = await input.initializeWorkspace()
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`Google Drive workspace initialization failed: ${detail}`, { cause: error })
+  }
   assertWorkspace()
-  const deviceRegistration = await input.registerDevice()
+
+  let deviceRegistration: TDevice
+  try {
+    deviceRegistration = await input.registerDevice()
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`Google Drive device registration failed: ${detail}`, { cause: error })
+  }
   assertWorkspace()
 
   input.db.transaction(() => {
