@@ -101,7 +101,7 @@ function readCurrentEntity(db: Database.Database, conflict: ConflictRow): {
     WHERE t.sync_id = ?
   `).get(conflict.entity_sync_id) as {
     id: number; version: number; syncId: string; entryOrder: number; category: string
-    unit: number; price: number; customerName: string; amountPaid: number
+    unit: number | string; price: number; customerName: string; amountPaid: number
     openingPaidBalance: number; businessDaySyncId: string
   } | undefined
   if (!row) throw new Error('The conflicted transaction no longer exists. Manual reconciliation is required.')
