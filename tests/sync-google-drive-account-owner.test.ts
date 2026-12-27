@@ -12,12 +12,12 @@ const workspaceId = '11111111-1111-4111-8111-111111111111'
 const googleSubject = 'google-stable-subject-123'
 const createdAt = '2026-12-28T00:00:00.000Z'
 
-function record(username = 'original-admin') {
+function record(username = 'original-admin'): ReturnType<typeof createGoogleDriveAccountOwnerRecord> {
   return createGoogleDriveAccountOwnerRecord({
     workspaceId, googleSubject, administratorUsername: username, createdAt
   })
 }
-function candidate(fileId: string, owner = record()) {
+function candidate(fileId: string, owner = record()): { fileId: string; record: ReturnType<typeof createGoogleDriveAccountOwnerRecord>; contentSha256: string } {
   return {
     fileId,
     record: owner,
