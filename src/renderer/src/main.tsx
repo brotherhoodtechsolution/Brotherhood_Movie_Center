@@ -8,7 +8,7 @@ import AuthGate from './AuthGate'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AuthGate>
-      {(session, logout) => <App session={session} onLogout={() => void logout()} />}
+      {(session, logout, locked) => <App session={session} onLogout={() => void logout()} locked={locked} />}
     </AuthGate>
   </StrictMode>
 )
