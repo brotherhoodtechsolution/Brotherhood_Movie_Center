@@ -65,7 +65,7 @@ test('creates and verifies a device-signed retirement finalization bound to its 
 })
 
 test('rejects a finalization whose sequence moves behind its checkpoint baseline', async () => {
-  const { binding, signMessage } = await credentialFixture()
+  const { binding, signFinalizationMessage } = await credentialFixture()
   await assert.rejects(createGoogleDriveAccountDeviceRetirementFinalization({
     registration,
     credentialBinding: binding,
@@ -73,12 +73,12 @@ test('rejects a finalization whose sequence moves behind its checkpoint baseline
     finalSequence: 12,
     journalDigest: 'a'.repeat(64),
     finalizedAt: '2026-12-27T10:00:00.000Z',
-    signMessage
+    signMessage: signFinalizationMessage
   }), /sequence range is invalid/)
 })
 
 test('rejects a finalization without a valid registered signing credential', async () => {
-  const { binding, signMessage } = await credentialFixture()
+  const { binding, signFinalizationMessage } = await credentialFixture()
   const invalidBinding = { ...binding, signatureBase64Url: 'A'.repeat(86) }
   await assert.rejects(createGoogleDriveAccountDeviceRetirementFinalization({
     registration,
@@ -87,12 +87,12 @@ test('rejects a finalization without a valid registered signing credential', asy
     finalSequence: 0,
     journalDigest: 'a'.repeat(64),
     finalizedAt: '2026-12-27T10:00:00.000Z',
-    signMessage
+    signMessage: signFinalizationMessage
   }), /verified signed device credential/)
 })
 
 test('rejects tampered final sequence, journal digest, and signature', async () => {
-  const { binding, signMessage } = await credentialFixture()
+  const { binding, signFinalizationMessage } = await credentialFixture()
   const finalization = await createGoogleDriveAccountDeviceRetirementFinalization({
     registration,
     credentialBinding: binding,
@@ -100,7 +100,7 @@ test('rejects tampered final sequence, journal digest, and signature', async () 
     finalSequence: 3,
     journalDigest: 'b'.repeat(64),
     finalizedAt: '2026-12-27T10:00:00.000Z',
-    signMessage
+    signMessage: signFinalizationMessage
   })
   for (const altered of [
     { ...finalization, finalSequence: 4 },
@@ -114,7 +114,7 @@ test('rejects tampered final sequence, journal digest, and signature', async () 
 })
 
 test('rejects finalization replayed against another registration generation', async () => {
-  const { binding, signMessage } = await credentialFixture()
+  const { binding, signFinalizationMessage } = await credentialFixture()
   const finalization = await createGoogleDriveAccountDeviceRetirementFinalization({
     registration,
     credentialBinding: binding,
@@ -122,7 +122,7 @@ test('rejects finalization replayed against another registration generation', as
     finalSequence: 1,
     journalDigest: 'd'.repeat(64),
     finalizedAt: '2026-12-27T10:00:00.000Z',
-    signMessage
+    signMessage: signFinalizationMessage
   })
   const otherGeneration = { ...registration, registrationGeneration: 2 }
   assert.equal(verifyGoogleDriveAccountDeviceRetirementFinalization({
