@@ -208,6 +208,88 @@ test('does not acknowledge a retirement while the Drive journal scan is incomple
   }
 })
 
+test('publishes a retiring computer event only after peer coverage is verified and skips a stale checkpoint', async () => {
+  const db = fixture()
+  const order: string[] = []
+  let checkpointCalls = 0
+  const registration = {
+    protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
+    deviceName: 'Test computer', supportedEntityTypes: ['business_day', 'transaction'],
+    registeredAt: '2026-12-26T10:00:00.000Z'
+  }
+  const peerRegistration = {
+    ...registration, deviceId: '44444444-4444-4444-8444-444444444444',
+    deviceName: 'Peer computer'
+  }
+  const localBinding = { bindingId: '33333333-3333-4333-8333-333333333333' }
+  const peerBinding = { bindingId: '55555555-5555-4555-8555-555555555555' }
+  const pendingRetirement = {
+    registration,
+    credentialBinding: localBinding,
+    finalization: { finalizationId: '66666666-6666-4666-8666-666666666666', finalSequence: 3 }
+  }
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-device-key-directory',
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
+        publishChange: async () => ({ status: 'idle' as const }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [registration, peerRegistration],
+          credentialBindings: [
+            { registration, binding: localBinding },
+            { registration: peerRegistration, binding: peerBinding }
+          ] as never[],
+          registeredDeviceIds: new Set([localId, peerRegistration.deviceId]),
+          activeDeviceIds: new Set([localId, peerRegistration.deviceId]),
+          pendingRetirements: [pendingRetirement] as never[],
+          registryDigest: 'a'.repeat(64)
+        }),
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 0, applied: 3, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        buildAcknowledgementsV2: async () => [],
+        verifyAcknowledgementsV2: async () => [],
+        verifyRetirementAcknowledgementCoverage: async () => { order.push('verify-peer-coverage') },
+        createRetirementEvent: async () => {
+          order.push('create-retirement-event')
+          return { eventId: '88888888-8888-4888-8888-888888888888' } as never
+        },
+        publishRetirementEvent: async () => {
+          order.push('publish-retirement-event')
+          return {} as never
+        },
+        discoverCheckpoints: async () => {
+          checkpointCalls += 1
+          return []
+        },
+        createCheckpoint: () => {
+          checkpointCalls += 1
+          return { registryDigest: 'a'.repeat(64) } as never
+        },
+        publishCheckpoint: async () => {
+          checkpointCalls += 1
+          return {} as never
+        }
+      }
+    })
+    assert.equal(result.receivedCount, 3)
+    assert.equal(result.checkpointPublished, false)
+    assert.deepEqual(order, [
+      'credential-binding', 'receive', 'verify-peer-coverage',
+      'create-retirement-event', 'publish-retirement-event'
+    ])
+    assert.equal(checkpointCalls, 0)
+  } finally {
+    db.close()
+  }
+})
+
 test('network failure reports offline while preserving local-first retry behavior', async () => {
   const db = fixture()
   try {
