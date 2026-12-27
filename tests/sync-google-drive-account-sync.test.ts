@@ -787,7 +787,7 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
           assert.equal(id, workspaceId)
           assert.equal(verifiedRegistryDigest, registryDigest)
           order.push('capture')
-          return { registryDigest } as never
+          return { registryDigest, recordCounts: { businessDays: 4, transactions: 6, expenses: 2, payments: 3, tombstones: 1 } } as never
         },
         publishCheckpoint: async ({ accessToken, checkpoint }) => {
           assert.equal(accessToken, 'access-token')
@@ -799,6 +799,15 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
     })
     assert.deepEqual(order, ['receive', 'discover', 'capture', 'publish-checkpoint'])
     assert.equal(result.checkpointPublished, true)
+    const saved = new Map((db.prepare('SELECT setting_key, setting_value FROM app_settings').all() as {
+      setting_key: string; setting_value: string
+    }[]).map(row => [row.setting_key, row.setting_value]))
+    assert.ok(saved.get('google_drive_auto_checkpoint_verified_at'))
+    assert.equal(saved.get('google_drive_auto_checkpoint_business_days'), '4')
+    assert.equal(saved.get('google_drive_auto_checkpoint_transactions'), '6')
+    assert.equal(saved.get('google_drive_auto_checkpoint_expenses'), '2')
+    assert.equal(saved.get('google_drive_auto_checkpoint_payments'), '3')
+    assert.equal(saved.get('google_drive_auto_checkpoint_tombstones'), '1')
   } finally { db.close() }
 })
 
