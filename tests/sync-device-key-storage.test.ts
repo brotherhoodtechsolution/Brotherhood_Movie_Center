@@ -52,6 +52,33 @@ function createTestSafeStorage(): SecureStorageAdapter {
   }
 }
 
+test('device signing key falls back to synchronous safeStorage for legacy Windows ciphertext', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-sync-fallback-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const db = createDatabase()
+  const legacyStorage: SecureStorageAdapter = {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => 'test',
+    encryptStringAsync: async value => Buffer.from(value, 'utf8'),
+    decryptStringAsync: async () => {
+      throw new Error('Async decryption does not support this legacy payload.')
+    },
+    decryptString: value => value.toString('utf8')
+  }
+
+  try {
+    const result = await ensureLocalDeviceSigningKey(
+      db, legacyStorage, primaryDirectory, 'win32'
+    )
+    assert.equal(result.deviceId, DEVICE_ID)
+    assert.equal(result.keyFingerprint.length, 64)
+    assert.equal(existsSync(join(primaryDirectory, 'device-signing-key.json')), true)
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('device signing key is mirrored encrypted and restored only for the matching registered identity', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-'))
   const primaryDirectory = join(root, 'user-data', 'secure-sync')
