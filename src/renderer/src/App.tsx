@@ -167,9 +167,10 @@ function formatMoney(value: number): string {
 interface AppProps {
   session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }
   onLogout: () => void
+  locked: boolean
 }
 
-function App({ session, onLogout }: AppProps): React.JSX.Element {
+function App({ session, onLogout, locked }: AppProps): React.JSX.Element {
   const [activePage, setActivePage] = useState(session.role === 'cashier' ? 'Income Management' : 'Dashboard')
   const [settingsSection, setSettingsSection] = useState<string | undefined>('General Settings')
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
@@ -572,11 +573,11 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           </div>
         )}
 
-        {session.role !== 'cashier' && <OrderAcceptanceNotifications />}
+        {session.role !== 'cashier' && <OrderAcceptanceNotifications locked={locked} />}
         <div className="page-content">
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
-            <OrdersPage />
+            <OrdersPage locked={locked} />
           ) : activePage === 'Year Management' ? (
             <YearManagement />
           ) : activePage === 'Daily Accounting' ? (
@@ -599,6 +600,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             <UserManagement />
           ) : activePage === 'Settings' ? (
             <SettingsPage
+              locked={locked}
               theme={theme}
               onThemeChange={setTheme}
               initialSection={settingsSection}
