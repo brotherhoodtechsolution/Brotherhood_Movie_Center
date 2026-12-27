@@ -21,6 +21,7 @@ interface BrotherHoodAPI {
         } }
   }>
   disconnectGoogleDriveSync: () => Promise<{ success: true; connected: false }>;
+  resolveGoogleDriveConflictKeepLocal: (conflictId: string) => Promise<{ conflictId: string; policy: 'keep_local'; resultingChangeIds: string[]; resultingEntityVersion: number }>;
   runGoogleDriveSync: () => Promise<{
     mode: 'automatic'; publishedCount: number; receivedCount: number; pendingReceiveCount: number; pendingPublishCount: number;
     conflictCount: number; waitingForSequence: number
