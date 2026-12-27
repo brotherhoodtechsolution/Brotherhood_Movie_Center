@@ -42,12 +42,13 @@ type OutstandingBillAlert = {
 
 interface SettingsProps {
   theme: AppTheme
+  locked: boolean
   onThemeChange: (theme: AppTheme) => void
   initialSection?: string
   onSectionChange: (section: string) => void
 }
 
-function Settings({ theme, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
+function Settings({ theme, locked, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
   const googleDriveStatusRequestInFlight = useRef(false)
   const activeSection = settingSections.some((section) => section.name === initialSection)
     ? initialSection!
@@ -165,7 +166,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     return () => { active = false }
   }, [activeSection])
   useEffect(() => {
-    if (activeSection !== 'Internet Sync' || googleDriveBusy) return
+    if (locked || activeSection !== 'Internet Sync' || googleDriveBusy) return
     let active = true
     const refreshStatus = async (showLoading = false): Promise<void> => {
       if (googleDriveStatusRequestInFlight.current) return
@@ -192,7 +193,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
       active = false
       window.clearInterval(timer)
     }
-  }, [activeSection, googleDriveBusy])
+  }, [activeSection, googleDriveBusy, locked])
 
   useEffect(() => {
     if (activeSection !== 'Notifications') return
