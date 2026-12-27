@@ -365,6 +365,7 @@ export function runGoogleDriveAccountSync(input: {
       // exposes signed finalizations that do not yet have a retirement event;
       // the retiring computer remains active until all peers acknowledge.
       let retirementAcknowledgementCount = 0
+      let retirementEventPublished = false
       if (syncCompletedCleanly && registry?.pendingRetirements?.length &&
           registry.credentialBindings && registry.activeDeviceIds && input.storageDirectory) {
         const localId = input.db.prepare(
@@ -453,6 +454,7 @@ export function runGoogleDriveAccountSync(input: {
             accessToken, registration: pending.registration,
             credentialBinding: binding, finalization: pending.finalization, event
           })
+          retirementEventPublished = true
         }
       }
       const verifiedAcknowledgements = syncCompletedCleanly && registry?.credentialBindings
@@ -469,7 +471,7 @@ export function runGoogleDriveAccountSync(input: {
       // restore. Publish one immutable checkpoint for the new complete registry
       // only after journal replay has reached a clean state. Existing candidates
       // remain untouched; journal replay continues to cover later changes.
-      if (registry && syncCompletedCleanly) {
+      if (registry && syncCompletedCleanly && !retirementEventPublished) {
         const discover = input.dependencies?.discoverCheckpoints ?? discoverGoogleDriveAccountCheckpointV2Candidates
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
