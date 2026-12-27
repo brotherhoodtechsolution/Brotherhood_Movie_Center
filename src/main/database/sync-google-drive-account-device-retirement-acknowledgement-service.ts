@@ -45,6 +45,7 @@ export async function createLocalGoogleDriveAccountDeviceRetirementAcknowledgeme
   safeStorage: SecureStorageAdapter
   storageDirectory: string
   workspaceId: string
+  activeDeviceIds: ReadonlySet<string>
   acknowledgingRegistration: GoogleDriveAccountDeviceRegistration
   acknowledgingCredentialBinding: GoogleDriveAccountDeviceCredentialBinding
   retiredRegistration: GoogleDriveAccountDeviceRegistration
@@ -69,7 +70,8 @@ export async function createLocalGoogleDriveAccountDeviceRetirementAcknowledgeme
   }
 
   const localDeviceId = readLocalDeviceId(input.db)
-  if (localDeviceId !== input.acknowledgingRegistration.deviceId ||
+  if (!input.activeDeviceIds.has(localDeviceId) ||
+      localDeviceId !== input.acknowledgingRegistration.deviceId ||
       localDeviceId === input.retiredRegistration.deviceId) {
     throw new Error('Only another registered computer can acknowledge this retirement.')
   }
