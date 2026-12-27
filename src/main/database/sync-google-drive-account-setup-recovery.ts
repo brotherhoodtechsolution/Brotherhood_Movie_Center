@@ -66,11 +66,17 @@ export function createGoogleDriveAccountSetupRecovery(input: {
           clearTimer()
           return
         }
-        await input.runSyncNow?.()
         failures = 0
         nextAttemptAt = 0
         terminal = true
         clearTimer()
+        try {
+          await input.runSyncNow?.()
+        } catch (error) {
+          // Setup is complete. The independent sync scheduler will retry cloud
+          // publication; do not repeat OAuth, restore, or device registration.
+          input.onError?.(error)
+        }
       } catch (error) {
         failures = Math.min(failures + 1, 10)
         const baseDelay = Math.min(intervalMs * (2 ** failures), MAX_RETRY_DELAY_MS)
