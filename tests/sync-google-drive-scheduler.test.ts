@@ -235,7 +235,7 @@ test('automatic account scheduler retries queued work after an offline request r
 })
 
 
-test('automatic scheduler backs off after temporary Drive failures and retries when the delay expires', async () => {
+function createAccountSyncTables(db: Database.Database): void {
   db.exec(`
     CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
     CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
@@ -248,13 +248,16 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
       PRIMARY KEY (workspace_id, origin_device_id)
     );
   `)
+}
 
+test('automatic scheduler backs off after temporary Drive failures and retries when the delay expires', async () => {
   const db = createSettingsDatabase()
   const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
   setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
   setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
   setting.run('google_drive_auto_sync_ready', 'true')
+  createAccountSyncTables(db)
   let clock = 1_000
   let attempts = 0
   const errors: unknown[] = []
@@ -296,25 +299,13 @@ test('automatic scheduler backs off after temporary Drive failures and retries w
 })
 
 test('manual sync bypasses automatic retry backoff', async () => {
-  db.exec(`
-    CREATE TABLE devices (id TEXT PRIMARY KEY, status TEXT NOT NULL);
-    CREATE TABLE sync_state (device_id TEXT PRIMARY KEY, last_server_sequence INTEGER NOT NULL, sync_status TEXT NOT NULL);
-    CREATE TABLE sync_cloud_receive_cursors (workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_applied_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT '2026-12-26 12:00:00', PRIMARY KEY(workspace_id, origin_device_id));
-    CREATE TABLE sync_conflict_records (origin_device_id TEXT NOT NULL, resolution_status TEXT NOT NULL);
-    CREATE TABLE sync_queue (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_sequence INTEGER NOT NULL);
-    CREATE TABLE sync_cloud_publications (change_id TEXT PRIMARY KEY);
-    CREATE TABLE sync_cloud_snapshot_source_baselines (
-      workspace_id TEXT NOT NULL, origin_device_id TEXT NOT NULL, last_sequence INTEGER NOT NULL,
-      PRIMARY KEY (workspace_id, origin_device_id)
-    );
-  `)
-
   const db = createSettingsDatabase()
-  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)') 
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
   setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
   setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
   setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
   setting.run('google_drive_auto_sync_ready', 'true')
+  createAccountSyncTables(db)
   let attempts = 0
   try {
     const scheduler = createGoogleDriveSyncScheduler({
