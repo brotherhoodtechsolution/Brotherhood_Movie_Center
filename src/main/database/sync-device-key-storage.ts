@@ -234,6 +234,9 @@ function mirrorRecoveryEnvelope(
     if (existing?.publicKeyDerBase64 !== envelope.publicKeyDerBase64) {
       throw new Error('A different signing identity already exists in the recovery backup. The backup was preserved.')
     }
+    if (existing.encryptedPrivateKeyBase64 !== envelope.encryptedPrivateKeyBase64) {
+      persistEnvelope(directory, envelope, true)
+    }
     return
   }
   persistEnvelope(directory, envelope)
