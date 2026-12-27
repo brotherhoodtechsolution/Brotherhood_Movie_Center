@@ -4,12 +4,16 @@
 /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type */
 
 // Read-only recovery diagnostic. Run with Electron, never ordinary Node.js.
-// Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id>
+// Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id> [application-name]
 // This tool never writes a key, database, or application setting.
 const { app, safeStorage } = require('electron')
 // Match the application identity configured by src/main/index.ts before
-// Electron initializes its platform secure-storage services.
-app.setName('Brotherhood Tech Solution')
+// Electron initializes its platform secure-storage services. An explicit
+// fourth argument is available for historical-profile recovery diagnostics.
+const applicationName = process.argv[4] || (
+  app.isPackaged ? 'Brotherhood Tech Solution' : 'Brotherhood Tech Solution Development'
+)
+app.setName(applicationName)
 const { createPrivateKey, createPublicKey, createHash, sign, verify } = require('node:crypto')
 const { readFileSync, lstatSync } = require('node:fs')
 const path = require('node:path')
