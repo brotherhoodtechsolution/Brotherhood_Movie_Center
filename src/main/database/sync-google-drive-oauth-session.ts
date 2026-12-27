@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http'
-import { createGoogleDriveOAuthRequest, parseGoogleDriveOAuthCallback, parseGoogleDrivePickerCallback, exchangeGoogleDriveAuthorizationCode, type GoogleDriveOAuthTokens } from './sync-google-drive-oauth.ts'
+import { createGoogleDriveOAuthRequest, parseGoogleDriveOAuthCallback, parseGoogleDrivePickerCallback, exchangeGoogleDriveAuthorizationCode, fetchGoogleAccountSubject, type GoogleDriveOAuthTokens } from './sync-google-drive-oauth.ts'
 
 const CALLBACK_PATH = '/oauth2callback'
 const AUTHORIZATION_TIMEOUT_MS = 3 * 60 * 1000
@@ -13,6 +13,7 @@ export type OpenExternalUrl = (url: string) => Promise<void>
 
 export interface GoogleDriveAccountAuthorization {
   tokens: GoogleDriveOAuthTokens
+  googleSubject: string
 }
 
 /**
@@ -89,7 +90,8 @@ export async function authorizeGoogleDriveAccount(
             codeVerifier: request.codeVerifier
           }, fetcher).then((tokens) => {
             if (!tokens.refreshToken) throw new Error('Google did not return a refresh token. Reconnect and approve offline access.')
-            finish(undefined, { tokens })
+            const googleSubject = await fetchGoogleAccountSubject(tokens.accessToken, fetcher)
+            finish(undefined, { tokens, googleSubject })
           }).catch((error: unknown) => {
             finish(error instanceof Error ? error : new Error('Google Drive token exchange failed.'))
           })
