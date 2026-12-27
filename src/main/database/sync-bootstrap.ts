@@ -145,11 +145,27 @@ function count(db: Database.Database, table: string): number {
 }
 function assertNoLegacyPeerSyncHistory(db: Database.Database, localDeviceId: string): void {
   // Account-workspace restore must start on a genuinely unused installation.
-  // The one local device, its idle sync_state row, and its zero sequence counter
-  // are created by normal migrations and are therefore intentionally allowed.
+  // Migrations create exactly one active local device and one pristine sync-state
+  // row. Any deviation indicates prior synchronization or recovery history.
+  const localDevice = db.prepare(
+    'SELECT status FROM devices WHERE id = ?'
+  ).get(localDeviceId) as { status: string } | undefined
+  const localSyncStates = db.prepare(
+    'SELECT last_sync_at, last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+  ).all(localDeviceId) as {
+    last_sync_at: string | null
+    last_server_sequence: number
+    sync_status: string
+  }[]
   const hasLegacyPeerHistory =
-    count(db, 'devices') > 1 ||
-    Boolean(db.prepare('SELECT 1 FROM sync_state WHERE device_id <> ? LIMIT 1').get(localDeviceId)) ||
+    count(db, 'devices') !== 1 ||
+    !localDevice ||
+    localDevice.status !== 'active' ||
+    count(db, 'sync_state') !== 1 ||
+    localSyncStates.length !== 1 ||
+    localSyncStates[0].last_sync_at !== null ||
+    localSyncStates[0].last_server_sequence !== 0 ||
+    localSyncStates[0].sync_status !== 'idle' ||
     count(db, 'device_credentials') > 0 ||
     count(db, 'device_revocation_events') > 0 ||
     count(db, 'sync_peer_delivery_state') > 0 ||
