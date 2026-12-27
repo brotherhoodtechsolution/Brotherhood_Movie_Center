@@ -113,7 +113,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   const db = getDatabase()
 
   registerSecureIpcHandler('sync-google-drive:status', () => {
-    requireRole('admin')
+    requireAdminForRecoverySetup()
     const rows = db.prepare(`
       SELECT setting_key AS key, setting_value AS value FROM app_settings
       WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_google_subject', 'google_drive_auto_sync_ready',
@@ -350,17 +350,6 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
             } satisfies GoogleDriveAdminRecoveryContext
           } : {})
         })
-        const recoveryPending = db.prepare(
-          "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
-        ).get() as { setting_value: string } | undefined
-        if (recoveryPending?.setting_value === 'true') {
-          const recoveryUsername = db.prepare(
-            "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'"
-          ).get() as { setting_value: string } | undefined
-          for (const window of BrowserWindow.getAllWindows()) {
-            if (!window.isDestroyed()) window.webContents.send('auth:admin-recovery-required', recoveryUsername?.setting_value ?? '')
-          }
-        }
         return result
       },
       registerDevice: () => registerGoogleDriveAccountDevice({
@@ -401,6 +390,17 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     } finally {
       encryptedRefreshToken?.fill(0)
       resumeSync()
+      const recoveryPending = db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
+      ).get() as { setting_value: string } | undefined
+      if (recoveryPending?.setting_value === 'true') {
+        const recoveryUsername = db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'"
+        ).get() as { setting_value: string } | undefined
+        for (const window of BrowserWindow.getAllWindows()) {
+          if (!window.isDestroyed()) window.webContents.send('auth:admin-recovery-required', recoveryUsername?.setting_value ?? '')
+        }
+      }
     }
   })
 
