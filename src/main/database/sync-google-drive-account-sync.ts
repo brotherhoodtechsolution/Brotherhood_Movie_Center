@@ -128,9 +128,38 @@ export async function waitForGoogleDriveAccountChanges(db: Database.Database): P
 }
 
 function isLikelyNetworkUnavailable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return (error instanceof TypeError && /fetch|network/i.test(message)) ||
-    /failed to fetch|network request failed|internet disconnected|temporarily unavailable|retry later|http (?:429|5\d\d)|ENETUNREACH|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)
+  const visited = new Set<object>()
+  let current: unknown = error
+
+  // Fetch/Undici and native Node errors often wrap the useful network code in
+  // one or more causes. Keep traversal bounded and cycle-safe.
+  for (let depth = 0; depth < 6 && current !== null && current !== undefined; depth += 1) {
+    if (typeof current === 'object') {
+      if (visited.has(current)) break
+      visited.add(current)
+    }
+
+    const candidate = typeof current === 'object'
+      ? current as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown }
+      : undefined
+    const name = typeof candidate?.name === 'string' ? candidate.name : ''
+    const message = typeof candidate?.message === 'string'
+      ? candidate.message
+      : typeof current === 'string' ? current : ''
+    const code = typeof candidate?.code === 'string' ? candidate.code : ''
+
+    if (name === 'TimeoutError' || name === 'AbortError') return true
+    if (/^(?:ENETUNREACH|ENETDOWN|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|ERR_NETWORK|ERR_SOCKET_CONNECTION_TIMEOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/.test(code)) {
+      return true
+    }
+    if ((current instanceof TypeError && /fetch|network/i.test(message)) ||
+        /failed to fetch|network request failed|internet disconnected|temporarily unavailable|retry later|http (?:429|5\d\d)|ENETUNREACH|ENETDOWN|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|ERR_NETWORK|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET/i.test(message)) {
+      return true
+    }
+
+    current = candidate?.cause
+  }
+  return false
 }
 
 /**

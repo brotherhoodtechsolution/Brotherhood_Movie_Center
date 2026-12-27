@@ -871,3 +871,83 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
     db.close()
   }
 })
+
+
+test('native request timeouts and aborted network requests are reported as offline', async (t) => {
+  const failures = [
+    ['native timeout', new DOMException('The request timed out.', 'TimeoutError')],
+    ['aborted fetch', new DOMException('The operation was aborted.', 'AbortError')]
+  ] as const
+
+  for (const [label, failure] of failures) {
+    await t.test(label, async () => {
+      const db = fixture()
+      try {
+        await assert.rejects(runGoogleDriveAccountSync({
+          db,
+          safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+          workspaceId,
+          dependencies: {
+            getAccessToken: async () => { throw failure },
+            publishChange: async () => ({ status: 'idle' }),
+            receiveChanges: async () => ({
+              discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+            })
+          }
+        }))
+        const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+        const message = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_last_error'").get() as { setting_value: string }
+        assert.equal(state.setting_value, 'offline')
+        assert.match(message.setting_value, /saved locally/)
+      } finally {
+        db.close()
+      }
+    })
+  }
+})
+
+test('nested operating-system network causes are reported as offline', async () => {
+  const db = fixture()
+  const socketError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  const requestError = Object.assign(new Error('Google Drive request failed'), { cause: socketError })
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => { throw requestError },
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    }), /Google Drive request failed/)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'offline')
+  } finally {
+    db.close()
+  }
+})
+
+test('checkpoint integrity failures remain errors rather than being mislabeled as offline', async () => {
+  const db = fixture()
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => { throw new Error('Downloaded checkpoint failed its SHA-256 integrity check.') },
+        publishChange: async () => ({ status: 'idle' }),
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0
+        })
+      }
+    }), /SHA-256 integrity check/)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'error')
+  } finally {
+    db.close()
+  }
+})
