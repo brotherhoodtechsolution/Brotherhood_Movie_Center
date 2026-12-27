@@ -117,7 +117,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   requireLocalDevice?: boolean
   /** Bootstrap uses a read-only registry view before importing cloud state. */
   persist?: boolean
-}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings?: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; activeDeviceIds: ReadonlySet<string>; pendingRetirements: PendingGoogleDriveAccountDeviceRetirement[]; registryDigest: string }> {
+}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings?: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; activeDeviceIds?: ReadonlySet<string>; pendingRetirements?: PendingGoogleDriveAccountDeviceRetirement[]; registryDigest: string }> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
