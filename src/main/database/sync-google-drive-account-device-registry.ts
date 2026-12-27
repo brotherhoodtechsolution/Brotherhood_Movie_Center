@@ -17,6 +17,21 @@ import { buildGoogleDriveAccountDeviceRegisteredEvent } from './sync-google-driv
 import { publishGoogleDriveAccountDeviceRegistryEvent } from './sync-google-drive-account-device-registry-events-transport.ts'
 import { verifyGoogleDriveAccountDeviceCredentialBinding, type GoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding.ts'
 import {
+  downloadGoogleDriveAccountDeviceRetirementFinalization,
+  listGoogleDriveAccountDeviceRetirementFinalizations,
+  type GoogleDriveAccountDeviceRetirementFinalizationReference
+} from './sync-google-drive-account-device-retirement-finalization-transport.ts'
+import {
+  downloadGoogleDriveAccountDeviceRetirementEventV2,
+  listGoogleDriveAccountDeviceRetirementEventsV2,
+  type GoogleDriveAccountDeviceRetirementEventV2,
+  type GoogleDriveAccountDeviceRetirementEventV2Reference
+} from './sync-google-drive-account-device-retirement-event-v2-transport.ts'
+import {
+  verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage
+} from './sync-google-drive-account-device-retirement-acknowledgement-verifier.ts'
+import type { GoogleDriveAccountDeviceRetirementFinalization } from './sync-google-drive-account-device-retirement-finalization.ts'
+import {
   downloadGoogleDriveAccountDeviceCredentialBinding,
   listGoogleDriveAccountDeviceCredentialBindings,
   type GoogleDriveAccountDeviceCredentialBindingReference
@@ -33,6 +48,10 @@ type RegistryDependencies = {
   publishEvent: typeof publishGoogleDriveAccountDeviceRegistryEvent
   listCredentialBindings: typeof listGoogleDriveAccountDeviceCredentialBindings
   downloadCredentialBinding: typeof downloadGoogleDriveAccountDeviceCredentialBinding
+  listRetirementFinalizations: typeof listGoogleDriveAccountDeviceRetirementFinalizations
+  downloadRetirementFinalization: typeof downloadGoogleDriveAccountDeviceRetirementFinalization
+  listRetirementEventsV2: typeof listGoogleDriveAccountDeviceRetirementEventsV2
+  downloadRetirementEventV2: typeof downloadGoogleDriveAccountDeviceRetirementEventV2
 }
 
 function canonical(value: unknown): string {
@@ -69,11 +88,13 @@ function sameRegistration(
   },
   incoming: GoogleDriveAccountDeviceRegistration
 ): boolean {
+  expectedStatus: 'active' | 'retired'
+): boolean {
   return stored.device_name === incoming.deviceName &&
     stored.protocol_version === incoming.protocolVersion &&
     stored.supported_entity_types === JSON.stringify(incoming.supportedEntityTypes) &&
     stored.registered_at === incoming.registeredAt &&
-    stored.status === 'active'
+    (stored.status === expectedStatus || (expectedStatus === 'retired' && stored.status === 'active'))
 }
 
 /**
@@ -101,6 +122,10 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   const publishEvent = input.dependencies?.publishEvent ?? publishGoogleDriveAccountDeviceRegistryEvent
   const listCredentialBindings = input.dependencies?.listCredentialBindings ?? listGoogleDriveAccountDeviceCredentialBindings
   const downloadCredentialBinding = input.dependencies?.downloadCredentialBinding ?? downloadGoogleDriveAccountDeviceCredentialBinding
+  const listRetirementFinalizations = input.dependencies?.listRetirementFinalizations ?? listGoogleDriveAccountDeviceRetirementFinalizations
+  const downloadRetirementFinalization = input.dependencies?.downloadRetirementFinalization ?? downloadGoogleDriveAccountDeviceRetirementFinalization
+  const listRetirementEventsV2 = input.dependencies?.listRetirementEventsV2 ?? listGoogleDriveAccountDeviceRetirementEventsV2
+  const downloadRetirementEventV2 = input.dependencies?.downloadRetirementEventV2 ?? downloadGoogleDriveAccountDeviceRetirementEventV2
 
   const references: GoogleDriveAccountDeviceRegistrationReference[] = await list({
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
@@ -161,7 +186,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     registeredEventKeys.add(key)
   }
 
-  const verified = verifyGoogleDriveAccountDeviceRegistry({
+  let verified = verifyGoogleDriveAccountDeviceRegistry({
     workspaceId: input.workspaceId, registrations, events
   })
 
@@ -217,6 +242,145 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       registrationGeneration: registration.registrationGeneration,
       bindingId: binding.bindingId,
       digest: reference.digest
+    })
+  }
+
+  // A v2 signed retirement event is the only evidence that can transition a
+  // registration to retired. Its finalization and every contemporaneous active
+  // computer's durable receipt must verify before that origin leaves membership.
+  const finalizationReferences: GoogleDriveAccountDeviceRetirementFinalizationReference[] =
+    await listRetirementFinalizations({
+      accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
+    })
+  const retirementEventReferences: GoogleDriveAccountDeviceRetirementEventV2Reference[] =
+    await listRetirementEventsV2({
+      accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
+    })
+  const finalizationReferencesByKey = new Map<string, GoogleDriveAccountDeviceRetirementFinalizationReference>()
+  for (const reference of finalizationReferences) {
+    const key = reference.deviceId + ':' + reference.registrationGeneration
+    if (!registrationsByKey.has(key) || finalizationReferencesByKey.has(key)) {
+      throw new Error('A retirement finalization refers to an unknown or duplicate account registration.')
+    }
+    finalizationReferencesByKey.set(key, reference)
+  }
+  const retirementEventsByKey = new Map<string, {
+    reference: GoogleDriveAccountDeviceRetirementEventV2Reference
+    event: GoogleDriveAccountDeviceRetirementEventV2
+    finalization: GoogleDriveAccountDeviceRetirementFinalization
+  }>()
+  for (const reference of retirementEventReferences) {
+    const key = reference.deviceId + ':' + reference.registrationGeneration
+    const registration = registrationsByKey.get(key)
+    const binding = verifiedCredentialBindings.find(item =>
+      item.registration.deviceId === reference.deviceId &&
+      item.registration.registrationGeneration === reference.registrationGeneration
+    )?.binding
+    const finalizationReference = finalizationReferencesByKey.get(key)
+    if (!registration || !binding || !finalizationReference ||
+        finalizationReference.finalizationId !== reference.finalizationId) {
+      throw new Error('A signed retirement event is missing its exact registration, credential, or finalization.')
+    }
+    const finalization = await downloadRetirementFinalization({
+      accessToken: input.accessToken, reference: finalizationReference,
+      registration, credentialBinding: binding, fetcher
+    })
+    const event = await downloadRetirementEventV2({
+      accessToken: input.accessToken, reference, registration,
+      credentialBinding: binding, finalization, fetcher
+    })
+    retirementEventsByKey.set(key, { reference, event, finalization })
+  }
+  if (finalizationReferencesByKey.size !== retirementEventsByKey.size) {
+    throw new Error('A retirement finalization is incomplete because its signed retirement event is missing.')
+  }
+
+  // A v2 retirement event is independently signed. Convert it to the v1
+  // verifier's in-memory event shape only for its existing chronology checks;
+  // the v2 payload and signature remain separately verified and persisted in
+  // the dedicated immutable coverage ledger below.
+  const retirementEventDigests: Array<{
+    registration: GoogleDriveAccountDeviceRegistration
+    reference: GoogleDriveAccountDeviceRetirementEventV2Reference
+    finalization: GoogleDriveAccountDeviceRetirementFinalization
+    event: GoogleDriveAccountDeviceRetirementEventV2
+    acknowledgementCount: number
+    acknowledgementCoverageDigest: string
+  }> = []
+  for (const [key, evidence] of retirementEventsByKey) {
+    const registration = registrationsByKey.get(key)!
+    const existingRetirement = events.find(event =>
+      event.deviceId === registration.deviceId &&
+      event.registrationGeneration === registration.registrationGeneration &&
+      event.eventType === 'device_retired'
+    )
+    if (existingRetirement && existingRetirement.occurredAt !== evidence.event.occurredAt) {
+      throw new Error('The legacy registry retirement timestamp conflicts with its signed v2 retirement event.')
+    }
+    if (!existingRetirement) {
+      events.push({
+        protocolVersion: 1,
+        workspaceId: input.workspaceId,
+        eventId: evidence.event.eventId,
+        deviceId: registration.deviceId,
+        registrationGeneration: registration.registrationGeneration,
+        eventType: 'device_retired',
+        registrationDigest: digest(registration),
+        occurredAt: evidence.event.occurredAt
+      })
+    }
+  }
+  verified = verifyGoogleDriveAccountDeviceRegistry({
+    workspaceId: input.workspaceId, registrations, events
+  })
+  if (verified.devices.some(device => device.status === 'retired') &&
+      verified.devices.some(device => device.status === 'retired' &&
+        !retirementEventsByKey.has(device.registration.deviceId + ':' + device.registration.registrationGeneration))) {
+    throw new Error('A retired account computer has no verified v2 finalization and signed retirement event.')
+  }
+
+  const verifiedBindingsByKey = new Map(verifiedCredentialBindings.map(item => [
+    item.registration.deviceId + ':' + item.registration.registrationGeneration, item.binding
+  ]))
+  for (const [key, evidence] of retirementEventsByKey) {
+    const registration = registrationsByKey.get(key)!
+    const retiredAt = Date.parse(evidence.event.occurredAt)
+    const activeAtRetirement = registrations.filter(candidate => {
+      if (Date.parse(candidate.registeredAt) > retiredAt) return false
+      const candidateKey = candidate.deviceId + ':' + candidate.registrationGeneration
+      if (candidateKey === key) return true
+      const otherRetirement = retirementEventsByKey.get(candidateKey)
+      if (!otherRetirement) return true
+      const otherRetiredAt = Date.parse(otherRetirement.event.occurredAt)
+      if (otherRetiredAt === retiredAt) {
+        throw new Error('Two device retirements share an ambiguous registry timestamp; recovery is required.')
+      }
+      return otherRetiredAt > retiredAt
+    })
+    const activeBindings = activeAtRetirement.map(candidate => {
+      const binding = verifiedBindingsByKey.get(candidate.deviceId + ':' + candidate.registrationGeneration)
+      if (!binding) throw new Error('Retirement coverage is missing an active computer signing credential.')
+      return { registration: candidate, binding }
+    })
+    const coverage = await verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage({
+      accessToken: input.accessToken, workspaceId: input.workspaceId,
+      retiredRegistration: registration,
+      retiredCredentialBinding: verifiedBindingsByKey.get(key)!,
+      finalization: evidence.finalization,
+      activeRegistrations: activeAtRetirement,
+      credentialBindings: activeBindings,
+      fetcher
+    })
+    const acknowledgementRows = [...coverage.acknowledgementDigests.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([deviceId, acknowledgementDigest]) => ({ deviceId, acknowledgementDigest }))
+    retirementEventDigests.push({
+      registration,
+      reference: evidence.reference,
+      finalization: evidence.finalization,
+      event: evidence.event,
+      acknowledgementCount: acknowledgementRows.length,
+      acknowledgementCoverageDigest: digest(acknowledgementRows)
     })
   }
   // Only publish legacy event backfills after all remote signing identities
@@ -281,12 +445,6 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   })
   if (input.persist !== false) persistEvents()
 
-  // Retirement changes the set of valid origins. Until retired-origin journal
-  // draining and checkpoint-vector handling are implemented, stop rather than
-  // silently excluding a computer whose history may still be needed.
-  if (verified.devices.some(device => device.status === 'retired')) {
-    throw new Error('This account contains a retired computer. Safe retired-device history handling is not yet available; automatic sync is paused for recovery.')
-  }
 
   if (input.persist !== false) {
     const savedRegistrations = input.db.prepare(`
@@ -306,7 +464,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       INSERT OR IGNORE INTO sync_cloud_account_device_registrations (
         workspace_id, device_id, registration_generation, device_name,
         protocol_version, supported_entity_types, registered_at, last_seen_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const read = input.db.prepare(`
       SELECT device_name, protocol_version, supported_entity_types,
@@ -320,15 +478,29 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
       WHERE workspace_id = ? AND device_id = ? AND registration_generation = ?
     `)
     for (const registration of registrations) {
+      const expectedStatus = verified.devices.find(device =>
+        device.registration.deviceId === registration.deviceId &&
+        device.registration.registrationGeneration === registration.registrationGeneration
+      )?.status ?? 'active'
       insert.run(input.workspaceId, registration.deviceId, registration.registrationGeneration,
         registration.deviceName, registration.protocolVersion,
-        JSON.stringify(registration.supportedEntityTypes), registration.registeredAt, now)
+        JSON.stringify(registration.supportedEntityTypes), registration.registeredAt, now, expectedStatus)
       const stored = read.get(input.workspaceId, registration.deviceId, registration.registrationGeneration) as {
         device_name: string; protocol_version: number; supported_entity_types: string
         registered_at: string; status: string
       } | undefined
-      if (!stored || !sameRegistration(stored, registration)) {
+      const expectedStatus = verified.devices.find(device =>
+        device.registration.deviceId === registration.deviceId &&
+        device.registration.registrationGeneration === registration.registrationGeneration
+      )?.status ?? 'active'
+      if (!stored || !sameRegistration(stored, registration, expectedStatus)) {
         throw new Error('A saved account device registration conflicts with the verified cloud registry. Sync is paused for recovery.')
+      }
+      if (stored.status !== expectedStatus) {
+        input.db.prepare(`
+          UPDATE sync_cloud_account_device_registrations SET status = ?
+          WHERE workspace_id = ? AND device_id = ? AND registration_generation = ? AND status = 'active'
+        `).run(expectedStatus, input.workspaceId, registration.deviceId, registration.registrationGeneration)
       }
       touch.run(now, input.workspaceId, registration.deviceId, registration.registrationGeneration)
     }
