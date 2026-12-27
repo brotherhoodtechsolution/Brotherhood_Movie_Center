@@ -3,22 +3,17 @@
 
 /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type */
 
-// Read-only recovery diagnostic. This script never writes a key, database, or
-// application setting. Run it with Electron, not ordinary Node.js.
+// Read-only recovery diagnostic. Run with Electron, never ordinary Node.js.
+// Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id>
+// This tool never writes a key, database, or application setting.
 const { app, safeStorage } = require('electron')
 const { createPrivateKey, createPublicKey, createHash, sign, verify } = require('node:crypto')
 const { readFileSync, lstatSync } = require('node:fs')
 const path = require('node:path')
 
-const expectedDeviceId = '95f78a37-5041-43c1-80a3-99b7729e58fd'
-const defaultKeyPath = path.join(
-  process.env.USERPROFILE || process.env.HOME || '',
-  'Documents',
-  'Brotherhood-Recovery-Backup',
-  'secure-sync',
-  'device-signing-key.json'
-)
-const keyPath = process.argv[2] ? path.resolve(process.argv[2]) : defaultKeyPath
+const keyPath = process.argv[2] ? path.resolve(process.argv[2]) : ''
+const expectedDeviceId = process.argv[3] || ''
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const maxEnvelopeBytes = 16 * 1024
 
 function fail(message) {
@@ -29,7 +24,11 @@ function fail(message) {
 app.whenReady().then(async () => {
   try {
     if (process.platform !== 'win32') {
-      fail('This recovery check is intended for the original Windows computer.')
+      fail('This diagnostic currently supports Windows only.')
+      return
+    }
+    if (!keyPath || !uuidPattern.test(expectedDeviceId)) {
+      fail('Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id>')
       return
     }
     if (!safeStorage.isAsyncEncryptionAvailable()) {
@@ -47,7 +46,7 @@ app.whenReady().then(async () => {
     if (!envelope || envelope.version !== 1 || envelope.deviceId !== expectedDeviceId ||
         typeof envelope.publicKeyDerBase64 !== 'string' ||
         typeof envelope.encryptedPrivateKeyBase64 !== 'string') {
-      fail('The key envelope does not match the expected original device identity.')
+      fail('The key envelope does not match the supplied device identity.')
       return
     }
 
