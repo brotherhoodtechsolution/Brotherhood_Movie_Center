@@ -136,7 +136,6 @@ test('publishes a signed retirement acknowledgement only after the clean journal
           return { discovered: 0, applied: 3, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
         },
         buildAcknowledgementsV2: async () => [],
-        verifyAcknowledgementsV2: async () => [],
         buildRetirementAcknowledgement: async input => {
           assert.equal(input.finalization.finalSequence, 3)
           order.push('build-retirement-ack')
