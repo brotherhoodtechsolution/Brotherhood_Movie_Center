@@ -46,7 +46,16 @@ function registration(deviceId: string, deviceName: string): GoogleDriveAccountD
   }
 }
 
-async function fixture() {
+async function fixture(): Promise<{
+  db: Database.Database
+  directory: string
+  localRegistration: GoogleDriveAccountDeviceRegistration
+  retiredRegistration: GoogleDriveAccountDeviceRegistration
+  localBinding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceCredentialBinding>>
+  retiredBinding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceCredentialBinding>>
+  finalization: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceRetirementFinalization>>
+  close: () => void
+}> {
   const db = new Database(':memory:')
   const directory = mkdtempSync(join(tmpdir(), 'bmc-retirement-ack-service-'))
   db.exec(`
