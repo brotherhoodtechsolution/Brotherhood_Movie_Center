@@ -1270,6 +1270,25 @@ test('legacy-style income inserts retain their paid amount as an opening balance
 })
 
 
+test('bootstrap snapshot preserves descriptive text quantity units', () => {
+  const source = createDatabase()
+  try {
+    source.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day) VALUES (2018, 2, 3)').run()
+    const day = source.prepare('SELECT id FROM business_days WHERE ethiopian_year = 2018 AND ethiopian_month = 2 AND ethiopian_day = 3').get() as { id: number }
+    source.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price, customer_name, amount_paid
+      ) VALUES (?, 1, 'copy', 'unit', 40, 'Text unit customer', 0)
+    `).run(day.id)
+
+    const snapshot = createSyncBootstrapSnapshot(source)
+    assert.equal(snapshot.transactions.length, 1)
+    assert.equal(snapshot.transactions[0].unit, 'unit')
+  } finally {
+    source.close()
+  }
+})
+
 test('initial bootstrap transfers UUID-linked business history without changing receiver identity', () => {
   const source = createDatabase()
   const receiver = createDatabase()
