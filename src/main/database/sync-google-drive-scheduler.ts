@@ -54,19 +54,66 @@ export function createGoogleDriveSyncScheduler(input: {
   const now = input.now ?? Date.now
   let timer: ReturnType<typeof setInterval> | null = null
   let activeRun: Promise<void> | null = null
+  const retrySettingKeys = [
+    'google_drive_auto_retry_failure_count',
+    'google_drive_auto_retry_after'
+  ] as const
+  let timer: ReturnType<typeof setInterval> | null = null
+  let activeRun: Promise<void> | null = null
   let consecutiveFailures = 0
   let nextAutomaticAttemptAt = 0
+
+  const persistRetryState = (): void => {
+    const save = input.db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value)
+      VALUES (?, ?)
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+    `)
+    input.db.transaction(() => {
+      save.run(retrySettingKeys[0], String(consecutiveFailures))
+      save.run(retrySettingKeys[1], String(nextAutomaticAttemptAt))
+    })()
+  }
+
+  const clearPersistedRetryState = (): void => {
+    input.db.prepare('DELETE FROM app_settings WHERE setting_key IN (?, ?)').run(...retrySettingKeys)
+  }
+
+  // Retry timing survives application restarts. Invalid or implausibly distant
+  // values are discarded so corrupted settings cannot block sync indefinitely.
+  const restoreRetryState = (): void => {
+    const rows = input.db.prepare(
+      'SELECT setting_key AS key, setting_value AS value FROM app_settings WHERE setting_key IN (?, ?)'
+    ).all(...retrySettingKeys) as { key: string; value: string }[]
+    if (rows.length === 0) return
+    const values = new Map(rows.map((row) => [row.key, row.value]))
+    const failures = Number(values.get(retrySettingKeys[0]))
+    const retryAt = Number(values.get(retrySettingKeys[1]))
+    const currentTime = now()
+    if (!Number.isSafeInteger(failures) || failures < 1 || failures > 10 ||
+        !Number.isSafeInteger(retryAt) || retryAt < 0 ||
+        retryAt > currentTime + MAX_AUTOMATIC_RETRY_DELAY_MS) {
+      clearPersistedRetryState()
+      return
+    }
+    consecutiveFailures = failures
+    nextAutomaticAttemptAt = Math.max(0, retryAt)
+  }
 
   const recordSuccess = (): void => {
     consecutiveFailures = 0
     nextAutomaticAttemptAt = 0
+    clearPersistedRetryState()
   }
   const recordFailure = (): void => {
     consecutiveFailures = Math.min(consecutiveFailures + 1, 10)
     const multiplier = 2 ** consecutiveFailures
     const delay = Math.min(intervalMs * multiplier, MAX_AUTOMATIC_RETRY_DELAY_MS)
     nextAutomaticAttemptAt = now() + delay
+    persistRetryState()
   }
+
+  restoreRetryState()
 
   const runCycle = async (): Promise<void> => {
     if (activeRun) return activeRun
@@ -125,6 +172,7 @@ export function createGoogleDriveSyncScheduler(input: {
     // A deliberate user action should not wait for the automatic retry timer.
     consecutiveFailures = 0
     nextAutomaticAttemptAt = 0
+    clearPersistedRetryState()
     return runCycle()
   }
 
@@ -141,7 +189,7 @@ export function createGoogleDriveSyncScheduler(input: {
         void runScheduled().catch((error) => input.onError?.(error))
       }, intervalMs)
       timer.unref?.()
-      void runNow().catch((error) => input.onError?.(error))
+      // Startup is automatic, so it must respect any retry deadline restored from SQLite.\n      void runScheduled().catch((error) => input.onError?.(error))
     },
     stop: async () => {
       if (timer) clearInterval(timer)
