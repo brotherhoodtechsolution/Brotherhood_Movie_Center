@@ -127,3 +127,73 @@ test('rejects a different saved workspace before publishing any device registrat
     db.close()
   }
 })
+
+
+test('retries credential-binding publication after registration and registry event are already durable', async () => {
+  const db = fixture()
+  const registrations = new Map<string, string>()
+  const events = new Map<string, string>()
+  const registrationAttempts: string[] = []
+  const eventAttempts: string[] = []
+  const credentialAttempts: string[] = []
+  let failFirstCredential = true
+
+  const dependencies: NonNullable<Parameters<typeof registerGoogleDriveAccountDevice>[0]['dependencies']> = {
+    getAccessToken: async () => 'google_access_token_value_long_enough_for_validation',
+    publishRegistration: async ({ registration }) => {
+      const key = registration.deviceId + ':' + registration.registrationGeneration
+      registrationAttempts.push(key)
+      registrations.set(key, registrations.get(key) ?? 'drive_registration_987654321')
+      return { fileId: registrations.get(key) as string, digest: 'c'.repeat(64) }
+    },
+    publishRegistryEvent: async ({ event }) => {
+      eventAttempts.push(event.eventId)
+      events.set(event.eventId, events.get(event.eventId) ?? 'drive_registry_event_987654321')
+      return {
+        fileId: events.get(event.eventId) as string,
+        workspaceId,
+        eventId: event.eventId,
+        deviceId,
+        registrationGeneration: 1,
+        eventType: 'device_registered' as const,
+        digest: 'd'.repeat(64)
+      }
+    },
+    publishCredentialBinding: async ({ registration }) => {
+      credentialAttempts.push(registration.deviceId)
+      if (failFirstCredential) {
+        failFirstCredential = false
+        throw new Error('simulated credential binding publication interruption')
+      }
+    }
+  }
+
+  try {
+    const input = {
+      db,
+      safeStorage: {} as Parameters<typeof registerGoogleDriveAccountDevice>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-secure-sync',
+      dependencies
+    }
+    await assert.rejects(
+      registerGoogleDriveAccountDevice(input),
+      /simulated credential binding publication interruption/
+    )
+    assert.equal(registrations.size, 1)
+    assert.equal(events.size, 1)
+    assert.equal(credentialAttempts.length, 1)
+
+    const retry = await registerGoogleDriveAccountDevice(input)
+    assert.equal(retry.registration.deviceId, deviceId)
+    assert.equal(retry.fileId, 'drive_registration_987654321')
+    assert.equal(registrations.size, 1)
+    assert.equal(events.size, 1)
+    assert.equal(registrationAttempts.length, 2)
+    assert.equal(eventAttempts.length, 2)
+    assert.equal(eventAttempts[0], eventAttempts[1])
+    assert.deepEqual(credentialAttempts, [deviceId, deviceId])
+  } finally {
+    db.close()
+  }
+})
