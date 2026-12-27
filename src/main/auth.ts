@@ -97,6 +97,14 @@ export function requireRole(...allowedRoles: UserRole[]): AuthSession {
   return session
 }
 
+function requireAdminForRecoverySetup(): AuthSession {
+  const session = refreshCurrentSession()
+  if (!session) throw new Error('Your session has expired. Please sign in again.')
+  if (sessionLocked) throw new Error('The application is locked. Unlock it to continue.')
+  if (session.role !== 'admin') throw new Error('Only an administrator can finish Google account setup.')
+  return session
+}
+
 export function getCurrentSession(): AuthSession | null {
   return currentSession
 }
@@ -150,7 +158,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('sync-google-drive:connect-account', async (_event, raw: unknown) => {
     if (raw !== undefined && typeof raw !== 'boolean') throw new Error('Google account reconnect option is invalid.')
     const forceReauthorization = raw === true
-    const actor = requireRole('admin')
+    const actor = requireAdminForRecoverySetup()
     if (!await options.safeStorage.isAsyncEncryptionAvailable()) {
       throw new Error('OS-backed secure storage is unavailable. Google Drive credentials cannot be stored safely.')
     }
@@ -329,18 +337,32 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const { initialSync, deviceRegistration } = await completeGoogleDriveAccountSetup({
       db,
       workspaceId: workspace.workspaceId,
-      initializeWorkspace: () => initializeGoogleDriveAccountWorkspace({
-        db,
-        safeStorage: options.safeStorage,
-        workspaceId: workspace.workspaceId,
-        ...(verifiedOwnerUsername ? {
-          recovery: {
-            temporaryAdminId: actor.id,
-            temporaryAdminUsername: actor.username,
-            originalAdminUsername: verifiedOwnerUsername
-          } satisfies GoogleDriveAdminRecoveryContext
-        } : {})
-      }),
+      initializeWorkspace: async () => {
+        const result = await initializeGoogleDriveAccountWorkspace({
+          db,
+          safeStorage: options.safeStorage,
+          workspaceId: workspace.workspaceId,
+          ...(verifiedOwnerUsername ? {
+            recovery: {
+              temporaryAdminId: actor.id,
+              temporaryAdminUsername: actor.username,
+              originalAdminUsername: verifiedOwnerUsername
+            } satisfies GoogleDriveAdminRecoveryContext
+          } : {})
+        })
+        const recoveryPending = db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
+        ).get() as { setting_value: string } | undefined
+        if (recoveryPending?.setting_value === 'true') {
+          const recoveryUsername = db.prepare(
+            "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'"
+          ).get() as { setting_value: string } | undefined
+          for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed()) window.webContents.send('auth:admin-recovery-required', recoveryUsername?.setting_value ?? '')
+          }
+        }
+        return result
+      },
       registerDevice: () => registerGoogleDriveAccountDevice({
         db,
         safeStorage: options.safeStorage,
@@ -358,17 +380,6 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         : initialSync.status === 'restored'
           ? 'Restored the initial account workspace snapshot'
           : 'Preserved existing local data; account workspace was already initialized')
-    const recoveryPending = db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
-    ).get() as { setting_value: string } | undefined
-    if (recoveryPending?.setting_value === 'true') {
-      const recoveryUsername = db.prepare(
-        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_original_username'"
-      ).get() as { setting_value: string } | undefined
-      for (const window of BrowserWindow.getAllWindows()) {
-        if (!window.isDestroyed()) window.webContents.send('auth:admin-recovery-required', recoveryUsername?.setting_value ?? '')
-      }
-    }
 
     // Release the account-change gate before starting the first incremental
     // cycle. The scheduler may race this call, but the shared coordinator
