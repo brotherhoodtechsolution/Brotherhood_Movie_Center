@@ -23,6 +23,8 @@ type FixtureOptions = {
   stateSequence?: number
   stateStatus?: string
   actorRole?: string
+  localVersion?: number
+  incomingVersion?: number
 }
 
 function fixture(options: FixtureOptions = {}): Database.Database {
@@ -55,6 +57,8 @@ function fixture(options: FixtureOptions = {}): Database.Database {
   `).run(businessDayId)
 
   const entityType = options.entityType ?? 'expense'
+  const localVersion = options.localVersion ?? 1
+  const incomingVersion = options.incomingVersion ?? 3
   let localPayload: Record<string, unknown>
   let incomingPayload: Record<string, unknown>
   if (entityType === 'transaction') {
@@ -62,15 +66,15 @@ function fixture(options: FixtureOptions = {}): Database.Database {
       INSERT INTO daily_transactions(
         business_day_id, entry_order, category, unit, price, customer_name,
         amount_paid, opening_paid_balance, sync_id, version
-      ) VALUES (1, 1, 'print', 1, 100, 'Customer', ?, ?, ?, 1)
-    `).run(options.amountPaid ?? 0, options.openingPaidBalance ?? 0, entityId)
+      ) VALUES (1, 1, 'print', 1, 100, 'Customer', ?, ?, ?, ?)
+    `).run(options.amountPaid ?? 0, options.openingPaidBalance ?? 0, entityId, localVersion)
     localPayload = {
-      syncId: entityId, version: 1, businessDaySyncId: businessDayId,
+      syncId: entityId, version: localVersion, businessDaySyncId: businessDayId,
       entryOrder: 1, category: 'print', unit: 1, price: 100,
       customerName: 'Customer', amountPaid: options.amountPaid ?? 0,
       openingPaidBalance: options.openingPaidBalance ?? 0
     }
-    incomingPayload = { ...localPayload, version: 3, price: 120 }
+    incomingPayload = { ...localPayload, version: incomingVersion, price: 120 }
     if (options.paymentEvent) {
       db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version) VALUES (1, 10, ?, ?, 1)')
         .run('2026-12-27T00:00:00.000Z', '11111111-1111-4111-8111-111111111111')
@@ -78,13 +82,13 @@ function fixture(options: FixtureOptions = {}): Database.Database {
   } else if (entityType === 'expense') {
     db.prepare(`
       INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost, sync_id, version)
-      VALUES (1, 1, 'Office supplies', 20, ?, 1)
-    `).run(entityId)
+      VALUES (1, 1, 'Office supplies', 20, ?, ?)
+    `).run(entityId, localVersion)
     localPayload = {
       syncId: entityId, version: 1, businessDaySyncId: businessDayId,
       entryOrder: 1, usedFor: 'Office supplies', cost: 20
     }
-    incomingPayload = { ...localPayload, version: 3, cost: 35 }
+    incomingPayload = { ...localPayload, version: incomingVersion, cost: 35 }
   } else {
     localPayload = {
       syncId: entityId, version: 1, ethiopianYear: 2018,
@@ -98,10 +102,10 @@ function fixture(options: FixtureOptions = {}): Database.Database {
     INSERT INTO sync_conflict_records(
       id, origin_device_id, change_id, entity_type, entity_sync_id, operation,
       local_version, incoming_version, local_payload, incoming_payload, reason
-    ) VALUES (?, ?, ?, ?, ?, ?, 1, 3, ?, ?, 'The incoming version does not directly follow the local version.')
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'The incoming version does not directly follow the local version.')
   `).run(
     conflictId, remoteId, changeId, entityType, entityId,
-    options.operation ?? 'UPDATE', JSON.stringify(localPayload), JSON.stringify(incomingPayload)
+    options.operation ?? 'UPDATE', localVersion, incomingVersion, JSON.stringify(localPayload), JSON.stringify(incomingPayload)
   )
   return db
 }
@@ -230,5 +234,18 @@ test('refuses stale or inconsistent receive cursors and non-administrator actors
       () => resolveGoogleDriveSyncConflictKeepLocal(db, { conflictId, actorUserId: 1, workspaceId }),
       /Only an active administrator/
     )
+  } finally { db.close() }
+})
+
+test('refuses a stale incoming version that cannot be repaired with one monotonic corrective event', () => {
+  const db = fixture({ localVersion: 5, incomingVersion: 3 })
+  try {
+    assert.throws(
+      () => resolveGoogleDriveSyncConflictKeepLocal(db, { conflictId, actorUserId: 1, workspaceId }),
+      /incoming version is older than the current local version/
+    )
+    assert.equal((db.prepare('SELECT version FROM daily_expenses WHERE sync_id = ?').get(entityId) as { version: number }).version, 5)
+    assert.equal((db.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status, 'pending')
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
   } finally { db.close() }
 })
