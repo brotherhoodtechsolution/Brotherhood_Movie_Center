@@ -30,6 +30,13 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
     `).run(businessDayId)
 
     db.prepare(`
+      INSERT INTO daily_transactions(
+        business_day_id, entry_order, category, unit, price,
+        customer_name, amount_paid, opening_paid_balance
+      ) VALUES (?, 2, 'series_movies', 1, 80, '', 0, 0)
+    `).run(businessDayId)
+
+    db.prepare(`
       INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost)
       VALUES (?, 1, 'Sync test expense', 15)
     `).run(businessDayId)
@@ -47,6 +54,7 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
     assert.deepEqual(rows.map((row) => row.entity_type), [
       'business_day',
       'transaction',
+      'transaction',
       'expense',
       'bill_payment'
     ])
@@ -58,6 +66,10 @@ test('migration creates RFC 4122 v4 entity IDs and preserves the transaction syn
 
     const transactionPayload = JSON.parse(rows.find((row) => row.entity_type === 'transaction')!.payload)
     assert.equal(transactionPayload.openingPaidBalance, 10)
+
+    const legacyPaidPayload = JSON.parse(rows.filter((row) => row.entity_type === 'transaction')[1].payload)
+    assert.equal(legacyPaidPayload.amountPaid, 80)
+    assert.equal(legacyPaidPayload.openingPaidBalance, 80)
   } finally {
     db.close()
   }
