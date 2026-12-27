@@ -21,7 +21,7 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
-export default function OrdersPage(): React.JSX.Element {
+export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.Element {
   const [orders, setOrders] = useState<Order[]>([])
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -44,6 +44,7 @@ export default function OrdersPage(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
+    if (locked) return
     let active = true
     const refresh = async (): Promise<void> => {
       if (active) await loadOrders()
@@ -54,7 +55,7 @@ export default function OrdersPage(): React.JSX.Element {
       active = false
       clearInterval(interval)
     }
-  }, [loadOrders])
+  }, [loadOrders, locked])
 
   const createOrder = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
