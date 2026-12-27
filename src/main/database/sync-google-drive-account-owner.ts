@@ -101,11 +101,14 @@ export function selectGoogleDriveAccountOwnerRecord(
     }
     return candidate
   })
-  const identity = canonicalJson(normalized[0].record)
+  const first = normalized[0]
+  if (!first) return null
+  const identity = canonicalJson(first.record)
   if (normalized.some((candidate) => canonicalJson(candidate.record) !== identity)) {
     throw new Error('Conflicting Google Drive workspace owner records exist. Automatic setup is paused for recovery.')
   }
-  return [...normalized].sort((left, right) => left.fileId < right.fileId ? -1 : left.fileId > right.fileId ? 1 : 0)[0]
+  const selected = [...normalized].sort((left, right) => left.fileId < right.fileId ? -1 : left.fileId > right.fileId ? 1 : 0)[0]
+  return selected ?? null
 }
 
 export function assertGoogleDriveAccountOwnerMatches(input: {
