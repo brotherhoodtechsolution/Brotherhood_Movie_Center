@@ -239,7 +239,7 @@ export async function listGoogleDriveAccountDeviceRegistrations(input: {
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const url = new URL(API + '/files')
     url.searchParams.set('spaces', 'appDataFolder')
-    url.searchParams.set('q', "name contains '" + PREFIX + "' and 'appDataFolder' in parents and trashed = false and appProperties has { key='workspaceId' and value='" + input.workspaceId + "' }")
+    url.searchParams.set('q', "name contains '" + PREFIX + "' and 'appDataFolder' in parents and trashed = false and appProperties has { key='productId' and value='" + PRODUCT + "' } and appProperties has { key='workspaceId' and value='" + input.workspaceId + "' } and appProperties has { key='recordType' and value='device-registration' }")
     url.searchParams.set('pageSize', '20')
     url.searchParams.set('fields', 'nextPageToken,files(id,name,mimeType,appProperties,trashed)')
     if (pageToken) url.searchParams.set('pageToken', pageToken)
