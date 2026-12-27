@@ -21,7 +21,11 @@ function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
 }
 
-function checkpointFor(registryDigest: string, origins: Array<{ deviceId: string; registrationGeneration: number }>): never {
+function checkpointFor(
+  registryDigest: string,
+  origins: Array<{ originDeviceId: string; registrationGeneration: number }>,
+  checkpointId = '33333333-3333-4333-8333-333333333333'
+): never {
   const snapshotBody = {
     protocolVersion: 1 as const,
     snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -39,7 +43,7 @@ function checkpointFor(registryDigest: string, origins: Array<{ deviceId: string
   const snapshot = { ...snapshotBody, contentSha256: hash(snapshotBody) }
   const body = {
     protocolVersion: 2 as const,
-    checkpointId: '33333333-3333-4333-8333-333333333333',
+    checkpointId,
     workspaceId,
     registryDigest,
     createdAt: '2026-12-26T10:05:00.000Z',
@@ -611,6 +615,11 @@ test('scheduled/manual sync waits while Google account settings are being change
 test('publishes acknowledgements after receive processing and reports their count', async () => {
   const db = fixture()
   const order: string[] = []
+  const remoteDeviceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const checkpoint = checkpointFor('f'.repeat(64), [
+    { originDeviceId: localId, registrationGeneration: 1 },
+    { originDeviceId: remoteDeviceId, registrationGeneration: 1 }
+  ], '11111111-1111-4111-8111-111111111111')
   const acknowledgement = {
     protocolVersion: 2 as const, workspaceId,
     acknowledgingDeviceId: localId,
@@ -662,17 +671,13 @@ test('publishes acknowledgements after receive processing and reports their coun
           checkpointId: '11111111-1111-4111-8111-111111111111',
           fileId: 'drive_checkpoint_file_ack',
           fileSha256: 'a'.repeat(64),
-          contentSha256: 'b'.repeat(64),
+          contentSha256: (checkpoint as { contentSha256: string }).contentSha256,
           size: 1024
         } as never],
         downloadCheckpoint: async ({ accessToken, reference }) => {
           assert.equal(accessToken, 'access-token')
           order.push('verify-checkpoint')
-          return {
-            registryDigest: reference.registryDigest,
-            checkpointId: reference.checkpointId,
-            workspaceId
-          } as never
+          return checkpoint
         },
         verifyAcknowledgementsV2: async ({ registrations }) => {
           assert.equal(registrations.length, 2)
@@ -1199,7 +1204,7 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
     deviceName: 'Test computer', supportedEntityTypes: ['bill_payment', 'business_day', 'business_profile', 'expense', 'transaction'],
     registeredAt: '2026-12-26T10:00:00.000Z'
   }
-  const checkpoint = checkpointFor(registryDigest, [{ deviceId: localId, registrationGeneration: 1 }])
+  const checkpoint = checkpointFor(registryDigest, [{ originDeviceId: localId, registrationGeneration: 1 }])
   const candidate = {
     fileId: 'drive_checkpoint_file_0000000001',
     workspaceId,
