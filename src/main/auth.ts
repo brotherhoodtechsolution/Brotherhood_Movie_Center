@@ -212,13 +212,41 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         record: owner.record, workspaceId: workspace.workspaceId, googleSubject
       })
     } else {
-      // Claim ownership only on a verified first workspace creation or on a
-      // previously initialized local master device reconnecting to its saved
-      // workspace. A fresh receiver must never claim an unowned existing cloud.
-      const mayInitializeOwner = workspace.created === true ||
+      const pendingClaimRows = db.prepare(`
+        SELECT setting_key AS key, setting_value AS value FROM app_settings
+        WHERE setting_key IN (
+          'google_drive_auto_owner_claim_pending_workspace_id',
+          'google_drive_auto_owner_claim_pending_google_subject',
+          'google_drive_auto_owner_claim_pending_username'
+        )
+      `).all() as { key: string; value: string }[]
+      const pendingClaim = new Map(pendingClaimRows.map(row => [row.key, row.value]))
+      const resumesPendingClaim =
+        pendingClaim.get('google_drive_auto_owner_claim_pending_workspace_id') === workspace.workspaceId &&
+        pendingClaim.get('google_drive_auto_owner_claim_pending_google_subject') === googleSubject &&
+        pendingClaim.get('google_drive_auto_owner_claim_pending_username') === actor.username
+      const mayInitializeOwner = workspace.created === true || resumesPendingClaim ||
         (savedWorkspace?.setting_value === workspace.workspaceId && savedReady?.setting_value === 'true')
       if (!mayInitializeOwner) {
         throw new Error('This existing Brotherhood workspace has no verified Google owner record. Reconnect from the original initialized computer to establish ownership before adding another computer. No cloud or local business data was changed.')
+      }
+      // Persist a narrow, non-secret recovery marker before the Drive write.
+      // If the app closes after creating the workspace but before publishing
+      // its owner record, only this same local administrator and Google subject
+      // may resume the interrupted first-owner claim.
+      if (workspace.created === true || resumesPendingClaim) {
+        const savePendingClaim = db.transaction(() => {
+          const save = db.prepare(`
+            INSERT INTO app_settings (setting_key, setting_value, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(setting_key) DO UPDATE SET
+              setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP
+          `)
+          save.run('google_drive_auto_owner_claim_pending_workspace_id', workspace.workspaceId)
+          save.run('google_drive_auto_owner_claim_pending_google_subject', googleSubject)
+          save.run('google_drive_auto_owner_claim_pending_username', actor.username)
+        })
+        savePendingClaim()
       }
       const ownerRecord = createGoogleDriveAccountOwnerRecord({
         workspaceId: workspace.workspaceId, googleSubject,
@@ -226,6 +254,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       })
       await publishGoogleDriveAccountOwner({ accessToken, record: ownerRecord })
     }
+    db.prepare(`
+      DELETE FROM app_settings
+      WHERE setting_key IN (
+        'google_drive_auto_owner_claim_pending_workspace_id',
+        'google_drive_auto_owner_claim_pending_google_subject',
+        'google_drive_auto_owner_claim_pending_username'
+      )
+    `).run()
 
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
