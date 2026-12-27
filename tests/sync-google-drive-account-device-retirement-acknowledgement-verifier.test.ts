@@ -35,7 +35,7 @@ function registration(deviceId: string, deviceName: string): GoogleDriveAccountD
     registeredAt: '2026-12-26T10:00:00.000Z'
   }
 }
-function signer(pair: ReturnType<typeof generateKeyPairSync>, context: Buffer) {
+function signer(pair: ReturnType<typeof generateKeyPairSync>, context: Buffer): (message: Uint8Array) => Promise<string> {
   return async (message: Uint8Array): Promise<string> =>
     cryptoSign(null, Buffer.concat([context, Buffer.from(message)]), pair.privateKey).toString('base64url')
 }
