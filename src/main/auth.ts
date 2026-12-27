@@ -632,6 +632,18 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
   registerSecureIpcHandler('auth:login', (_event, raw: unknown) => {
     const data = raw as Record<string, unknown>
     const username = normalizeUsername(data?.username)
+    const pendingRecovery = db.prepare(`
+      SELECT setting_value AS username FROM app_settings
+      WHERE setting_key = 'google_drive_auto_admin_recovery_temporary_username'
+    `).get() as { username: string } | undefined
+    const recoveryRequired = db.prepare(`
+      SELECT setting_value AS value FROM app_settings
+      WHERE setting_key = 'google_drive_auto_admin_recovery_required'
+    `).get() as { value: string } | undefined
+    if (recoveryRequired?.value === 'true' &&
+        (!pendingRecovery?.username || username !== pendingRecovery.username)) {
+      throw new Error('This computer is completing administrator recovery. Sign in with the temporary administrator account created during setup.')
+    }
     loginAttemptLimiter.assertAllowed(username)
     const password = validatePassword(data?.password)
     const user = db.prepare(`
