@@ -98,6 +98,66 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
   }
 })
 
+test('publishes a signed retirement acknowledgement only after the clean journal receive phase', async () => {
+  const db = fixture()
+  const order: string[] = []
+  const registration = {
+    protocolVersion: 1, workspaceId, deviceId: localId, registrationGeneration: 1,
+    deviceName: 'Test computer', supportedEntityTypes: ['business_day', 'transaction'],
+    registeredAt: '2026-12-26T10:00:00.000Z'
+  }
+  const binding = { bindingId: '33333333-3333-4333-8333-333333333333' }
+  const pendingRetirement = {
+    registration: { ...registration, deviceId: '44444444-4444-4444-8444-444444444444' },
+    credentialBinding: { bindingId: '55555555-5555-4555-8555-555555555555' },
+    finalization: { finalizationId: '66666666-6666-4666-8666-666666666666', finalSequence: 3 }
+  }
+  const registryDigest = 'a'.repeat(64)
+  try {
+    const result = await runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-device-key-directory',
+      dependencies: {
+        getAccessToken: async () => 'access-token',
+        publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
+        publishChange: async () => ({ status: 'idle' as const }),
+        reconcileDeviceRegistry: async () => ({
+          registrations: [registration],
+          credentialBindings: [{ registration, binding }] as never[],
+          registeredDeviceIds: new Set([localId]),
+          activeDeviceIds: new Set([localId, pendingRetirement.registration.deviceId]),
+          pendingRetirements: [pendingRetirement] as never[],
+          registryDigest
+        }),
+        receiveChanges: async () => {
+          order.push('receive')
+          return { discovered: 0, applied: 3, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+        },
+        buildAcknowledgementsV2: async () => [],
+        verifyAcknowledgementsV2: async () => [],
+        buildRetirementAcknowledgement: async input => {
+          assert.equal(input.finalization.finalSequence, 3)
+          order.push('build-retirement-ack')
+          return { acknowledgementId: '77777777-7777-4777-8777-777777777777' } as never
+        },
+        publishRetirementAcknowledgement: async () => { order.push('publish-retirement-ack'); return {} as never },
+        discoverCheckpoints: async () => [],
+        createCheckpoint: () => ({ registryDigest }) as never,
+        publishCheckpoint: async () => { order.push('publish-checkpoint'); return {} as never }
+      }
+    })
+    assert.equal(result.receivedCount, 3)
+    assert.deepEqual(order, [
+      'credential-binding', 'receive', 'build-retirement-ack',
+      'publish-retirement-ack', 'publish-checkpoint'
+    ])
+  } finally {
+    db.close()
+  }
+})
+
 test('network failure reports offline while preserving local-first retry behavior', async () => {
   const db = fixture()
   try {
