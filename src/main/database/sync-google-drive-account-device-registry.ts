@@ -290,9 +290,12 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     })
     retirementEventsByKey.set(key, { reference, event, finalization })
   }
-  if (finalizationReferencesByKey.size !== retirementEventsByKey.size) {
-    throw new Error('A retirement finalization is incomplete because its signed retirement event is missing.')
-  }
+  // A finalization without its retirement event is an in-progress retirement,
+  // not a completed membership change. Keep the device active and allow peers
+  // to receive its final journal records; otherwise an offline/lagging peer
+  // could never reach finalSequence and publish the acknowledgement required
+  // before the retirement event can be accepted. Every published retirement
+  // event still requires its exact finalization above.
 
   // A v2 retirement event is independently signed. Convert it to the v1
   // verifier's in-memory event shape only for its existing chronology checks;
