@@ -25,6 +25,7 @@ export function createGoogleDriveAccountSetupRecovery(input: {
   db: Database.Database
   safeStorage: SecureStorageAdapter
   storageDirectory: string
+  recoveryDirectory?: string
   intervalMs?: number
   now?: () => number
   random?: () => number
@@ -59,7 +60,8 @@ export function createGoogleDriveAccountSetupRecovery(input: {
         const result: ResumeGoogleDriveStartupSetupResult = await resumeSetup({
           db: input.db,
           safeStorage: input.safeStorage,
-          storageDirectory: input.storageDirectory
+          storageDirectory: input.storageDirectory,
+          ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {})
         })
         if (result.status === 'already-ready') {
           terminal = true
