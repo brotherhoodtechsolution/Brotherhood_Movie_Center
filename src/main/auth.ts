@@ -4,6 +4,7 @@ import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUserna
 import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
+import { assertGoogleAccountSubjectMatchesSaved } from './database/sync-google-drive-oauth'
 import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
