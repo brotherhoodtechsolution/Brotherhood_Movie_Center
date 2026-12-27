@@ -25,6 +25,7 @@ type FixtureOptions = {
   actorRole?: string
   localVersion?: number
   incomingVersion?: number
+  reason?: string
 }
 
 function fixture(options: FixtureOptions = {}): Database.Database {
@@ -102,10 +103,10 @@ function fixture(options: FixtureOptions = {}): Database.Database {
     INSERT INTO sync_conflict_records(
       id, origin_device_id, change_id, entity_type, entity_sync_id, operation,
       local_version, incoming_version, local_payload, incoming_payload, reason
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'The incoming version does not directly follow the local version.')
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     conflictId, remoteId, changeId, entityType, entityId,
-    options.operation ?? 'UPDATE', localVersion, incomingVersion, JSON.stringify(localPayload), JSON.stringify(incomingPayload)
+    options.operation ?? 'UPDATE', localVersion, incomingVersion, JSON.stringify(localPayload), JSON.stringify(incomingPayload), options.reason ?? 'The incoming version does not directly follow the local version.'
   )
   return db
 }
@@ -257,4 +258,28 @@ test('refuses a stale incoming version that cannot be repaired with one monotoni
     assert.equal((db.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status, 'pending')
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
   } finally { db.close() }
+})
+
+test('refuses non-version-gap conflicts and records protected by deletion tombstones', () => {
+  const reasonDb = fixture({ reason: 'Another transaction already uses this business-day order and category.' })
+  try {
+    assert.throws(
+      () => resolveGoogleDriveSyncConflictKeepLocal(reasonDb, { conflictId, actorUserId: 1, workspaceId }),
+      /Only straightforward version-gap conflicts/
+    )
+    assert.equal((reasonDb.prepare('SELECT resolution_status FROM sync_conflict_records WHERE id = ?').get(conflictId) as { resolution_status: string }).resolution_status, 'pending')
+  } finally { reasonDb.close() }
+
+  const tombstoneDb = fixture()
+  try {
+    tombstoneDb.prepare(`
+      INSERT INTO sync_tombstones(entity_type, entity_sync_id, origin_device_id, entity_version)
+      VALUES ('expense', ?, ?, 2)
+    `).run(entityId, remoteId)
+    assert.throws(
+      () => resolveGoogleDriveSyncConflictKeepLocal(tombstoneDb, { conflictId, actorUserId: 1, workspaceId }),
+      /deletion tombstone/
+    )
+    assert.equal((tombstoneDb.prepare('SELECT version FROM daily_expenses WHERE sync_id = ?').get(entityId) as { version: number }).version, 1)
+  } finally { tombstoneDb.close() }
 })
