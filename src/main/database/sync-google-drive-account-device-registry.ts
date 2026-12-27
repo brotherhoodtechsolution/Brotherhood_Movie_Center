@@ -101,6 +101,12 @@ function sameRegistration(
  * journal publication, receipt, acknowledgement, or checkpoint work begins.
  * Incomplete or contradictory history fails closed.
  */
+export interface PendingGoogleDriveAccountDeviceRetirement {
+  registration: GoogleDriveAccountDeviceRegistration
+  credentialBinding: GoogleDriveAccountDeviceCredentialBinding
+  finalization: GoogleDriveAccountDeviceRetirementFinalization
+}
+
 export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   db: Database.Database
   accessToken: string
@@ -111,7 +117,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   requireLocalDevice?: boolean
   /** Bootstrap uses a read-only registry view before importing cloud state. */
   persist?: boolean
-}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings?: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; registryDigest: string }> {
+}): Promise<{ registrations: GoogleDriveAccountDeviceRegistration[]; credentialBindings?: Array<{ registration: GoogleDriveAccountDeviceRegistration; binding: GoogleDriveAccountDeviceCredentialBinding }>; registeredDeviceIds: ReadonlySet<string>; activeDeviceIds: ReadonlySet<string>; pendingRetirements: PendingGoogleDriveAccountDeviceRetirement[]; registryDigest: string }> {
   if (!UUID.test(input.workspaceId)) throw new Error('Automatic sync workspace identity is invalid.')
   const fetcher = input.fetcher ?? fetch
   const list = input.dependencies?.list ?? listGoogleDriveAccountDeviceRegistrations
@@ -296,6 +302,28 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   // could never reach finalSequence and publish the acknowledgement required
   // before the retirement event can be accepted. Every published retirement
   // event still requires its exact finalization above.
+
+  // Pending signed finalizations are returned to the sync coordinator. It can
+  // publish this computer's acknowledgement only after journal receive has
+  // durably reached finalSequence. Do not create an acknowledgement here:
+  // registry reconciliation runs before the receiver in every sync cycle.
+  const pendingRetirements: PendingGoogleDriveAccountDeviceRetirement[] = []
+  for (const [key, reference] of finalizationReferencesByKey) {
+    if (retirementEventsByKey.has(key)) continue
+    const registration = registrationsByKey.get(key)
+    const credentialBinding = verifiedCredentialBindings.find(item =>
+      item.registration.deviceId === reference.deviceId &&
+      item.registration.registrationGeneration === reference.registrationGeneration
+    )?.binding
+    if (!registration || !credentialBinding) {
+      throw new Error('A pending retirement finalization is missing its verified registration or signing credential.')
+    }
+    const finalization = await downloadRetirementFinalization({
+      accessToken: input.accessToken, reference, registration,
+      credentialBinding, fetcher
+    })
+    pendingRetirements.push({ registration, credentialBinding, finalization })
+  }
 
   // A v2 retirement event is independently signed. Convert it to the v1
   // verifier's in-memory event shape only for its existing chronology checks;
@@ -586,6 +614,8 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
     registrations,
     credentialBindings: verifiedCredentialBindings,
     registeredDeviceIds: new Set(verified.devices.map(device => device.registration.deviceId)),
+    activeDeviceIds: new Set(verified.activeDeviceIds),
+    pendingRetirements,
     registryDigest: completeRegistryDigest
   }
 }
