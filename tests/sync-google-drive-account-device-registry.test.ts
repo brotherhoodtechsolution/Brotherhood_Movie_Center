@@ -190,6 +190,39 @@ test('reconciles registrations only after verifying and persisting their immutab
   } finally { db.close() }
 })
 
+test('keeps a pending retirement finalization non-blocking so peers can receive final journal changes', async () => {
+  const db = fixture()
+  const deps = dependencies([local, remote])
+  const pendingFinalization: GoogleDriveAccountDeviceRetirementFinalizationReference = {
+    fileId: 'drive_retirement_finalization_0001',
+    workspaceId,
+    deviceId: remoteId,
+    registrationGeneration: 1,
+    finalizationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    digest: 'd'.repeat(64)
+  }
+  let finalizationDownloads = 0
+  deps.listRetirementFinalizations = async () => [pendingFinalization]
+  deps.downloadRetirementFinalization = async () => {
+    finalizationDownloads += 1
+    throw new Error('A finalization without a retirement event is not yet authoritative.')
+  }
+  try {
+    const result = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId, dependencies: deps
+    })
+    assert.deepEqual([...result.registeredDeviceIds].sort(), [localId, remoteId].sort())
+    assert.equal(finalizationDownloads, 0)
+    const remoteRow = db.prepare(
+      'SELECT status FROM sync_cloud_account_device_registrations WHERE workspace_id = ? AND device_id = ?'
+    ).get(workspaceId, remoteId) as { status: string }
+    assert.equal(remoteRow.status, 'active')
+    assert.equal((db.prepare(
+      'SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?'
+    ).get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 0)
+  } finally { db.close() }
+})
+
 test('backfills a legacy registration event and persists the verified immutable history', async () => {
   const db = fixture()
   const deps = dependencies([local])
