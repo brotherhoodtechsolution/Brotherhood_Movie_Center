@@ -23,6 +23,8 @@ export interface GoogleDriveCloudReceiveResult {
   waitingForSequence: number
   skippedOwnChanges: number
   pendingCount?: number
+  /** True when a bounded Drive scan has more pages, even if no journal rows were staged yet. */
+  feedScanPending?: boolean
 }
 
 function localDeviceId(db: Database.Database): string {
@@ -216,7 +218,7 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
       if (page === MAX_PAGES - 1) {
         const staged = input.db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
           .get(input.workspaceId) as { count: number }
-        return { discovered: staged.count, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: staged.count }
+        return { discovered: staged.count, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: staged.count, feedScanPending: true }
       }
     }
   }
