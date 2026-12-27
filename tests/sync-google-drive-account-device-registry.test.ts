@@ -205,14 +205,29 @@ test('keeps a pending retirement finalization non-blocking so peers can receive 
   deps.listRetirementFinalizations = async () => [pendingFinalization]
   deps.downloadRetirementFinalization = async () => {
     finalizationDownloads += 1
-    throw new Error('A finalization without a retirement event is not yet authoritative.')
+    return {
+      protocolVersion: 1,
+      finalizationId: pendingFinalization.finalizationId,
+      workspaceId,
+      deviceId: remoteId,
+      registrationGeneration: 1,
+      registrationDigest: 'a'.repeat(64),
+      credentialBindingId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      priorCheckpointSequence: 0,
+      finalSequence: 0,
+      journalDigest: 'b'.repeat(64),
+      finalizedAt: '2026-12-27T10:00:00.000Z',
+      signatureBase64Url: 'A'.repeat(86)
+    } as never
   }
   try {
     const result = await reconcileGoogleDriveAccountDeviceRegistry({
       db, accessToken: 'access-token', workspaceId, dependencies: deps
     })
     assert.deepEqual([...result.registeredDeviceIds].sort(), [localId, remoteId].sort())
-    assert.equal(finalizationDownloads, 0)
+    assert.equal(finalizationDownloads, 1)
+    assert.equal(result.pendingRetirements?.length, 1)
+    assert.equal(result.pendingRetirements?.[0]?.finalization.finalSequence, 0)
     const remoteRow = db.prepare(
       'SELECT status FROM sync_cloud_account_device_registrations WHERE workspace_id = ? AND device_id = ?'
     ).get(workspaceId, remoteId) as { status: string }
