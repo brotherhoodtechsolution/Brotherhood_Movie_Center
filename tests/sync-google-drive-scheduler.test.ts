@@ -233,3 +233,77 @@ test('automatic account scheduler retries queued work after an offline request r
     db.close()
   }
 })
+
+
+test('automatic scheduler backs off after temporary Drive failures and retries when the delay expires', async () => {
+  const db = createSettingsDatabase()
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)')
+  setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+  setting.run('google_drive_auto_sync_ready', 'true')
+  let clock = 1_000
+  let attempts = 0
+  const errors: unknown[] = []
+  try {
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      intervalMs: 15_000,
+      now: () => clock,
+      onError: error => errors.push(error),
+      getAutomaticAccessToken: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('Google Drive is temporarily unavailable (HTTP 429). Retry later.')
+        return 'recovered_google_access_token'
+      }
+    })
+
+    await scheduler.runScheduled()
+    assert.equal(attempts, 1)
+    assert.equal(errors.length, 1)
+
+    clock += 29_999
+    await scheduler.runScheduled()
+    assert.equal(attempts, 1, 'scheduled polling must respect the 30-second first retry delay')
+
+    clock += 1
+    await scheduler.runScheduled()
+    assert.equal(attempts, 2)
+    assert.equal(errors.length, 1)
+    const state = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_state'").get() as { setting_value: string }
+    assert.equal(state.setting_value, 'idle')
+  } finally {
+    db.close()
+  }
+})
+
+test('manual sync bypasses automatic retry backoff', async () => {
+  const db = createSettingsDatabase()
+  const setting = db.prepare('INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)') 
+  setting.run('sync_device_id', '11111111-1111-4111-8111-111111111111')
+  setting.run('google_drive_auto_refresh_token_encrypted', 'encrypted-account-token')
+  setting.run('google_drive_auto_workspace_id', '22222222-2222-4222-8222-222222222222')
+  setting.run('google_drive_auto_sync_ready', 'true')
+  let attempts = 0
+  try {
+    const scheduler = createGoogleDriveSyncScheduler({
+      db,
+      safeStorage: {} as Parameters<typeof createGoogleDriveSyncScheduler>[0]['safeStorage'],
+      now: () => 5_000,
+      getAutomaticAccessToken: async () => {
+        attempts += 1
+        if (attempts === 1) throw new TypeError('fetch failed')
+        return 'recovered_google_access_token'
+      }
+    })
+    await scheduler.runScheduled()
+    assert.equal(attempts, 1)
+    await scheduler.runScheduled()
+    assert.equal(attempts, 1)
+    await scheduler.runNow()
+    assert.equal(attempts, 2)
+  } finally {
+    db.close()
+  }
+})
