@@ -70,7 +70,7 @@ function decodePublicKey(encoded: string): { key: KeyObject; der: Buffer; finger
     der.fill(0)
     throw new Error('Device credential public key must use Ed25519.')
   }
-  return { key, der, fingerprint: digest(der) }
+  return { key, der, fingerprint: createHash('sha256').update(der).digest('hex') }
 }
 
 function stableEventId(input: {
