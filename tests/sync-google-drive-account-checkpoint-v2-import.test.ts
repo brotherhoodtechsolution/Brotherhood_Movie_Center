@@ -82,8 +82,13 @@ test('imports a v2 checkpoint and all origin baselines atomically', () => {
         { deviceId: remoteId, registrationGeneration: 1 }
       ],
       driveFileId: 'drive_checkpoint_file_0000000000',
-      fileSha256: 'a'.repeat(64)
+      fileSha256: 'a'.repeat(64),
+      onImported: () => receiver.prepare(`
+        INSERT INTO app_settings(setting_key, setting_value, updated_at)
+        VALUES ('google_drive_auto_admin_recovery_required', 'true', CURRENT_TIMESTAMP)
+      `).run()
     })
+    assert.equal((receiver.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'").get() as { setting_value: string }).setting_value, 'true')
     assert.equal(imported.checkpointId, checkpoint.checkpointId)
     assert.equal(imported.importedOriginCount, 2)
     assert.equal((receiver.prepare('SELECT business_name FROM business_profile WHERE id = 1').get() as { business_name: string }).business_name, 'Brotherhood Cinema')
@@ -334,6 +339,42 @@ test('refuses checkpoint import when interrupted cloud feed staging already exis
     }), /no business history/)
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
     assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging').get() as { count: number }).count, 1)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
+test('rolls back the imported checkpoint when the atomic recovery marker cannot be written', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db: source, workspaceId, createdAt: '2026-12-26T12:00:00.000Z'
+    })
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64),
+      onImported: () => {
+        receiver.prepare(`
+          INSERT INTO app_settings(setting_key, setting_value, updated_at)
+          VALUES ('google_drive_auto_admin_recovery_required', 'true', CURRENT_TIMESTAMP)
+        `).run()
+        throw new Error('Simulated recovery marker failure')
+      }
+    }), /Simulated recovery marker failure/)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_imports').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare("SELECT COUNT(*) AS count FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'").get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT active FROM sync_apply_context WHERE id = 1').get() as { active: number }).active, 0)
   } finally {
     source.close()
     receiver.close()
