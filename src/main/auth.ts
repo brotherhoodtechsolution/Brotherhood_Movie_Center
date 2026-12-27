@@ -92,7 +92,7 @@ export function getCurrentSession(): AuthSession | null {
   return currentSession
 }
 
-export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter; storageDirectory: string }): void {
+export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapter; storageDirectory: string; recoveryDirectory?: string }): void {
   const db = getDatabase()
 
   registerSecureIpcHandler('sync-google-drive:status', () => {
@@ -252,6 +252,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         db,
         safeStorage: options.safeStorage,
         storageDirectory: options.storageDirectory,
+        ...(options.recoveryDirectory ? { recoveryDirectory: options.recoveryDirectory } : {}),
         workspaceId: workspace.workspaceId
       })
     })
@@ -274,6 +275,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         db,
         safeStorage: options.safeStorage,
         storageDirectory: options.storageDirectory,
+        ...(options.recoveryDirectory ? { recoveryDirectory: options.recoveryDirectory } : {}),
         workspaceId: workspace.workspaceId
       })
     } catch {
@@ -325,6 +327,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       db,
       safeStorage: options.safeStorage,
       storageDirectory: options.storageDirectory,
+      ...(options.recoveryDirectory ? { recoveryDirectory: options.recoveryDirectory } : {}),
       workspaceId
     })
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'cloud-sync-cycle', 'sync', ?)")
