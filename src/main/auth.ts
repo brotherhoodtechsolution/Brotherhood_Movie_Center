@@ -1,6 +1,6 @@
 import { registerSecureIpcHandler } from './ipc-security'
 import { app, BrowserWindow, shell } from 'electron'
-import { assertCanUpdateUser, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
+import { assertCanUpdateUser, assertRecoveryLoginAllowed, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
 import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
@@ -640,10 +640,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       SELECT setting_value AS value FROM app_settings
       WHERE setting_key = 'google_drive_auto_admin_recovery_required'
     `).get() as { value: string } | undefined
-    if (recoveryRequired?.value === 'true' &&
-        (!pendingRecovery?.username || username !== pendingRecovery.username)) {
-      throw new Error('This computer is completing administrator recovery. Sign in with the temporary administrator account created during setup.')
-    }
+    assertRecoveryLoginAllowed(username, recoveryRequired?.value === 'true', pendingRecovery?.username)
     loginAttemptLimiter.assertAllowed(username)
     const password = validatePassword(data?.password)
     const user = db.prepare(`
