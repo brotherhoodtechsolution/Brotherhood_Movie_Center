@@ -5,7 +5,7 @@ import { getDatabase } from './database/connection'
 import type { SecureStorageAdapter } from './database/sync-device-key-storage'
 import { authorizeGoogleDriveAccount } from './database/sync-google-drive-oauth-session'
 import { assertGoogleAccountSubjectMatchesSaved } from './database/sync-google-drive-oauth'
-import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
+import { assertGoogleDriveAutomaticWorkspaceMatchesSaved, discoverOrCreateGoogleDriveAutomaticWorkspace, type GoogleDriveAutomaticWorkspace } from './database/sync-google-drive-automatic-workspace'
 import { initializeGoogleDriveAccountWorkspace } from './database/sync-google-drive-account-workspace-bootstrap'
 import { completeGoogleDriveAccountSetup } from './database/sync-google-drive-account-setup'
 import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-account-device-registration-service'
@@ -152,7 +152,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_ready'"
     ).get() as { setting_value: string } | undefined
 
-    let workspace
+    let workspace: GoogleDriveAutomaticWorkspace
     let googleSubject: string
     let encryptedRefreshToken: Buffer | null = null
     if (savedRefreshToken?.setting_value && savedWorkspace?.setting_value &&
