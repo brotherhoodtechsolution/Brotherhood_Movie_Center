@@ -226,8 +226,23 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     throw new Error('Google Drive feed staging window is incomplete. The saved cloud cursor was not advanced.')
   }
   const finalPageToken = window.final_page_token
-  const references = input.db.prepare('SELECT file_id AS fileId, change_id AS changeId, origin_device_id AS originDeviceId, device_sequence AS deviceSequence, content_digest AS digest FROM sync_cloud_receive_feed_staging WHERE workspace_id = ? ORDER BY origin_device_id, device_sequence LIMIT ?')
-    .all(input.workspaceId, MAX_RECORDS) as GoogleDriveCloudChangeReference[]
+  // Rotate the starting origin between bounded batches. Without this cursor, a
+  // blocked origin with more than MAX_RECORDS staged entries can permanently
+  // starve every later origin because the same first rows are selected each poll.
+  const fairOriginSettingKey = 'google_drive_auto_receive_fair_origin_' + input.workspaceId
+  const fairOrigin = input.db.prepare(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?'
+  ).get(fairOriginSettingKey) as { setting_value: string } | undefined
+  const references = input.db.prepare(`
+    SELECT file_id AS fileId, change_id AS changeId, origin_device_id AS originDeviceId,
+      device_sequence AS deviceSequence, content_digest AS digest
+    FROM sync_cloud_receive_feed_staging
+    WHERE workspace_id = ?
+    ORDER BY
+      CASE WHEN origin_device_id > ? THEN 0 ELSE 1 END,
+      origin_device_id, device_sequence
+    LIMIT ?
+  `).all(input.workspaceId, fairOrigin?.setting_value ?? '', MAX_RECORDS) as GoogleDriveCloudChangeReference[]
   const result: GoogleDriveCloudReceiveResult = {
     discovered: references.length, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0, pendingCount: 0
   }
@@ -299,9 +314,17 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
     }
     const remaining = input.db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_receive_feed_staging WHERE workspace_id = ?')
       .get(input.workspaceId) as { count: number }
+    const lastSelectedOrigin = references.at(-1)?.originDeviceId
+    if (remaining.count > 0 && lastSelectedOrigin) {
+      input.db.prepare(`
+        INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)
+        ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+      `).run(fairOriginSettingKey, lastSelectedOrigin)
+    }
     if (remaining.count === 0 && result.conflicts === 0 && result.waitingForSequence === 0) {
       input.db.prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value')
         .run(feedSettingKey, finalPageToken)
+      input.db.prepare('DELETE FROM app_settings WHERE setting_key = ?').run(fairOriginSettingKey)
       input.db.prepare('DELETE FROM sync_cloud_receive_feed_windows WHERE workspace_id = ?').run(input.workspaceId)
     }
     return remaining.count
