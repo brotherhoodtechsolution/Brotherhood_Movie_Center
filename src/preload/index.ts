@@ -16,7 +16,7 @@ const api = {
   logout: () => ipcRenderer.invoke('auth:logout'),
   changePassword: (data: { currentPassword: string; newPassword: string }) => ipcRenderer.invoke('auth:change-password', data),
   getGoogleDriveSyncStatus: () => ipcRenderer.invoke('sync-google-drive:status'),
-  connectGoogleDriveAutomaticSync: () => ipcRenderer.invoke('sync-google-drive:connect-account'),
+  connectGoogleDriveAutomaticSync: (forceReauthorization = false) => ipcRenderer.invoke('sync-google-drive:connect-account', forceReauthorization),
   disconnectGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:disconnect'),
   runGoogleDriveSync: () => ipcRenderer.invoke('sync-google-drive:run'),
   resolveGoogleDriveConflictKeepLocal: (conflictId: string) => ipcRenderer.invoke('sync-google-drive:resolve-conflict-keep-local', { conflictId }),
