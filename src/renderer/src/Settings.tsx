@@ -513,6 +513,22 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     }
   }
 
+  const handleResolveGoogleDriveConflictKeepLocal = async (conflictId: string): Promise<void> => {
+    setGoogleDriveBusy(true)
+    setGoogleDriveError('')
+    setGoogleDriveMessage('')
+    try {
+      const result = await window.api.resolveGoogleDriveConflictKeepLocal(conflictId)
+      const status = await window.api.getGoogleDriveSyncStatus()
+      setGoogleDriveSyncStatus(status)
+      setGoogleDriveMessage(`Conflict resolved safely. Kept this computer's values and queued corrective change version ${result.resultingEntityVersion} for automatic synchronization.`)
+    } catch (error) {
+      setGoogleDriveError(error instanceof Error ? error.message : 'Could not safely resolve this synchronization conflict.')
+    } finally {
+      setGoogleDriveBusy(false)
+    }
+  }
+
   const handleRunGoogleDriveSync = async (): Promise<void> => {
     setGoogleDriveBusy(true)
     setGoogleDriveError('')
@@ -1187,7 +1203,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       {googleDriveSyncStatus.pendingConflicts.length > 0 && (
         <div className="sync-conflict-review" role="alert">
           <h4>Changes need review</h4>
-          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Review these items before relying on both computers being fully synchronized.</p>
+          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Simple expense updates and unpaid transaction updates can publish a corrective version while keeping local values. Paid transactions, deletions, and structural conflicts still require manual reconciliation.</p>
           {googleDriveSyncStatus.pendingConflicts.map((conflict) => (
             <div className="documents-setting-info" key={conflict.id}>
               <span>
@@ -1196,6 +1212,18 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                 Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}
               </span>
               <strong>{conflict.reason}</strong>
+              {(conflict.entityType === 'transaction' || conflict.entityType === 'expense') &&
+                conflict.operation === 'UPDATE' && conflict.localVersion !== null && (
+                <button
+                  className="sync-action-button sync-action-secondary"
+                  type="button"
+                  onClick={() => void handleResolveGoogleDriveConflictKeepLocal(conflict.id)}
+                  disabled={googleDriveBusy || googleDriveLoading}
+                  title="Keep the unchanged local values and publish a higher-version correction. Paid transactions are not eligible."
+                >
+                  Keep local and sync correction
+                </button>
+              )}
             </div>
           ))}
           {googleDriveSyncStatus.pendingConflictCount > googleDriveSyncStatus.pendingConflicts.length && (
