@@ -52,6 +52,8 @@ function fixture(options: FixtureOptions = {}): Database.Database {
     VALUES (?, ?, 1, 1, 'conflict')
   `).run(changeId, remoteId)
 
+  // Seed the fixture without invoking the normal local-change journal triggers.
+  db.prepare('UPDATE sync_apply_context SET active = 1 WHERE id = 1').run()
   db.prepare(`
     INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, sync_id, version)
     VALUES (2018, 1, 1, ?, 1)
@@ -97,6 +99,7 @@ function fixture(options: FixtureOptions = {}): Database.Database {
     }
     incomingPayload = { ...localPayload, version: 3 }
   }
+  db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
 
   db.prepare('DELETE FROM sync_queue').run()
   db.prepare(`
