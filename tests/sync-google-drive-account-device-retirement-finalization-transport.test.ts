@@ -28,6 +28,7 @@ const registration: GoogleDriveAccountDeviceRegistration = {
   registeredAt: '2026-12-26T10:00:00.000Z'
 }
 const DEVICE_SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
+const FINALIZATION_CONTEXT = Buffer.from('BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:', 'utf8')
 
 function canonical(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
@@ -50,15 +51,17 @@ async function fixture(): Promise<{
 }> {
   const pair = generateKeyPairSync('ed25519')
   const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-  const signMessage = async (message: Uint8Array): Promise<string> =>
+  const signBindingMessage = async (message: Uint8Array): Promise<string> =>
     cryptoSign(null, Buffer.concat([DEVICE_SIGNATURE_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
+  const signFinalizationMessage = async (message: Uint8Array): Promise<string> =>
+    cryptoSign(null, Buffer.concat([FINALIZATION_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
-    registration, publicKeyDerBase64, createdAt: registration.registeredAt, signMessage
+    registration, publicKeyDerBase64, createdAt: registration.registeredAt, signMessage: signBindingMessage
   })
   const finalization = await createGoogleDriveAccountDeviceRetirementFinalization({
     registration, credentialBinding: binding, priorCheckpointSequence: 0,
     finalSequence: 4, journalDigest: 'a'.repeat(64),
-    finalizedAt: '2026-12-27T10:00:00.000Z', signMessage
+    finalizedAt: '2026-12-27T10:00:00.000Z', signMessage: signFinalizationMessage
   })
   return { binding, finalization }
 }
