@@ -30,6 +30,7 @@ export async function registerGoogleDriveAccountDevice(input: {
   safeStorage: SecureStorageAdapter
   workspaceId: string
   storageDirectory: string
+  recoveryDirectory?: string
   platform?: NodeJS.Platform
   fetcher?: typeof fetch
   dependencies?: RegistrationDependencies
@@ -60,6 +61,7 @@ export async function registerGoogleDriveAccountDevice(input: {
     db: input.db,
     safeStorage: input.safeStorage,
     storageDirectory: input.storageDirectory,
+    ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
     accessToken,
     registration,
     ...(input.platform ? { platform: input.platform } : {}),
