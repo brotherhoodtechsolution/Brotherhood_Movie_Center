@@ -1,16 +1,16 @@
 # ADR: Safe device retirement and final journal acknowledgement
 
-- Status: proposed protocol; implementation intentionally deferred
+- Status: partially implemented; in-app retirement initiation remains deferred
 - Date: 2026-12-26
 - Scope: Google Drive account-wide automatic synchronization
 
 ## Context
 
-The account registry is append-only and records `device_registered` and `device_retired` events. The current retirement event authenticates the registration identity and retirement timestamp, but it does not prove that the retiring computer published its final journal sequence, that every active computer received that sequence, or that a checkpoint includes it.
+The account registry is append-only and records immutable registration, finalization, acknowledgement, and retirement evidence. The v2 implementation verifies the retiring device's signed finalization and event, checks acknowledgements from the active peer set, persists a retirement-coverage proof, and requires the retired origin's exact final sequence before checkpoint capture.
 
-A retirement event by itself is therefore not sufficient to remove an origin from a checkpoint vector. Removing it could cause a later restore to omit financial changes that were still queued locally or published but not received elsewhere.
+The coordinator can publish a v2 retirement event when a valid finalization already exists and every active peer has acknowledged it. It rechecks registry membership immediately before publication and avoids capturing a checkpoint against the stale pre-retirement registry.
 
-The current implementation deliberately pauses account synchronization when any retired device is present. This is a safety boundary, not a permanent product design.
+However, the application does not yet expose a complete retirement initiation workflow. In particular, no user-facing operation atomically freezes business writes, drains the retiring computer's outbox, derives the final sequence and journal digest, creates the signed finalization, and publishes it. Until that workflow is implemented and tested, ordinary users must not attempt to retire devices. Incomplete or legacy retirement history remains fail-closed.
 
 ## Decision
 
