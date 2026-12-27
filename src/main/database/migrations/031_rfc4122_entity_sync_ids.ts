@@ -76,7 +76,14 @@ export const rfc4122EntitySyncIdsMigration: Migration = {
         'businessDaySyncId', (SELECT sync_id FROM business_days WHERE id = NEW.business_day_id),
         'entryOrder', NEW.entry_order, 'category', NEW.category, 'unit', NEW.unit,
         'price', NEW.price, 'customerName', NEW.customer_name,
-        'amountPaid', NEW.amount_paid, 'openingPaidBalance', NEW.opening_paid_balance,
+        'amountPaid', CASE
+          WHEN NEW.customer_name = '' AND NEW.amount_paid = 0 THEN NEW.price
+          ELSE NEW.amount_paid
+        END,
+        'openingPaidBalance', CASE
+          WHEN NEW.customer_name = '' AND NEW.amount_paid = 0 THEN NEW.price
+          ELSE NEW.opening_paid_balance
+        END,
         'version', NEW.version)`
     )
     installInsertTrigger(
