@@ -52,6 +52,63 @@ test('captures independent per-origin baselines in one checkpoint', () => {
   } finally { db.close() }
 })
 
+
+test('includes a retired origin only after its final sequence and acknowledgement proof are applied', () => {
+  const db = fixture()
+  try {
+    db.prepare("UPDATE sync_cloud_account_device_registrations SET status = 'retired' WHERE workspace_id = ? AND device_id = ?")
+      .run(workspaceId, remoteId)
+    db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = 5 WHERE workspace_id = ? AND origin_device_id = ?')
+      .run(workspaceId, remoteId)
+    db.prepare("UPDATE sync_state SET last_server_sequence = 5, sync_status = 'idle' WHERE device_id = ?")
+      .run(remoteId)
+    db.prepare(`
+      INSERT INTO sync_cloud_account_device_retirement_coverage (
+        workspace_id, device_id, registration_generation, finalization_id,
+        finalization_digest, prior_checkpoint_sequence, final_sequence,
+        retirement_event_id, retirement_event_digest, acknowledgement_count,
+        acknowledgement_coverage_digest, retired_at, verified_at
+      ) VALUES (?, ?, 1, ?, ?, 4, 5, ?, ?, 1, ?, ?, ?)
+    `).run(
+      workspaceId, remoteId,
+      'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'a'.repeat(64),
+      'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'b'.repeat(64), 'c'.repeat(64),
+      '2026-12-27T10:00:00.000Z', '2026-12-27T10:01:00.000Z'
+    )
+    const checkpoint = createAccountCloudCheckpointV2({ db, workspaceId })
+    assert.equal(
+      checkpoint.originBaselines.find(item => item.originDeviceId === remoteId)?.highestContiguousSequence,
+      5
+    )
+    assertValidAccountCloudCheckpointV2(checkpoint)
+  } finally { db.close() }
+})
+
+test('blocks retired-origin checkpoint coverage when the final sequence has not been applied', () => {
+  const db = fixture()
+  try {
+    db.prepare("UPDATE sync_cloud_account_device_registrations SET status = 'retired' WHERE workspace_id = ? AND device_id = ?")
+      .run(workspaceId, remoteId)
+    db.prepare(`
+      INSERT INTO sync_cloud_account_device_retirement_coverage (
+        workspace_id, device_id, registration_generation, finalization_id,
+        finalization_digest, prior_checkpoint_sequence, final_sequence,
+        retirement_event_id, retirement_event_digest, acknowledgement_count,
+        acknowledgement_coverage_digest, retired_at, verified_at
+      ) VALUES (?, ?, 1, ?, ?, 4, 5, ?, ?, 1, ?, ?, ?)
+    `).run(
+      workspaceId, remoteId,
+      'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'a'.repeat(64),
+      'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'b'.repeat(64), 'c'.repeat(64),
+      '2026-12-27T10:00:00.000Z', '2026-12-27T10:01:00.000Z'
+    )
+    assert.throws(
+      () => createAccountCloudCheckpointV2({ db, workspaceId }),
+      /applied the retired origin final sequence/
+    )
+  } finally { db.close() }
+})
+
 test('blocks checkpoint capture when any local journal sequence is not published', () => {
   const db = fixture()
   try {
