@@ -119,6 +119,39 @@ test('device signing key recovery refuses a backup whose public key differs from
   }
 })
 
+test('recovery backup follows safe-storage ciphertext rotation for the same signing identity', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-rotation-'))
+  const primaryDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  const db = createDatabase()
+
+  try {
+    const safeStorage = createTestSafeStorage()
+    await ensureLocalDeviceSigningKey(db, safeStorage, primaryDirectory, 'win32', recoveryDirectory)
+    const backupPath = join(recoveryDirectory, DEVICE_ID, 'device-signing-key.json')
+    const before = JSON.parse(readFileSync(backupPath, 'utf8')) as {
+      encryptedPrivateKeyBase64: string
+    }
+    const rotatingStorage: SecureStorageAdapter = {
+      ...safeStorage,
+      decryptStringAsync: async value => {
+        const decrypted = await safeStorage.decryptStringAsync(value)
+        return { ...decrypted, shouldReEncrypt: true }
+      }
+    }
+
+    await ensureLocalDeviceSigningKey(db, rotatingStorage, primaryDirectory, 'win32', recoveryDirectory)
+    const after = JSON.parse(readFileSync(backupPath, 'utf8')) as {
+      encryptedPrivateKeyBase64: string
+    }
+    assert.notEqual(after.encryptedPrivateKeyBase64, before.encryptedPrivateKeyBase64)
+    await ensureLocalDeviceSigningKey(db, safeStorage, primaryDirectory, 'win32', recoveryDirectory)
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('missing primary and recovery keys never generate a replacement for a registered device', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bmc-device-key-missing-'))
   const primaryDirectory = join(root, 'user-data', 'secure-sync')
