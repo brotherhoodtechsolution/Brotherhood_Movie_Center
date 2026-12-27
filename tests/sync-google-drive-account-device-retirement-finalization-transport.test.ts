@@ -63,7 +63,7 @@ async function fixture(): Promise<{
   return { binding, finalization }
 }
 
-function metadata(finalization: GoogleDriveAccountDeviceRetirementFinalization) {
+function metadata(finalization: GoogleDriveAccountDeviceRetirementFinalization): Record<string, unknown> {
   const digest = hash(finalization)
   return {
     id: fileId,
@@ -82,7 +82,7 @@ function metadata(finalization: GoogleDriveAccountDeviceRetirementFinalization) 
   }
 }
 
-function createFetcher(finalization: GoogleDriveAccountDeviceRetirementFinalization, existing: boolean) {
+function createFetcher(finalization: GoogleDriveAccountDeviceRetirementFinalization, existing: boolean): { fetcher: typeof fetch; calls: string[] } {
   const file = metadata(finalization)
   const calls: string[] = []
   let published = existing
