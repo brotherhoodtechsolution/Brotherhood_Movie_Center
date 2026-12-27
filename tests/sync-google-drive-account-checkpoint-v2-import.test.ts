@@ -191,6 +191,45 @@ test('refuses checkpoint import when stale local account registry history alread
 })
 
 
+test('refuses account checkpoint import when legacy peer device history remains on an otherwise empty receiver', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({
+      db: source, workspaceId, createdAt: '2026-12-26T12:00:00.000Z'
+    })
+    const localId = (receiver.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string }).setting_value
+    const legacyPeerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    receiver.prepare(
+      "INSERT INTO devices(id, device_name, status) VALUES (?, 'Old paired computer', 'revoked')"
+    ).run(legacyPeerId)
+
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_peer_delivery_state').get() as { count: number }).count, 1)
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver,
+      checkpoint,
+      workspaceId,
+      registryDigest: checkpoint.registryDigest,
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000',
+      fileSha256: 'a'.repeat(64)
+    }), /previous device-pairing or synchronization history/)
+    assert.equal((receiver.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get('sync_device_id') as { setting_value: string }).setting_value, localId)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_imports').get() as { count: number }).count, 0)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM devices WHERE id = ?').get(legacyPeerId) as { count: number }).count, 1)
+  } finally {
+    source.close()
+    receiver.close()
+  }
+})
+
 test('refuses checkpoint import when interrupted cloud feed staging already exists', () => {
   const source = sourceDatabase()
   const receiver = database()
