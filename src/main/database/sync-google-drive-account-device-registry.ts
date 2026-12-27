@@ -86,8 +86,7 @@ function sameRegistration(
     registered_at: string
     status: string
   },
-  incoming: GoogleDriveAccountDeviceRegistration
-): boolean {
+  incoming: GoogleDriveAccountDeviceRegistration,
   expectedStatus: 'active' | 'retired'
 ): boolean {
   return stored.device_name === incoming.deviceName &&
@@ -445,6 +444,56 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   })
   if (input.persist !== false) persistEvents()
 
+  const persistRetirementCoverage = input.db.transaction(() => {
+    const insert = input.db.prepare(`
+      INSERT OR IGNORE INTO sync_cloud_account_device_retirement_coverage (
+        workspace_id, device_id, registration_generation, finalization_id,
+        finalization_digest, prior_checkpoint_sequence, final_sequence,
+        retirement_event_id, retirement_event_digest, acknowledgement_count,
+        acknowledgement_coverage_digest, retired_at, verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const read = input.db.prepare(`
+      SELECT finalization_id, finalization_digest, prior_checkpoint_sequence,
+        final_sequence, retirement_event_id, retirement_event_digest,
+        acknowledgement_count, acknowledgement_coverage_digest, retired_at
+      FROM sync_cloud_account_device_retirement_coverage
+      WHERE workspace_id = ? AND device_id = ? AND registration_generation = ?
+    `)
+    for (const item of retirementEventDigests) {
+      const finalizationDigest = digest(item.finalization)
+      insert.run(input.workspaceId, item.registration.deviceId,
+        item.registration.registrationGeneration, item.finalization.finalizationId,
+        finalizationDigest, item.finalization.priorCheckpointSequence,
+        item.finalization.finalSequence, item.event.eventId,
+        item.reference.digest, item.acknowledgementCount,
+        item.acknowledgementCoverageDigest, item.event.occurredAt, now)
+      const stored = read.get(input.workspaceId, item.registration.deviceId,
+        item.registration.registrationGeneration) as {
+          finalization_id: string
+          finalization_digest: string
+          prior_checkpoint_sequence: number
+          final_sequence: number
+          retirement_event_id: string
+          retirement_event_digest: string
+          acknowledgement_count: number
+          acknowledgement_coverage_digest: string
+          retired_at: string
+        } | undefined
+      if (!stored || stored.finalization_id !== item.finalization.finalizationId ||
+          stored.finalization_digest !== finalizationDigest ||
+          stored.prior_checkpoint_sequence !== item.finalization.priorCheckpointSequence ||
+          stored.final_sequence !== item.finalization.finalSequence ||
+          stored.retirement_event_id !== item.event.eventId ||
+          stored.retirement_event_digest !== item.reference.digest ||
+          stored.acknowledgement_count !== item.acknowledgementCount ||
+          stored.acknowledgement_coverage_digest !== item.acknowledgementCoverageDigest ||
+          stored.retired_at !== item.event.occurredAt) {
+        throw new Error('A saved retired-origin coverage proof conflicts with verified cloud history. Sync is paused for recovery.')
+      }
+    }
+  })
+  if (input.persist !== false) persistRetirementCoverage()
 
   if (input.persist !== false) {
     const savedRegistrations = input.db.prepare(`
@@ -489,10 +538,6 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
         device_name: string; protocol_version: number; supported_entity_types: string
         registered_at: string; status: string
       } | undefined
-      const expectedStatus = verified.devices.find(device =>
-        device.registration.deviceId === registration.deviceId &&
-        device.registration.registrationGeneration === registration.registrationGeneration
-      )?.status ?? 'active'
       if (!stored || !sameRegistration(stored, registration, expectedStatus)) {
         throw new Error('A saved account device registration conflicts with the verified cloud registry. Sync is paused for recovery.')
       }
@@ -537,7 +582,7 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   return {
     registrations,
     credentialBindings: verifiedCredentialBindings,
-    registeredDeviceIds: verified.activeDeviceIds,
+    registeredDeviceIds: new Set(verified.devices.map(device => device.registration.deviceId)),
     registryDigest: completeRegistryDigest
   }
 }
