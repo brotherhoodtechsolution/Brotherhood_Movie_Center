@@ -6,7 +6,13 @@ const workspaceId = '33333333-3333-4333-8333-333333333333'
 const otherWorkspaceId = '44444444-4444-4444-8444-444444444444'
 const googleSubject = 'google-account-subject-123'
 
-function input(overrides: Partial<Parameters<typeof resumeGoogleDriveAutomaticWorkspace>[0]> = {}) {
+function input(
+  overrides: Partial<Parameters<typeof resumeGoogleDriveAutomaticWorkspace>[0]> = {}
+): {
+  value: Parameters<typeof resumeGoogleDriveAutomaticWorkspace>[0]
+  discoveryCalls: () => number
+  discoveredExpectedWorkspace: () => string | undefined
+} {
   let discoveredExpectedWorkspace: string | undefined
   let discoveryCalls = 0
   const value: Parameters<typeof resumeGoogleDriveAutomaticWorkspace>[0] = {
