@@ -78,6 +78,47 @@ test('allows an interrupted setup to retry and enables sync only after both stag
   } finally { db.close() }
 })
 
+test('does not complete setup if the saved workspace changes during device registration', async () => {
+  const db = fixture()
+  try {
+    let registrationCompleted = false
+    await assert.rejects(completeGoogleDriveAccountSetup({
+      db, workspaceId,
+      initializeWorkspace: async () => ({ status: 'restored' }),
+      registerDevice: async (): Promise<{ deviceId: string }> => {
+        registrationCompleted = true
+        db.prepare("UPDATE app_settings SET setting_value = '44444444-4444-4444-8444-444444444444' WHERE setting_key = 'google_drive_auto_workspace_id'").run()
+        return { deviceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
+      }
+    }), /workspace changed during automatic setup/)
+    assert.equal(registrationCompleted, true)
+    assert.equal(ready(db), 'false')
+  } finally { db.close() }
+})
+
+test('keeps sync disabled when the final readiness transaction cannot commit', async () => {
+  const db = fixture()
+  try {
+    db.exec(`
+      CREATE TRIGGER reject_sync_ready
+      BEFORE UPDATE ON app_settings
+      WHEN NEW.setting_key = 'google_drive_auto_sync_ready' AND NEW.setting_value = 'true'
+      BEGIN SELECT RAISE(ABORT, 'simulated readiness storage failure'); END;
+    `)
+    let registrationCompleted = false
+    await assert.rejects(completeGoogleDriveAccountSetup({
+      db, workspaceId,
+      initializeWorkspace: async () => ({ status: 'restored' }),
+      registerDevice: async (): Promise<{ deviceId: string }> => {
+        registrationCompleted = true
+        return { deviceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
+      }
+    }), /simulated readiness storage failure/)
+    assert.equal(registrationCompleted, true)
+    assert.equal(ready(db), 'false')
+  } finally { db.close() }
+})
+
 test('does not complete setup if the saved workspace changes between stages', async () => {
   const db = fixture()
   try {
