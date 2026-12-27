@@ -7,6 +7,9 @@
 // Usage: npx electron ./scripts/verify-device-key-recovery.cjs <key-envelope-path> <expected-device-id>
 // This tool never writes a key, database, or application setting.
 const { app, safeStorage } = require('electron')
+// Match the application identity configured by src/main/index.ts before
+// Electron initializes its platform secure-storage services.
+app.setName('Brotherhood Tech Solution')
 const { createPrivateKey, createPublicKey, createHash, sign, verify } = require('node:crypto')
 const { readFileSync, lstatSync } = require('node:fs')
 const path = require('node:path')
@@ -60,6 +63,7 @@ app.whenReady().then(async () => {
     }
 
     console.log('Electron version:', process.versions.electron)
+    console.log('Application name:', app.getName())
     console.log('Windows secure-storage backend:',
       typeof safeStorage.getSelectedStorageBackend === 'function'
         ? safeStorage.getSelectedStorageBackend()
