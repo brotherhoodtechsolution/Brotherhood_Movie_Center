@@ -255,6 +255,17 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
       ) VALUES (?, ?, ?, 'keep_local', ?, ?, ?)
     `).run(decisionId, conflict.id, String(input.actorUserId),
       JSON.stringify(resultIds), decisionDigest, createdAt)
+    db.prepare(`
+      INSERT INTO audit_logs(user_id, action, entity, entity_id, details)
+      VALUES (?, 'resolve-sync-conflict-keep-local', 'sync-conflict', NULL, ?)
+    `).run(input.actorUserId, JSON.stringify({
+      conflictId: conflict.id,
+      entityType: conflict.entity_type,
+      entitySyncId: conflict.entity_sync_id,
+      resultingChangeIds: resultIds,
+      resultingEntityVersion: outgoing.entityVersion,
+      decisionDigest
+    }))
 
     db.prepare(`
       UPDATE sync_conflict_records
