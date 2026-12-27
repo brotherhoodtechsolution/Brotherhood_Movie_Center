@@ -13,6 +13,7 @@ type ConflictRow = {
   local_payload: string | null
   incoming_payload: string
   resolution_status: string
+  reason: string
 }
 
 type DecisionResult = {
@@ -128,11 +129,14 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
 
     const conflict = db.prepare(`
       SELECT id, origin_device_id, change_id, entity_type, entity_sync_id, operation,
-        local_version, incoming_version, local_payload, incoming_payload, resolution_status
+        local_version, incoming_version, local_payload, incoming_payload, resolution_status, reason
       FROM sync_conflict_records WHERE id = ?
     `).get(input.conflictId) as ConflictRow | undefined
     if (!conflict || conflict.resolution_status !== 'pending') {
       throw new Error('This synchronization conflict is no longer pending.')
+    }
+    if (conflict.reason !== 'The incoming version does not directly follow the local version.') {
+      throw new Error('Only straightforward version-gap conflicts can use automatic keep-local resolution. This conflict requires manual reconciliation.')
     }
     if (!['transaction', 'expense'].includes(conflict.entity_type) ||
         conflict.operation !== 'UPDATE' ||
@@ -182,6 +186,13 @@ export function resolveGoogleDriveSyncConflictKeepLocal(
     `).get(conflict.entity_type, conflict.entity_sync_id) as { count: number }
     if (unresolvedForEntity.count !== 1) {
       throw new Error('This entity has multiple pending conflicts. Manual reconciliation is required.')
+    }
+
+    const tombstone = db.prepare(
+      'SELECT 1 AS present FROM sync_tombstones WHERE entity_type = ? AND entity_sync_id = ?'
+    ).get(conflict.entity_type, conflict.entity_sync_id)
+    if (tombstone) {
+      throw new Error('This record has a deletion tombstone. Automatic keep-local resolution is blocked.')
     }
 
     const current = readCurrentEntity(db, conflict)
