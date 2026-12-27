@@ -112,6 +112,16 @@ test('lists unique account device registrations', async () => {
   }])
 })
 
+test('identifies invalid cloud registration metadata without logging its values', async () => {
+  const invalid = metadata()
+  const appProperties = invalid.appProperties as Record<string, unknown>
+  delete appProperties.productId
+  await assert.rejects(listGoogleDriveAccountDeviceRegistrations({
+    accessToken: token, workspaceId: registration.workspaceId,
+    fetcher: async () => response({ files: [invalid] })
+  }), /invalid fields: appProperties\\.productId/)
+})
+
 test('downloads and verifies a listed device registration', async () => {
   const result = await downloadGoogleDriveAccountDeviceRegistration({
     accessToken: token,
