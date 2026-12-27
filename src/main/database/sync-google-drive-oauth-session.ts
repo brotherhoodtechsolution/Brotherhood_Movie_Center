@@ -88,7 +88,7 @@ export async function authorizeGoogleDriveAccount(
             authorizationCode: callback.authorizationCode,
             redirectUri,
             codeVerifier: request.codeVerifier
-          }, fetcher).then((tokens) => {
+          }, fetcher).then(async (tokens) => {
             if (!tokens.refreshToken) throw new Error('Google did not return a refresh token. Reconnect and approve offline access.')
             const googleSubject = await fetchGoogleAccountSubject(tokens.accessToken, fetcher)
             finish(undefined, { tokens, googleSubject })
