@@ -12,6 +12,7 @@ import { registerGoogleDriveAccountDevice } from './database/sync-google-drive-a
 import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './database/sync-google-drive-account-sync'
 import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
 import { resolveGoogleDriveSyncConflictKeepLocal } from './database/sync-google-drive-conflict-resolution'
+import { resumeGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-account-resume'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -138,25 +139,49 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (!['win32', 'darwin', 'linux'].includes(process.platform)) {
       throw new Error('This operating system does not have a supported secure-storage provider.')
     }
-    const authorization = await authorizeGoogleDriveAccount((url) => shell.openExternal(url))
-    const currentActor = requireRole('admin')
-    if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
-    if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
-      throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
-    }
-    const savedWorkspace = db.prepare(`
-      SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'
-    `).get() as { setting_value: string } | undefined
+    const savedWorkspace = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+    ).get() as { setting_value: string } | undefined
     const savedGoogleSubject = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_google_subject'"
     ).get() as { setting_value: string } | undefined
-    assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, authorization.googleSubject)
-    const workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
-      accessToken: authorization.tokens.accessToken,
-      ...(savedWorkspace?.setting_value ? { expectedWorkspaceId: savedWorkspace.setting_value } : {})
-    })
+    const savedRefreshToken = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_refresh_token_encrypted'"
+    ).get() as { setting_value: string } | undefined
+    const savedReady = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_sync_ready'"
+    ).get() as { setting_value: string } | undefined
+
+    let workspace
+    let googleSubject: string
+    let encryptedRefreshToken: Buffer | null = null
+    if (savedRefreshToken?.setting_value && savedWorkspace?.setting_value &&
+        savedGoogleSubject?.setting_value && savedReady?.setting_value !== 'true') {
+      // A previous connection saved the credentials but setup was interrupted.
+      // Resume with that same account; never open OAuth or create a replacement workspace.
+      workspace = await resumeGoogleDriveAutomaticWorkspace({
+        db,
+        safeStorage: options.safeStorage,
+        workspaceId: savedWorkspace.setting_value,
+        googleSubject: savedGoogleSubject.setting_value
+      })
+      googleSubject = savedGoogleSubject.setting_value
+    } else {
+      const authorization = await authorizeGoogleDriveAccount((url) => shell.openExternal(url))
+      if (typeof authorization.tokens.refreshToken !== 'string' || authorization.tokens.refreshToken.length < 1) {
+        throw new Error('Google did not return a refresh token. Reconnect and approve the requested Google Drive access.')
+      }
+      googleSubject = authorization.googleSubject
+      assertGoogleAccountSubjectMatchesSaved(savedGoogleSubject?.setting_value, googleSubject)
+      workspace = await discoverOrCreateGoogleDriveAutomaticWorkspace({
+        accessToken: authorization.tokens.accessToken,
+        ...(savedWorkspace?.setting_value ? { expectedWorkspaceId: savedWorkspace.setting_value } : {})
+      })
+      encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
+    }
+    const currentActor = requireRole('admin')
+    if (currentActor.id !== actor.id) throw new Error('The administrator session changed during Google authorization. Please try again.')
     assertGoogleDriveAutomaticWorkspaceMatchesSaved(savedWorkspace?.setting_value, workspace.workspaceId)
-    const encryptedRefreshToken = await options.safeStorage.encryptStringAsync(authorization.tokens.refreshToken)
     const resumeSync = await pauseGoogleDriveAccountSync(db)
     try {
     // Recheck after acquiring the sync gate: another overlapping account
@@ -173,13 +198,16 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (finalActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be saved. Please try again.')
     try {
       const save = db.transaction(() => {
-        for (const [key, value] of [
-          ['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')],
+        const settings: [string, string][] = [
+          ...(encryptedRefreshToken
+            ? [['google_drive_auto_refresh_token_encrypted', encryptedRefreshToken.toString('base64')] as [string, string]]
+            : []),
           ['google_drive_auto_workspace_file_id', workspace.fileId],
           ['google_drive_auto_workspace_id', workspace.workspaceId],
-          ['google_drive_auto_google_subject', authorization.googleSubject],
+          ['google_drive_auto_google_subject', googleSubject],
           ['google_drive_auto_sync_ready', 'false']
-        ]) {
+        ]
+        for (const [key, value] of settings) {
           db.prepare(`
             INSERT INTO app_settings (setting_key, setting_value, updated_at)
             VALUES (?, ?, CURRENT_TIMESTAMP)
@@ -192,7 +220,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       })
       save()
     } finally {
-      encryptedRefreshToken.fill(0)
+      encryptedRefreshToken?.fill(0)
     }
     const { initialSync, deviceRegistration } = await completeGoogleDriveAccountSetup({
       db,
@@ -236,7 +264,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     }
     return { success: true, connected: true, workspaceId: workspace.workspaceId, initialSync }
     } finally {
-      encryptedRefreshToken.fill(0)
+      encryptedRefreshToken?.fill(0)
       resumeSync()
     }
   })
