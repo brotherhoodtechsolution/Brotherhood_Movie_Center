@@ -242,9 +242,15 @@ test('backfills a legacy registration event and persists the verified immutable 
   const db = fixture()
   const deps = dependencies([local])
   let published = 0
-  deps.listEvents = async () => []
+  const publishedEventReferences: ReturnType<typeof eventReference>[] = []
+  deps.listEvents = async () => [...publishedEventReferences]
   const publish = deps.publishEvent
-  deps.publishEvent = async input => { published += 1; return publish(input) }
+  deps.publishEvent = async input => {
+    published += 1
+    const reference = await publish(input)
+    publishedEventReferences.push(reference)
+    return reference
+  }
   try {
     const result = await reconcileGoogleDriveAccountDeviceRegistry({
       db, accessToken: 'access-token', workspaceId, dependencies: deps
