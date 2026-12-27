@@ -31,7 +31,7 @@ async function credentialFixture(): Promise<{
 }> {
   const pair = generateKeyPairSync('ed25519')
   const publicKeyDerBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-  const signMessage = async (message: Uint8Array) =>
+  const signMessage = async (message: Uint8Array): Promise<string> =>
     cryptoSign(null, Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(message)]), pair.privateKey).toString('base64url')
   const binding = await createGoogleDriveAccountDeviceCredentialBinding({
     registration,
