@@ -58,10 +58,11 @@ test('retries interrupted setup with bounded backoff and starts sync after recov
   }
 })
 
-test('does not repeat setup when saved credentials are incomplete', async () => {
+test('keeps polling after startup with no account and recovers a later connection in the same session', async () => {
   const db = fixture()
   try {
     let attempts = 0
+    let syncStarts = 0
     const recovery = createGoogleDriveAccountSetupRecovery({
       db,
       safeStorage: storage,
@@ -69,13 +70,20 @@ test('does not repeat setup when saved credentials are incomplete', async () => 
       intervalMs: 1_000,
       resumeSetup: async () => {
         attempts += 1
-        return { status: 'skipped', reason: 'credentials-incomplete' }
-      }
+        return attempts === 1
+          ? { status: 'skipped', reason: 'credentials-incomplete' }
+          : { status: 'resumed', workspaceId: '33333333-3333-4333-8333-333333333333' }
+      },
+      runSyncNow: async () => { syncStarts += 1 }
     })
-    await recovery.runScheduled()
+
     await recovery.runScheduled()
     assert.equal(attempts, 1)
-    assert.equal(recovery.isRunning(), false)
+    await recovery.runScheduled()
+    assert.equal(attempts, 2, 'a later saved account must be picked up without restarting')
+    assert.equal(syncStarts, 1)
+    await recovery.runScheduled()
+    assert.equal(attempts, 2, 'completed setup must not be repeated')
   } finally {
     db.close()
   }
