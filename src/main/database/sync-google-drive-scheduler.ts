@@ -52,8 +52,6 @@ export function createGoogleDriveSyncScheduler(input: {
   }
   const platform = input.platform ?? process.platform
   const now = input.now ?? Date.now
-  let timer: ReturnType<typeof setInterval> | null = null
-  let activeRun: Promise<void> | null = null
   const retrySettingKeys = [
     'google_drive_auto_retry_failure_count',
     'google_drive_auto_retry_after'
