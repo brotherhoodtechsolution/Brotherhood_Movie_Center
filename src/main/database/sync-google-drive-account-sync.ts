@@ -495,6 +495,7 @@ export function runGoogleDriveAccountSync(input: {
           })
         : []
       let checkpointPublished = false
+      let verifiedCheckpointRecordCounts: AccountCloudCheckpointV2['recordCounts'] | null = null
       // A registry change invalidates older checkpoint candidates for new-device
       // restore. Publish one immutable checkpoint for the new complete registry
       // only after journal replay has reached a clean state. Existing candidates
@@ -561,6 +562,7 @@ export function runGoogleDriveAccountSync(input: {
             throw new Error('Google Drive listed compatible checkpoints, but none could be selected safely.')
           }
           verifiedCheckpointCache.set(input.db, nextCache)
+          verifiedCheckpointRecordCounts = selection.candidate.checkpoint.recordCounts
         } else {
           verifiedCheckpointCache.delete(input.db)
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
@@ -573,6 +575,7 @@ export function runGoogleDriveAccountSync(input: {
           await (input.dependencies?.publishCheckpoint ?? publishGoogleDriveAccountCheckpointV2Candidate)({
             accessToken, checkpoint
           })
+          verifiedCheckpointRecordCounts = checkpoint.recordCounts
           checkpointPublished = true
         }
       }
@@ -600,6 +603,21 @@ export function runGoogleDriveAccountSync(input: {
         google_drive_auto_last_pending_publish_count: String(pendingPublishCount),
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
+        ...(verifiedCheckpointRecordCounts ? {
+          google_drive_auto_checkpoint_verified_at: new Date().toISOString(),
+          google_drive_auto_checkpoint_business_days: String(verifiedCheckpointRecordCounts.businessDays),
+          google_drive_auto_checkpoint_transactions: String(verifiedCheckpointRecordCounts.transactions),
+          google_drive_auto_checkpoint_expenses: String(verifiedCheckpointRecordCounts.expenses),
+          google_drive_auto_checkpoint_payments: String(verifiedCheckpointRecordCounts.payments),
+          google_drive_auto_checkpoint_tombstones: String(verifiedCheckpointRecordCounts.tombstones)
+        } : retirementEventPublished ? {
+          google_drive_auto_checkpoint_verified_at: '',
+          google_drive_auto_checkpoint_business_days: '0',
+          google_drive_auto_checkpoint_transactions: '0',
+          google_drive_auto_checkpoint_expenses: '0',
+          google_drive_auto_checkpoint_payments: '0',
+          google_drive_auto_checkpoint_tombstones: '0'
+        } : {}),
         google_drive_auto_last_acknowledgement_count: String(acknowledgementCount),
         google_drive_auto_last_verified_acknowledgement_count: String(verifiedAcknowledgements.length),
         google_drive_auto_last_retirement_acknowledgement_count: String(retirementAcknowledgementCount)

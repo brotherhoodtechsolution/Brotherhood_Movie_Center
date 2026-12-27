@@ -103,7 +103,10 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error',
         'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count',
         'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count',
-        'google_drive_auto_last_pending_receive_count', 'google_drive_auto_last_pending_publish_count')
+        'google_drive_auto_last_pending_receive_count', 'google_drive_auto_last_pending_publish_count',
+        'google_drive_auto_checkpoint_verified_at', 'google_drive_auto_checkpoint_business_days',
+        'google_drive_auto_checkpoint_transactions', 'google_drive_auto_checkpoint_expenses',
+        'google_drive_auto_checkpoint_payments', 'google_drive_auto_checkpoint_tombstones')
     `).all() as { key: string; value: string }[]
     const settings = new Map(rows.map((row) => [row.key, row.value]))
     return {
@@ -118,6 +121,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       lastSyncError: settings.get('google_drive_auto_last_error') ?? null,
       lastPublishedCount: Number(settings.get('google_drive_auto_last_published_count') ?? 0),
       lastReceivedCount: Number(settings.get('google_drive_auto_last_received_count') ?? 0),
+      checkpointVerifiedAt: settings.get('google_drive_auto_checkpoint_verified_at') || null,
+      checkpointRecordCounts: {
+        businessDays: Number(settings.get('google_drive_auto_checkpoint_business_days') ?? 0),
+        transactions: Number(settings.get('google_drive_auto_checkpoint_transactions') ?? 0),
+        expenses: Number(settings.get('google_drive_auto_checkpoint_expenses') ?? 0),
+        payments: Number(settings.get('google_drive_auto_checkpoint_payments') ?? 0),
+        tombstones: Number(settings.get('google_drive_auto_checkpoint_tombstones') ?? 0)
+      },
       conflictCount: Number(settings.get('google_drive_auto_last_conflict_count') ?? 0),
       waitingForSequence: Number(settings.get('google_drive_auto_last_waiting_count') ?? 0),
       pendingReceiveCount: Number(settings.get('google_drive_auto_last_pending_receive_count') ?? 0),
@@ -342,7 +353,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const currentActor = requireRole('admin')
     if (currentActor.id !== actor.id) throw new Error('The administrator session changed before Google account settings could be removed. Please try again.')
     const remove = db.transaction(() => {
-      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_google_subject', 'google_drive_auto_sync_ready', 'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error', 'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count', 'google_drive_auto_last_pending_receive_count', 'google_drive_auto_last_pending_publish_count', 'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count', 'google_drive_auto_last_acknowledgement_count', 'google_drive_auto_last_verified_acknowledgement_count', 'google_drive_auto_last_retirement_acknowledgement_count', 'google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')").run()
+      db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_refresh_token_encrypted', 'google_drive_sync_folder_id', 'google_drive_auto_refresh_token_encrypted', 'google_drive_auto_workspace_file_id', 'google_drive_auto_workspace_id', 'google_drive_auto_google_subject', 'google_drive_auto_sync_ready', 'google_drive_auto_sync_state', 'google_drive_auto_last_success_at', 'google_drive_auto_last_error', 'google_drive_auto_last_published_count', 'google_drive_auto_last_received_count', 'google_drive_auto_last_pending_receive_count', 'google_drive_auto_last_pending_publish_count', 'google_drive_auto_last_conflict_count', 'google_drive_auto_last_waiting_count', 'google_drive_auto_last_acknowledgement_count', 'google_drive_auto_checkpoint_verified_at', 'google_drive_auto_checkpoint_business_days', 'google_drive_auto_checkpoint_transactions', 'google_drive_auto_checkpoint_expenses', 'google_drive_auto_checkpoint_payments', 'google_drive_auto_checkpoint_tombstones', 'google_drive_auto_last_verified_acknowledgement_count', 'google_drive_auto_last_retirement_acknowledgement_count', 'google_drive_auto_retry_failure_count', 'google_drive_auto_retry_after')").run()
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, details) VALUES (?, 'disconnect', 'google-drive-sync', 'Administrator disconnected Google Drive sync')").run(actor.id)
     })
     remove()

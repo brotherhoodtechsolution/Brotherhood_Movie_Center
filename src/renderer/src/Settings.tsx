@@ -131,6 +131,8 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
   lastSyncError: string | null
   lastPublishedCount: number
   lastReceivedCount: number
+  checkpointVerifiedAt: string | null
+  checkpointRecordCounts: { businessDays: number; transactions: number; expenses: number; payments: number; tombstones: number }
   conflictCount: number
   waitingForSequence: number
   pendingReceiveCount: number
@@ -146,7 +148,7 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
     detectedAt: string
     keepLocalAvailable: boolean
   }[]
-}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
+}>({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, checkpointVerifiedAt: null, checkpointRecordCounts: { businessDays: 0, transactions: 0, expenses: 0, payments: 0, tombstones: 0 }, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
 
 
   useEffect(() => {
@@ -512,7 +514,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       await window.api.disconnectGoogleDriveSync()
       setGoogleDriveConnected(false)
       setGoogleDriveWorkspaceReady(false)
-      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
+      setGoogleDriveSyncStatus({ syncState: 'idle', lastSuccessfulSyncAt: null, lastSyncError: null, lastPublishedCount: 0, lastReceivedCount: 0, checkpointVerifiedAt: null, checkpointRecordCounts: { businessDays: 0, transactions: 0, expenses: 0, payments: 0, tombstones: 0 }, conflictCount: 0, waitingForSequence: 0, pendingReceiveCount: 0, pendingPublishCount: 0, pendingConflictCount: 0, pendingConflicts: [] })
       setGoogleDriveMessage('Google Drive account disconnected from this computer.')
     } catch (error) {
       setGoogleDriveError(error instanceof Error ? error.message : 'Could not disconnect Google Drive.')
@@ -1200,6 +1202,13 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
         <span>Background sync status</span>
         <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? (googleDriveSyncStatus.pendingPublishCount > 0 && googleDriveSyncStatus.pendingReceiveCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} · receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingPublishCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingReceiveCount > 0 ? `Receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : 'Synchronizing…') : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
       </div>
+      <div className="documents-setting-info">
+        <span>Verified cloud checkpoint</span>
+        <strong>{googleDriveSyncStatus.checkpointVerifiedAt
+          ? `${new Date(googleDriveSyncStatus.checkpointVerifiedAt).toLocaleString()} · ${Object.values(googleDriveSyncStatus.checkpointRecordCounts).reduce((total, count) => total + count, 0).toLocaleString()} records (${googleDriveSyncStatus.checkpointRecordCounts.businessDays.toLocaleString()} business days, ${googleDriveSyncStatus.checkpointRecordCounts.transactions.toLocaleString()} transactions, ${googleDriveSyncStatus.checkpointRecordCounts.expenses.toLocaleString()} expenses, ${googleDriveSyncStatus.checkpointRecordCounts.payments.toLocaleString()} payments)`
+          : 'No verified cloud checkpoint recorded on this computer yet'}</strong>
+      </div>
+      <p className="sync-readiness-note">The journal counters below count only new changes in the latest cycle. A verified cloud checkpoint is a separate snapshot and is shown above; it is not added to the uploaded-change count.</p>
       <div className="documents-setting-info">
         <span>Last successful sync</span>
         <strong>{googleDriveSyncStatus.lastSuccessfulSyncAt ? new Date(googleDriveSyncStatus.lastSuccessfulSyncAt).toLocaleString() : 'No completed background sync yet'}</strong>
