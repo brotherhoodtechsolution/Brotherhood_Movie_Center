@@ -2,7 +2,6 @@ import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import {
   resumeGoogleDriveAutomaticWorkspace,
-  type ResumeGoogleDriveAutomaticWorkspaceDependencies
 } from './sync-google-drive-account-resume.ts'
 import { initializeGoogleDriveAccountWorkspace } from './sync-google-drive-account-workspace-bootstrap.ts'
 import { completeGoogleDriveAccountSetup } from './sync-google-drive-account-setup.ts'
