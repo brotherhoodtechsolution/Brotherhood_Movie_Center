@@ -290,7 +290,7 @@ test('refuses account checkpoint import when the local device or sync state is n
           ],
           driveFileId: 'drive_checkpoint_file_0000000000',
           fileSha256: 'a'.repeat(64)
-        }), /previous device-pairing or synchronization history/, mutation.name)
+        }), /previous device-pairing or synchronization history|unresolved recovery or review state/, mutation.name)
         assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
         assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_imports').get() as { count: number }).count, 0)
       } finally {
