@@ -278,7 +278,7 @@ export async function fetchGoogleAccountSubject(
     throw new Error('Google account identity response was invalid.')
   }
   const subject = (value as Record<string, unknown>).sub
-  if (typeof subject !== 'string' || subject.length < 1 || subject.length > 255 || !/^[\\x21-\\x7E]+$/.test(subject)) {
+  if (typeof subject !== 'string' || subject.length < 1 || subject.length > 255 || !/^[\x21-\x7E]+$/.test(subject)) {
     throw new Error('Google did not return a valid stable account identifier.')
   }
   return subject
@@ -288,7 +288,7 @@ export function assertGoogleAccountSubjectMatchesSaved(
   savedSubject: string | undefined,
   authorizedSubject: string
 ): void {
-  if (typeof authorizedSubject !== 'string' || authorizedSubject.length < 1 || authorizedSubject.length > 255 || !/^[\\x21-\\x7E]+$/.test(authorizedSubject)) {
+  if (typeof authorizedSubject !== 'string' || authorizedSubject.length < 1 || authorizedSubject.length > 255 || !/^[\x21-\x7E]+$/.test(authorizedSubject)) {
     throw new Error('Google account identity is invalid.')
   }
   if (savedSubject && savedSubject !== authorizedSubject) {
