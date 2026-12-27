@@ -127,7 +127,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     }
   })
 
-  registerSecureIpcHandler('sync-google-drive:connect-account', async () => {
+  registerSecureIpcHandler('sync-google-drive:connect-account', async (_event, raw: unknown) => {
+    if (raw !== undefined && typeof raw !== 'boolean') throw new Error('Google account reconnect option is invalid.')
+    const forceReauthorization = raw === true
     const actor = requireRole('admin')
     if (!await options.safeStorage.isAsyncEncryptionAvailable()) {
       throw new Error('OS-backed secure storage is unavailable. Google Drive credentials cannot be stored safely.')
@@ -155,7 +157,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     let workspace: GoogleDriveAutomaticWorkspace
     let googleSubject: string
     let encryptedRefreshToken: Buffer | null = null
-    if (savedRefreshToken?.setting_value && savedWorkspace?.setting_value &&
+    if (!forceReauthorization && savedRefreshToken?.setting_value && savedWorkspace?.setting_value &&
         savedGoogleSubject?.setting_value && savedReady?.setting_value !== 'true') {
       // A previous connection saved the credentials but setup was interrupted.
       // Resume with that same account; never open OAuth or create a replacement workspace.
