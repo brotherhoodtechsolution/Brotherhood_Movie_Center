@@ -231,14 +231,16 @@ export async function publishGoogleDriveAccountOwner(input: {
       signal: AbortSignal.timeout(20000)
     })
     await check(response, 'publication')
-    const uploaded = parseReference(await readJson<unknown>(response), record.workspaceId)
-    if (uploaded.contentSha256 !== contentSha256) {
-      throw new Error('Google Drive returned mismatched workspace owner publication metadata.')
-    }
+    // The upload response is not an authority for ownership. Google Drive may
+    // include expanded metadata in this response, so do not buffer or parse it.
+    // The bounded listing + content digest verification below is the source of
+    // truth and confirms that the immutable record is actually readable.
+    try { await response.body?.cancel() } catch { /* best effort */ }
     const verified = await discoverGoogleDriveAccountOwner({
       accessToken: input.accessToken, workspaceId: record.workspaceId, fetcher
     })
-    if (!verified || verified.fileId !== uploaded.fileId || canonical(verified.record) !== canonical(record)) {
+    if (!verified || verified.contentSha256 !== contentSha256 ||
+        canonical(verified.record) !== canonical(record)) {
       throw new Error('Google Drive workspace owner publication could not be verified unambiguously.')
     }
     return verified
