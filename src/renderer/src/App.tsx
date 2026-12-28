@@ -406,7 +406,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
   if (!startupPageLoaded) {
   return (
     <div className="app-shell">
-      <div className="page-content" key={manualRefreshKey}>
+      <div className="page-content">
         Loading Brother Hood...
       </div>
     </div>
@@ -610,7 +610,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         )}
 
         {session.role !== 'cashier' && <OrderAcceptanceNotifications locked={locked} />}
-        <div className="page-content">
+        <div className="page-content" key={manualRefreshKey}>
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
             <OrdersPage locked={locked} />
