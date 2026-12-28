@@ -178,7 +178,7 @@ export function registerDatabaseHandlers(): void {
   const db = getDatabase()
 
   registerSecureIpcHandler('orders:list', () => {
-    requireRole('admin', 'manager')
+    requireRole('admin', 'manager', 'cashier')
     return db.prepare(`
       SELECT o.id, o.customer_name AS customerName,
         o.customer_phone AS customerPhone, o.item_description AS itemDescription,
@@ -220,7 +220,7 @@ export function registerDatabaseHandlers(): void {
   })
 
   registerSecureIpcHandler('orders:accept', (_event, value: unknown) => {
-    const session = requireRole('admin', 'manager')
+    const session = requireRole('admin', 'manager', 'cashier')
     const orderId = Number(value)
     if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
     const accept = db.transaction(() => {
@@ -252,7 +252,28 @@ export function registerDatabaseHandlers(): void {
     return accept()
   })
 
-    // Get General Settings
+    registerSecureIpcHandler('orders:delete', (_event, value: unknown) => {
+    const session = requireRole('admin', 'manager')
+    const orderId = Number(value)
+    if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
+    const remove = db.transaction(() => {
+      const existing = db.prepare('SELECT id, status, customer_name, sync_id FROM orders WHERE id = ?')
+        .get(orderId) as { id: number; status: string; customer_name: string; sync_id: string | null } | undefined
+      if (!existing) throw new Error('Order not found')
+      if (existing.status !== 'accepted') throw new Error('Only accepted (finished) orders can be permanently deleted')
+      if (!existing.sync_id) throw new Error('This order has no synchronization identity and cannot be safely deleted')
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
+        VALUES (?, 'delete', 'orders', ?, ?)
+      `).run(session.id, orderId, `Permanently deleted finished order for ${existing.customer_name}`)
+      const result = db.prepare('DELETE FROM orders WHERE id = ? AND status = ?').run(orderId, 'accepted')
+      if (result.changes !== 1) throw new Error('The order changed before it could be deleted')
+      return { success: true, id: orderId }
+    })
+    return remove()
+  })
+
+  // Get General Settings
   registerSecureIpcHandler('settings:get-general', () => {
     requireRole('admin', 'manager', 'cashier')
     const rows = db
