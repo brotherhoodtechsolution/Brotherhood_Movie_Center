@@ -9,6 +9,7 @@ export type SyncEntityType =
   | 'expense'
   | 'bill_payment'
   | 'business_profile'
+  | 'order'
 
 export interface IncomingSyncChange {
   changeId: string
@@ -28,7 +29,7 @@ export type SyncApplyResult =
   | { status: 'conflict'; changeId: string; lastSequence: number; conflictId: string }
 
 const supportedEntities = new Set<SyncEntityType>([
-  'business_day', 'transaction', 'expense', 'bill_payment', 'business_profile'
+  'business_day', 'transaction', 'expense', 'bill_payment', 'business_profile', 'order'
 ])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const entityIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -142,6 +143,41 @@ function validateChange(change: IncomingSyncChange): void {
         optionalString(change.payload, 'phone'); optionalString(change.payload, 'email'); optionalString(change.payload, 'address'); optionalString(change.payload, 'registrationNumber')
       }
       break
+    case 'order': {
+      const customerName = requiredString(change.payload, 'customerName')
+      const itemDescription = requiredString(change.payload, 'itemDescription')
+      const quantity = requiredNumber(change.payload, 'quantity')
+      const status = requiredString(change.payload, 'status')
+      requiredString(change.payload, 'createdByName')
+      optionalString(change.payload, 'customerPhone')
+      optionalString(change.payload, 'notes')
+      const createdAt = requiredString(change.payload, 'createdAt')
+      if (customerName.length > 100 || itemDescription.length > 160 ||
+          !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999 ||
+          !['pending', 'accepted', 'cancelled'].includes(status) ||
+          !Number.isFinite(Date.parse(createdAt))) {
+        throw new Error('Invalid order fields in sync payload.')
+      }
+      const acceptedByName = change.payload.acceptedByName
+      const acceptedAt = change.payload.acceptedAt
+      if (acceptedByName !== null && acceptedByName !== undefined && typeof acceptedByName !== 'string') {
+        throw new Error('Invalid order acceptance identity in sync payload.')
+      }
+      if (acceptedAt !== null && acceptedAt !== undefined &&
+          (typeof acceptedAt !== 'string' || !Number.isFinite(Date.parse(acceptedAt)))) {
+        throw new Error('Invalid order acceptance timestamp in sync payload.')
+      }
+      if (status === 'accepted') {
+        if (typeof acceptedByName !== 'string' || !acceptedByName.trim() ||
+            typeof acceptedAt !== 'string' || !Number.isFinite(Date.parse(acceptedAt))) {
+          throw new Error('Accepted orders require acceptance identity and timestamp.')
+        }
+      } else if ((typeof acceptedByName === 'string' && acceptedByName.length > 0) ||
+          (acceptedAt !== null && acceptedAt !== undefined)) {
+        throw new Error('Unaccepted orders cannot contain acceptance details.')
+      }
+      break
+    }
   }
 }
 
@@ -186,12 +222,31 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
       row = db.prepare('SELECT id, sync_id, version, business_name, phone, email, address, registration_number FROM business_profile WHERE sync_id = ?').get(syncId) as Record<string, unknown> | undefined
       if (row) payload = { syncId, version: row.version, businessName: row.business_name, phone: row.phone, email: row.email, address: row.address, registrationNumber: row.registration_number }
       break
+    case 'order':
+      row = db.prepare(`SELECT id, sync_id, version, customer_name, customer_phone, item_description,
+        quantity, notes, status, created_by_name, created_at, accepted_by_name, accepted_at
+        FROM orders WHERE sync_id = ?`).get(syncId) as Record<string, unknown> | undefined
+      if (row) payload = {
+        syncId, version: row.version, customerName: row.customer_name,
+        customerPhone: row.customer_phone, itemDescription: row.item_description,
+        quantity: row.quantity, notes: row.notes, status: row.status,
+        createdByName: row.created_by_name, createdAt: row.created_at,
+        acceptedByName: row.accepted_by_name, acceptedAt: row.accepted_at
+      }
+      break
   }
 
   return row && payload ? { id: Number(row.id), sync_id: String(row.sync_id), version: Number(row.version), payload } : null
 }
 
 function conflictReason(db: Database.Database, change: IncomingSyncChange, existing: ExistingRecord | null): string | null {
+  if (change.entityType === 'order' && change.operation === 'DELETE') {
+    return 'Orders are retained as business history; remote deletion is not supported.'
+  }
+  if (change.entityType === 'order' && change.operation === 'UPDATE' && existing?.payload.status === 'accepted' &&
+      change.payload.status !== 'accepted') {
+    return 'An accepted order cannot be reverted by synchronization.'
+  }
   if (change.entityType === 'bill_payment' && change.operation !== 'INSERT') {
     return 'Payment history is append-only; only new payment events can be received.'
   }
@@ -324,6 +379,45 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
       if (change.operation !== 'UPDATE' || !existing) throw new Error('Business profile sync requires a previously paired profile identity.')
       db.prepare('UPDATE business_profile SET business_name = ?, phone = ?, email = ?, address = ?, registration_number = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1')
         .run(...values, version)
+      break
+    }
+    case 'order': {
+      const actor = db.prepare(`
+        SELECT id FROM users WHERE is_active = 1
+        ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id LIMIT 1
+      `).get() as { id: number } | undefined
+      if (!actor) throw new Error('Order sync requires an active local user to satisfy the local order ownership constraint.')
+      const values = [
+        requiredString(p, 'customerName'), optionalString(p, 'customerPhone'),
+        requiredString(p, 'itemDescription'), requiredNumber(p, 'quantity'),
+        optionalString(p, 'notes'), requiredString(p, 'status'),
+        requiredString(p, 'createdByName'), requiredString(p, 'createdAt'),
+        typeof p.acceptedByName === 'string' ? p.acceptedByName : null,
+        typeof p.acceptedAt === 'string' ? p.acceptedAt : null
+      ]
+      const acceptedById = values[5] === 'accepted' ? actor.id : null
+      if (change.operation === 'INSERT') {
+        db.prepare(`
+          INSERT INTO orders(
+            customer_name, customer_phone, item_description, quantity, notes, status,
+            created_by, created_by_name, created_at, accepted_by, accepted_by_name,
+            accepted_at, sync_id, version, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        `).run(...values.slice(0, 6), actor.id, values[6], values[7],
+          acceptedById, values[8], values[9], change.entitySyncId, version)
+      } else {
+        const local = db.prepare('SELECT accepted_by FROM orders WHERE id = ?')
+          .get(existing!.id) as { accepted_by: number | null }
+        db.prepare(`
+          UPDATE orders SET customer_name = ?, customer_phone = ?, item_description = ?,
+            quantity = ?, notes = ?, status = ?, created_by_name = ?, created_at = ?,
+            accepted_by = ?, accepted_by_name = ?, accepted_at = ?, version = ?,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(...values.slice(0, 8),
+          acceptedById === null ? null : (local.accepted_by ?? acceptedById),
+          values[8], values[9], version, existing!.id)
+      }
       break
     }
   }
