@@ -242,8 +242,9 @@ function readExisting(db: Database.Database, type: SyncEntityType, syncId: strin
 }
 
 function conflictReason(db: Database.Database, change: IncomingSyncChange, existing: ExistingRecord | null): string | null {
-  if (change.entityType === 'order' && change.operation === 'DELETE') {
-    return 'Orders are retained as business history; remote deletion is not supported.'
+  if (change.entityType === 'order' && change.operation === 'DELETE' && existing &&
+      (existing.payload.status !== 'accepted' || change.payload.status !== 'accepted')) {
+    return 'Only accepted (finished) orders can be permanently deleted.'
   }
   if (change.entityType === 'order' && change.operation === 'UPDATE' && existing &&
       existing.payload.status !== 'pending' && change.payload.status !== existing.payload.status) {
@@ -440,7 +441,8 @@ function applyDelete(db: Database.Database, change: IncomingSyncChange, existing
   }
   const table = change.entityType === 'business_day' ? 'business_days'
     : change.entityType === 'transaction' ? 'daily_transactions'
-      : change.entityType === 'expense' ? 'daily_expenses' : null
+      : change.entityType === 'expense' ? 'daily_expenses'
+        : change.entityType === 'order' ? 'orders' : null
   if (!table) throw new Error('Unsupported delete operation.')
   db.prepare(`
     INSERT INTO sync_tombstones(entity_type, entity_sync_id, origin_device_id, entity_version, deleted_at)
