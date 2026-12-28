@@ -23,6 +23,14 @@ export interface IncomingSyncChange {
   payload: Record<string, unknown>
 }
 
+/** A valid journal event whose parent has not arrived yet; it must not advance its origin cursor. */
+export class SyncDependencyPendingError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SyncDependencyPendingError'
+  }
+}
+
 export type SyncApplyResult =
   | { status: 'applied'; changeId: string; lastSequence: number }
   | { status: 'duplicate'; changeId: string; lastSequence: number }
@@ -343,7 +351,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     }
     case 'transaction': {
       const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?').get(requiredString(p, 'businessDaySyncId')) as { id: number } | undefined
-      if (!parent) throw new Error('Incoming transaction references an unknown business day.')
+      if (!parent) throw new SyncDependencyPendingError('Incoming transaction is waiting for its business day.')
       const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'category'), requiredQuantityUnit(p, 'unit'), requiredNumber(p, 'price'), optionalString(p, 'customerName'), requiredNumber(p, 'amountPaid'), optionalNumber(p, 'openingPaidBalance'), change.entitySyncId, version]
       if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid, opening_paid_balance, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
       else db.prepare('UPDATE daily_transactions SET business_day_id = ?, entry_order = ?, category = ?, unit = ?, price = ?, customer_name = ?, amount_paid = ?, opening_paid_balance = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 8), version, existing!.id)
@@ -351,7 +359,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     }
     case 'expense': {
       const parent = db.prepare('SELECT id FROM business_days WHERE sync_id = ?').get(requiredString(p, 'businessDaySyncId')) as { id: number } | undefined
-      if (!parent) throw new Error('Incoming expense references an unknown business day.')
+      if (!parent) throw new SyncDependencyPendingError('Incoming expense is waiting for its business day.')
       const values = [parent.id, requiredNumber(p, 'entryOrder'), requiredString(p, 'usedFor'), requiredNumber(p, 'cost'), change.entitySyncId, version]
       if (change.operation === 'INSERT') db.prepare('INSERT INTO daily_expenses(business_day_id, entry_order, used_for, cost, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(...values)
       else db.prepare('UPDATE daily_expenses SET business_day_id = ?, entry_order = ?, used_for = ?, cost = ?, version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(...values.slice(0, 4), version, existing!.id)
@@ -360,7 +368,7 @@ function applyUpsert(db: Database.Database, change: IncomingSyncChange, existing
     case 'bill_payment': {
       if (change.operation !== 'INSERT') throw new Error('Bill payment events are append-only.')
       const parent = db.prepare('SELECT id, price, opening_paid_balance FROM daily_transactions WHERE sync_id = ?').get(requiredString(p, 'transactionSyncId')) as { id: number; price: number; opening_paid_balance: number } | undefined
-      if (!parent) throw new Error('Incoming payment references an unknown transaction.')
+      if (!parent) throw new SyncDependencyPendingError('Incoming payment is waiting for its transaction.')
       db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at, sync_id, version, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')
         .run(parent.id, requiredNumber(p, 'amount'), requiredString(p, 'paidAt'), change.entitySyncId, version)
 
