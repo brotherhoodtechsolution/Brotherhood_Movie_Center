@@ -1,7 +1,9 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 interface BrotherHoodAPI {
-  getAuthStatus: () => Promise<{ setupRequired: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } | null; locked: boolean }>
+  getAuthStatus: () => Promise<{ setupRequired: boolean; session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' } | null; locked: boolean; adminRecoveryRequired: boolean; adminRecoveryUsername: string | null; adminRecoveryLoginUsername: string | null }>
+  completeAdminRecovery: (password: string) => Promise<{ success: boolean; restarting: boolean }>
+  onAdminRecoveryRequired: (callback: (username: string) => void) => () => void
   reportActivity: () => Promise<{ success: boolean; locked: boolean }>
   unlock: (password: string) => Promise<{ success: boolean }>
   getAutoLockSettings: () => Promise<{ enabled: boolean; minutes: number }>

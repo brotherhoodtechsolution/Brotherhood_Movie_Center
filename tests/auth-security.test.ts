@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   assertCanUpdateUser,
+  assertRecoveryLoginAllowed,
   hashPassword,
   LoginAttemptLimiter,
   normalizeUsername,
@@ -9,6 +10,19 @@ import {
   validateRole,
   verifyPassword
 } from '../src/main/auth-security.ts'
+
+test('only the temporary administrator can sign in while administrator recovery is pending', () => {
+  assert.doesNotThrow(() => assertRecoveryLoginAllowed('setup_admin', true, 'setup_admin'))
+  assert.throws(
+    () => assertRecoveryLoginAllowed('cashier', true, 'setup_admin'),
+    /temporary administrator account created during setup/
+  )
+  assert.throws(
+    () => assertRecoveryLoginAllowed('setup_admin', true, null),
+    /temporary administrator account created during setup/
+  )
+  assert.doesNotThrow(() => assertRecoveryLoginAllowed('cashier', false, null))
+})
 
 test('username normalization trims whitespace and ignores case', () => {
   assert.equal(normalizeUsername('  Cashier_01  '), 'cashier_01')

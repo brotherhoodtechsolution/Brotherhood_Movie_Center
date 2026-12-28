@@ -88,6 +88,8 @@ export interface SyncAccountWorkspaceImportContext {
   fileSha256: string
   /** Present only for protocol-v2 checkpoints; v1 snapshot behavior remains unchanged. */
   originBaselines?: readonly SyncAccountWorkspaceOriginBaseline[]
+  /** Synchronous local recovery state committed atomically with the imported snapshot. */
+  onImported?: () => void
 }
 export interface SyncBootstrapImportTransportContext {
   encryptedPackageSha256: string
@@ -678,6 +680,9 @@ export function importSyncBootstrapSnapshot(
     if (identityAfterImport?.setting_value !== localIdentity.setting_value || counterAfterImport?.next_sequence !== localCounter.next_sequence || count(db, 'sync_queue') !== 0) {
       throw new Error('Bootstrap changed local identity or generated local synchronization history.')
     }
+    // This callback is deliberately synchronous and runs before the transaction
+    // commits. Recovery state therefore cannot be separated from restored data.
+    accountWorkspaceContext?.onImported?.()
   })
 
   return {

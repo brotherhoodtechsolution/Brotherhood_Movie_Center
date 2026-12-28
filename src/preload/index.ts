@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
   getAuthStatus: () => ipcRenderer.invoke('auth:get-status'),
+  completeAdminRecovery: (password: string) => ipcRenderer.invoke('auth:complete-admin-recovery', { password }),
+  onAdminRecoveryRequired: (callback: (username: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, username: string): void => callback(username)
+    ipcRenderer.on('auth:admin-recovery-required', listener)
+    return () => ipcRenderer.removeListener('auth:admin-recovery-required', listener)
+  },
   reportActivity: () => ipcRenderer.invoke('auth:activity'),
   unlock: (password: string) => ipcRenderer.invoke('auth:unlock', { password }),
   getAutoLockSettings: () => ipcRenderer.invoke('auth:get-lock-settings'),

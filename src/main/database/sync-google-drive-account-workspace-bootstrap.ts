@@ -24,6 +24,68 @@ import { importGoogleDriveAccountCheckpointV2 } from './sync-google-drive-accoun
 const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
 const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
 
+export interface GoogleDriveAdminRecoveryContext {
+  temporaryAdminId: number
+  temporaryAdminUsername: string
+  originalAdminUsername: string
+}
+
+function writeAdminRecoveryMarker(
+  db: Database.Database,
+  workspaceId: string,
+  recovery: GoogleDriveAdminRecoveryContext
+): void {
+  const originalUsername = recovery.originalAdminUsername.trim().toLowerCase()
+  const temporaryUsername = recovery.temporaryAdminUsername.trim().toLowerCase()
+  if (!Number.isSafeInteger(recovery.temporaryAdminId) || recovery.temporaryAdminId < 1 ||
+      !/^[a-z0-9._-]{3,32}$/.test(originalUsername) ||
+      !/^[a-z0-9._-]{3,32}$/.test(temporaryUsername)) {
+    throw new Error('Administrator recovery identity is invalid. The restored business data was rolled back.')
+  }
+  const temporaryAdmin = db.prepare(`
+    SELECT id FROM users
+    WHERE id = ? AND username = ? COLLATE NOCASE AND app_role = 'admin' AND is_active = 1
+  `).get(recovery.temporaryAdminId, temporaryUsername) as { id: number } | undefined
+  if (!temporaryAdmin) {
+    throw new Error('The temporary local administrator changed during cloud restore. The restored business data was rolled back.')
+  }
+  const conflictingUser = db.prepare(
+    'SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ? LIMIT 1'
+  ).get(originalUsername, recovery.temporaryAdminId)
+  if (conflictingUser) {
+    throw new Error('The original cloud administrator username conflicts with another local account. The restored business data was rolled back; resolve the local account conflict before recovery.')
+  }
+  const existing = db.prepare(`
+    SELECT setting_key AS key, setting_value AS value FROM app_settings
+    WHERE setting_key IN (
+      'google_drive_auto_admin_recovery_required',
+      'google_drive_auto_admin_recovery_workspace_id',
+      'google_drive_auto_admin_recovery_user_id',
+      'google_drive_auto_admin_recovery_temporary_username',
+      'google_drive_auto_admin_recovery_original_username'
+    )
+  `).all() as { key: string; value: string }[]
+  const values = new Map(existing.map(item => [item.key, item.value]))
+  const expected: [string, string][] = [
+    ['google_drive_auto_admin_recovery_required', 'true'],
+    ['google_drive_auto_admin_recovery_workspace_id', workspaceId],
+    ['google_drive_auto_admin_recovery_user_id', String(recovery.temporaryAdminId)],
+    ['google_drive_auto_admin_recovery_temporary_username', temporaryUsername],
+    ['google_drive_auto_admin_recovery_original_username', originalUsername]
+  ]
+  if (values.size > 0 && expected.some(([key, value]) => values.has(key) && values.get(key) !== value)) {
+    throw new Error('A different administrator recovery is already pending on this computer.')
+  }
+  const save = db.prepare(`
+    INSERT INTO app_settings(setting_key, setting_value, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(setting_key) DO UPDATE SET
+      setting_value = excluded.setting_value,
+      updated_at = CURRENT_TIMESTAMP
+  `)
+  for (const [key, value] of expected) save.run(key, value)
+}
+
 function recordPublishedSnapshotBaseline(
   db: Database.Database, workspaceId: string, snapshotId: string, sourceDeviceId: string, lastSequence: number
 ): void {
@@ -153,6 +215,7 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
   workspaceId: string
   platform?: NodeJS.Platform
   fetcher?: typeof fetch
+  recovery?: GoogleDriveAdminRecoveryContext
 }): Promise<GoogleDriveAccountWorkspaceBootstrapResult> {
   const workspace = input.db.prepare(`
     SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'
@@ -226,6 +289,24 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           checkpointSourceDeviceId: checkpoint.snapshot.sourceDeviceId
         })
         if (receiverState === 'already-initialized') {
+          if (priorImport && input.recovery) {
+            const markRecovery = input.db.transaction(() =>
+              writeAdminRecoveryMarker(input.db, input.workspaceId, input.recovery!)
+            )
+            markRecovery()
+            return {
+              status: 'restored',
+              snapshotId: checkpoint.snapshot.snapshotId,
+              sourceLastSequence: checkpoint.snapshot.sourceLastSequence,
+              imported: {
+                businessDays: checkpoint.snapshot.businessDays.length,
+                transactions: checkpoint.snapshot.transactions.length,
+                expenses: checkpoint.snapshot.expenses.length,
+                payments: checkpoint.snapshot.payments.length,
+                tombstones: checkpoint.snapshot.tombstones.length
+              }
+            }
+          }
           return {
             status: 'already-initialized',
             snapshotId: checkpoint.snapshot.snapshotId,
@@ -248,7 +329,10 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
             registrationGeneration: registration.registrationGeneration
           })),
           driveFileId: selectedReference.fileId,
-          fileSha256: selectedReference.fileSha256
+          fileSha256: selectedReference.fileSha256,
+          ...(input.recovery ? {
+            onImported: () => writeAdminRecoveryMarker(input.db, input.workspaceId, input.recovery!)
+          } : {})
         })
         return {
           status: 'restored',
@@ -287,6 +371,15 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           priorImport.content_sha256 !== snapshot.contentSha256 ||
           priorImport.file_sha256 !== existing.fileSha256) {
         throw new Error('The saved account snapshot import receipt does not match the current cloud snapshot. Restore is paused.')
+      }
+      if (input.recovery) {
+        // Supports a receiver imported by an earlier app version. The receipt
+        // is verified above; this idempotent marker lets the new app finish
+        // account recovery without importing or overwriting the snapshot again.
+        const markRecovery = input.db.transaction(() =>
+          writeAdminRecoveryMarker(input.db, input.workspaceId, input.recovery!)
+        )
+        markRecovery()
       }
       return {
         status: 'restored',
@@ -339,7 +432,10 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
     const imported = importSyncBootstrapSnapshot(input.db, snapshot, undefined, {
       workspaceId: input.workspaceId,
       driveFileId: existing.fileId,
-      fileSha256: existing.fileSha256
+      fileSha256: existing.fileSha256,
+      ...(input.recovery ? {
+        onImported: () => writeAdminRecoveryMarker(input.db, input.workspaceId, input.recovery!)
+      } : {})
     })
     return {
       status: 'restored',
