@@ -727,6 +727,28 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     return { success: true }
   })
 
+    registerSecureIpcHandler('auth:update-username', (_event, raw: unknown) => {
+    const session = requireRole('admin')
+    const data = raw as Record<string, unknown>
+    const username = normalizeUsername(data?.username)
+    const currentPassword = validatePassword(data?.currentPassword)
+    const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?')
+      .get(session.id) as { passwordHash: string } | undefined
+    if (!account || !verifyPassword(currentPassword, account.passwordHash)) {
+      throw new Error('Your current password is incorrect')
+    }
+    const duplicate = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ?')
+      .get(username, session.id)
+    if (duplicate) throw new Error('That username is already in use')
+    db.prepare('UPDATE users SET username = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(username, session.id)
+    const updatedSession = { ...session, username }
+    currentSession = updatedSession
+    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'username-change', 'users', ?, ?)")
+      .run(session.id, session.id, 'Administrator changed their username')
+    return { success: true, session: updatedSession }
+  })
+
     registerSecureIpcHandler('auth:change-password', (_event, raw: unknown) => {
     const session = requireRole('admin', 'manager', 'cashier')
     const data = raw as Record<string, unknown>

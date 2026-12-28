@@ -11,7 +11,8 @@ import {
   Bell,
   Monitor,
   Cloud,
-  ChevronRight
+  ChevronRight,
+  RefreshCw
 } from 'lucide-react'
 
 const settingSections = [
@@ -46,9 +47,11 @@ interface SettingsProps {
   onThemeChange: (theme: AppTheme) => void
   initialSection?: string
   onSectionChange: (section: string) => void
+  session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }
+  onSessionUpdate: (session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }) => void
 }
 
-function Settings({ theme, locked, onThemeChange, initialSection, onSectionChange }: SettingsProps): React.JSX.Element {
+function Settings({ theme, locked, onThemeChange, initialSection, onSectionChange, session, onSessionUpdate }: SettingsProps): React.JSX.Element {
   const googleDriveStatusRequestInFlight = useRef(false)
   const activeSection = settingSections.some((section) => section.name === initialSection)
     ? initialSection!
@@ -77,6 +80,11 @@ function Settings({ theme, locked, onThemeChange, initialSection, onSectionChang
   const [passwordSaving, setPasswordSaving] = useState(false)
   const [passwordMessage, setPasswordMessage] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const [adminUsername, setAdminUsername] = useState(session.username)
+  const [usernameCurrentPassword, setUsernameCurrentPassword] = useState('')
+  const [usernameSaving, setUsernameSaving] = useState(false)
+  const [usernameMessage, setUsernameMessage] = useState('')
+  const [usernameError, setUsernameError] = useState('')
   const [autoLockEnabled, setAutoLockEnabled] = useState(true)
   const [autoLockMinutes, setAutoLockMinutes] = useState(5)
   const [autoLockLoading, setAutoLockLoading] = useState(false)
@@ -460,6 +468,35 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     try { await window.api.changePassword({ currentPassword, newPassword }); setCurrentPassword(''); setNewPassword(''); setConfirmNewPassword(''); setPasswordMessage('Your password was changed successfully.') }
     catch (error) { setPasswordError(error instanceof Error ? error.message : 'Unable to change password.') }
     finally { setPasswordSaving(false) }
+  }
+
+  const handleUpdateAdminUsername = async (): Promise<void> => {
+    setUsernameMessage('')
+    setUsernameError('')
+    const normalizedUsername = adminUsername.trim().toLowerCase()
+    if (!/^[a-z0-9._-]{3,32}$/.test(normalizedUsername)) {
+      setUsernameError('Username must be 3–32 characters and use letters, numbers, dots, underscores, or hyphens.')
+      return
+    }
+    if (!usernameCurrentPassword) {
+      setUsernameError('Enter your current password to confirm this change.')
+      return
+    }
+    setUsernameSaving(true)
+    try {
+      const result = await window.api.updateAdminUsername({
+        username: normalizedUsername,
+        currentPassword: usernameCurrentPassword
+      })
+      onSessionUpdate(result.session)
+      setAdminUsername(result.session.username)
+      setUsernameCurrentPassword('')
+      setUsernameMessage('Administrator username updated successfully.')
+    } catch (error) {
+      setUsernameError(error instanceof Error ? error.message : 'Unable to update administrator username.')
+    } finally {
+      setUsernameSaving(false)
+    }
   }
 
   const handleRefreshGoogleDriveStatus = async (): Promise<void> => {
@@ -976,6 +1013,31 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       </div>
     </div>
 
+    {session.role === 'admin' && (
+      <section className="admin-identity-panel">
+        <div className="security-setting-item">
+          <div className="security-item-icon"><ShieldCheck size={21} /></div>
+          <div className="security-item-info">
+            <h4>Administrator Username</h4>
+            <p>Change the username used to sign in on this computer. Your password and business records will remain unchanged.</p>
+          </div>
+        </div>
+        <div className="profile-form-grid">
+          <label>New administrator username
+            <input value={adminUsername} onChange={(event) => setAdminUsername(event.target.value)} minLength={3} maxLength={32} pattern="[A-Za-z0-9._-]+" autoComplete="username" />
+          </label>
+          <label>Confirm with current password
+            <input type="password" value={usernameCurrentPassword} onChange={(event) => setUsernameCurrentPassword(event.target.value)} autoComplete="current-password" />
+          </label>
+        </div>
+        <button className="profile-save-button" type="button" onClick={() => void handleUpdateAdminUsername()} disabled={usernameSaving || !usernameCurrentPassword || adminUsername.trim().toLowerCase() === session.username.toLowerCase()}>
+          {usernameSaving ? 'Updating username…' : 'Save Administrator Username'}
+        </button>
+        {usernameError && <p className="database-error" role="alert">{usernameError}</p>}
+        {usernameMessage && <p className="user-success-message" role="status">{usernameMessage}</p>}
+      </section>
+    )}
+
     <div className="security-setting-item">
       <div className="security-item-icon"><ShieldCheck size={21} /></div>
       <div className="security-item-info"><h4>Change Your Password</h4><p>Verify your current password before choosing a new one (6–128 characters).</p></div>
@@ -1156,132 +1218,146 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     </div>
   </div>
  ) : activeSection === 'Internet Sync' ? (
-  <div className="documents-settings sync-settings-page">
-    <div className="security-intro">
-      <div className="security-icon"><Cloud size={28} /></div>
-      <div>
-        <h3>Internet Sync</h3>
-        <p>Connect one Google account. Computers using that same account automatically find the cloud workspace and synchronize changes when online. Your local database continues working offline.</p>
+  <div className="sync-workspace">
+    <header className="sync-hero">
+      <div className="sync-hero-copy">
+        <span className="sync-eyebrow"><Cloud size={14} /> CONNECTIVITY / GOOGLE DRIVE</span>
+        <h2>One workspace. Every computer.</h2>
+        <p>Your records stay available locally and synchronize through your connected Google account whenever the internet is available.</p>
       </div>
+      <div className={`sync-status-pill ${googleDriveSyncStatus.syncState === 'error' || googleDriveSyncStatus.syncState === 'attention' ? 'is-warning' : googleDriveSyncStatus.syncState === 'offline' ? 'is-offline' : googleDriveConnected && googleDriveWorkspaceReady ? 'is-online' : ''}`}>
+        <span />
+        {googleDriveLoading ? 'Checking connection' : !googleDriveConnected ? 'Not connected' : !googleDriveWorkspaceReady ? 'Setup incomplete' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet' : googleDriveSyncStatus.syncState === 'error' ? 'Needs attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing' : 'Automatic sync ready'}
+      </div>
+    </header>
+
+    <div className="sync-overview-grid">
+      <article className="sync-overview-card">
+        <div className="sync-overview-icon"><Database size={18} /></div>
+        <span>LOCAL DATABASE</span>
+        <strong>Always available</strong>
+        <p>Changes are saved on this computer, even when offline.</p>
+      </article>
+      <article className="sync-overview-card">
+        <div className="sync-overview-icon"><Cloud size={18} /></div>
+        <span>GOOGLE WORKSPACE</span>
+        <strong>{googleDriveLoading ? 'Checking…' : googleDriveConnected ? (googleDriveWorkspaceReady ? 'Connected and ready' : 'Connected · setup pending') : 'Not connected'}</strong>
+        <p>Use the same Google account on each trusted computer.</p>
+      </article>
+      <article className="sync-overview-card">
+        <div className="sync-overview-icon"><ShieldCheck size={18} /></div>
+        <span>DATA PROTECTION</span>
+        <strong>Verified changes</strong>
+        <p>Integrity checks and conflict review help protect existing records.</p>
+      </article>
     </div>
-    <div className="sync-info-grid">
-      <div className="sync-info-card">
-        <div className="sync-info-icon"><Database size={19} /></div>
+
+    <section className="sync-panel">
+      <div className="sync-panel-heading">
         <div>
-          <span>LOCAL DATABASE</span>
-          <strong>Saved on this computer</strong>
-          <p>You can continue using the app without an internet connection.</p>
+          <span className="sync-section-kicker">WORKSPACE CONTROL</span>
+          <h3>Synchronization overview</h3>
+          <p>Review the latest activity and manage this computer’s Google connection.</p>
         </div>
+        <button className="sync-refresh-control" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
+          <RefreshCw size={15} className={googleDriveLoading ? 'spin' : ''} />
+          {googleDriveLoading ? 'Refreshing…' : 'Refresh status'}
+        </button>
       </div>
-      <div className="sync-info-card">
-        <div className="sync-info-icon"><Cloud size={19} /></div>
-        <div>
-          <span>GOOGLE ACCOUNT</span>
-          <strong>{googleDriveLoading ? 'Checking...' : !googleDriveConnected ? 'Not connected' : !googleDriveWorkspaceReady ? 'Connected · Setup incomplete' : googleDriveSyncStatus.syncState === 'offline' ? 'Connected · Waiting for internet' : googleDriveSyncStatus.syncState === 'error' ? 'Connected · Needs attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Connected · Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Connected · Synchronizing' : 'Connected · Automatic sync ready'}</strong>
-          <p>Connected computers use the same private cloud workspace. Initial restore is automatic on an empty computer.</p>
-        </div>
-      </div>
-    </div>
-    <div className="documents-setting-card">
-      <h4>Automatic account sync</h4>
-      <p>Use the same Google account on every computer. No folder selection, device pairing, QR code, or manual send/receive step is needed for the new account-based sync.</p>
-      <p>Google sign-in credentials are protected by this computer&apos;s operating-system secure storage. Keep two-step verification enabled on your Google account.</p>
-      <p><strong>Privacy:</strong> synced business records are stored in this Google account&apos;s app data. The app verifies data integrity, but does not provide end-to-end encryption against Google or anyone who can access this Google account. Only connect computers you trust.</p>
-      <p>To switch to a different Google account, disconnect this computer first. Disconnecting removes only this computer&apos;s saved connection; it does not delete cloud data or local business records.</p>
-      <div className="sync-readiness-note">
-        <strong>How it works</strong>
-        <p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account. Later changes are exchanged automatically while the application is running and the internet is available.</p>
-        <p>A computer that already contains business records will not be overwritten by an initial restore.</p>
-      </div>
+
       {googleDriveConnected && !googleDriveLoading && !googleDriveWorkspaceReady && (
-        <p className="sync-readiness-note" id="sync-readiness-explanation" role="status">
-          Your Google account is connected, but this computer&apos;s automatic workspace is not ready yet. Select “Resume automatic setup” to continue with the already-saved Google account; you will not need to sign in again. Sync now stays disabled until the workspace is confirmed.
-        </p>
+        <div className="sync-inline-notice" id="sync-readiness-explanation" role="status">
+          <strong>Finish automatic setup</strong>
+          <p>Your Google account is connected, but this computer’s workspace setup is not complete. Resume setup to continue with the saved account. No new sign-in is required.</p>
+        </div>
       )}
-      <div className="documents-setting-info">
-        <span>Background sync status</span>
-        <strong>{googleDriveLoading ? 'Checking...' : googleDriveSyncStatus.syncState === 'offline' ? 'Waiting for internet · changes saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Needs connection attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? (googleDriveSyncStatus.pendingPublishCount > 0 && googleDriveSyncStatus.pendingReceiveCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} · receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingPublishCount > 0 ? `Sending ${googleDriveSyncStatus.pendingPublishCount.toLocaleString()} queued change(s)…` : googleDriveSyncStatus.pendingReceiveCount > 0 ? `Receiving ${googleDriveSyncStatus.pendingReceiveCount.toLocaleString()} queued change(s)…` : 'Synchronizing…') : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+
+      <div className="sync-metrics-grid">
+        <div className="sync-metric">
+          <span>LAST SUCCESSFUL SYNC</span>
+          <strong>{googleDriveSyncStatus.lastSuccessfulSyncAt ? new Date(googleDriveSyncStatus.lastSuccessfulSyncAt).toLocaleString() : 'Not completed yet'}</strong>
+        </div>
+        <div className="sync-metric">
+          <span>WAITING TO UPLOAD</span>
+          <strong>{googleDriveSyncStatus.pendingPublishCount.toLocaleString()}</strong>
+        </div>
+        <div className="sync-metric">
+          <span>WAITING TO RECEIVE</span>
+          <strong>{googleDriveSyncStatus.pendingReceiveCount.toLocaleString()}</strong>
+        </div>
+        <div className="sync-metric">
+          <span>LAST CYCLE</span>
+          <strong>{googleDriveSyncStatus.lastPublishedCount.toLocaleString()} sent · {googleDriveSyncStatus.lastReceivedCount.toLocaleString()} received</strong>
+        </div>
       </div>
-      <div className="documents-setting-info">
-        <span>Verified cloud checkpoint</span>
-        <strong>{googleDriveSyncStatus.checkpointVerifiedAt
-          ? `${new Date(googleDriveSyncStatus.checkpointVerifiedAt).toLocaleString()} · ${Object.values(googleDriveSyncStatus.checkpointRecordCounts).reduce((total, count) => total + count, 0).toLocaleString()} records (${googleDriveSyncStatus.checkpointRecordCounts.businessDays.toLocaleString()} business days, ${googleDriveSyncStatus.checkpointRecordCounts.transactions.toLocaleString()} transactions, ${googleDriveSyncStatus.checkpointRecordCounts.expenses.toLocaleString()} expenses, ${googleDriveSyncStatus.checkpointRecordCounts.payments.toLocaleString()} payments)`
-          : 'No verified cloud checkpoint recorded on this computer yet'}</strong>
+
+      <div className="sync-detail-list">
+        <div className="sync-detail-row">
+          <span>Background sync</span>
+          <strong>{googleDriveLoading ? 'Checking…' : googleDriveSyncStatus.syncState === 'offline' ? 'Offline · changes remain saved locally' : googleDriveSyncStatus.syncState === 'error' ? 'Connection needs attention' : googleDriveSyncStatus.syncState === 'attention' ? 'Review required' : googleDriveSyncStatus.syncState === 'syncing' ? 'Synchronizing queued changes…' : googleDriveWorkspaceReady ? 'Waiting for changes / up to date' : 'Not active'}</strong>
+        </div>
+        <div className="sync-detail-row">
+          <span>Verified cloud checkpoint</span>
+          <strong>{googleDriveSyncStatus.checkpointVerifiedAt
+            ? `${new Date(googleDriveSyncStatus.checkpointVerifiedAt).toLocaleString()} · ${Object.values(googleDriveSyncStatus.checkpointRecordCounts).reduce((total, count) => total + count, 0).toLocaleString()} records (${googleDriveSyncStatus.checkpointRecordCounts.businessDays.toLocaleString()} business days, ${googleDriveSyncStatus.checkpointRecordCounts.transactions.toLocaleString()} transactions, ${googleDriveSyncStatus.checkpointRecordCounts.expenses.toLocaleString()} expenses, ${googleDriveSyncStatus.checkpointRecordCounts.payments.toLocaleString()} payments)`
+            : 'No verified checkpoint recorded on this computer yet'}</strong>
+        </div>
       </div>
-      <p className="sync-readiness-note">The journal counters below count only new changes in the latest cycle. A verified cloud checkpoint is a separate snapshot and is shown above; it is not added to the uploaded-change count.</p>
-      <div className="documents-setting-info">
-        <span>Last successful sync</span>
-        <strong>{googleDriveSyncStatus.lastSuccessfulSyncAt ? new Date(googleDriveSyncStatus.lastSuccessfulSyncAt).toLocaleString() : 'No completed background sync yet'}</strong>
-      </div>
+      <p className="sync-footnote">Journal counters show changes exchanged in the latest cycle. The verified checkpoint is a separate snapshot and is not included in those counts.</p>
+
       {(googleDriveSyncStatus.lastSyncError || googleDriveSyncStatus.conflictCount > 0 || googleDriveSyncStatus.waitingForSequence > 0) && (
-        <p className="database-error" role="alert">
-          {googleDriveSyncStatus.lastSyncError || `${googleDriveSyncStatus.conflictCount} conflict(s); ${googleDriveSyncStatus.waitingForSequence} change(s) waiting for an earlier sequence.`}
-        </p>
+        <div className="sync-inline-notice is-warning" role="alert">
+          <strong>Synchronization needs attention</strong>
+          <p>{googleDriveSyncStatus.lastSyncError || `${googleDriveSyncStatus.conflictCount} conflict(s); ${googleDriveSyncStatus.waitingForSequence} change(s) waiting for an earlier sequence.`}</p>
+        </div>
       )}
+
       {googleDriveSyncStatus.pendingConflicts.length > 0 && (
         <div className="sync-conflict-review" role="alert">
           <h4>Changes need review</h4>
-          <p>Automatic sync has paused the affected computer&apos;s change sequence to protect existing records. No conflicting record was silently overwritten. Simple business profile updates, expense updates, and unpaid transaction updates can publish a corrective version while keeping local values. Paid transactions, deletions, and structural conflicts still require manual reconciliation.</p>
+          <p>Automatic sync has paused the affected computer’s change sequence to protect existing records. No conflicting record was silently overwritten. Simple business profile updates, expense updates, and unpaid transaction updates can publish a corrective version while keeping local values. Paid transactions, deletions, and structural conflicts still require manual reconciliation.</p>
           {googleDriveSyncStatus.pendingConflicts.map((conflict) => (
             <div className="documents-setting-info" key={conflict.id}>
-              <span>
-                {conflict.entityType.replaceAll('_', ' ')} · {conflict.operation.toLowerCase()} · {new Date(conflict.detectedAt).toLocaleString()}
-                <br />
-                Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}
-              </span>
+              <span>{conflict.entityType.replaceAll('_', ' ')} · {conflict.operation.toLowerCase()} · {new Date(conflict.detectedAt).toLocaleString()}<br />Local version: {conflict.localVersion ?? 'not present'} · Incoming version: {conflict.incomingVersion}</span>
               <strong>{conflict.reason}</strong>
               {conflict.keepLocalAvailable && (
-                <button
-                  className="sync-action-button sync-action-secondary"
-                  type="button"
-                  onClick={() => void handleResolveGoogleDriveConflictKeepLocal(conflict.id)}
-                  disabled={googleDriveBusy || googleDriveLoading}
-                  title="Keep the unchanged local values and publish a higher-version correction. Paid transactions are not eligible."
-                >
+                <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleResolveGoogleDriveConflictKeepLocal(conflict.id)} disabled={googleDriveBusy || googleDriveLoading}>
                   Keep local and sync correction
                 </button>
               )}
             </div>
           ))}
-          {googleDriveSyncStatus.pendingConflictCount > googleDriveSyncStatus.pendingConflicts.length && (
-            <p>Only the latest {googleDriveSyncStatus.pendingConflicts.length} pending conflicts are shown here.</p>
-          )}
+          {googleDriveSyncStatus.pendingConflictCount > googleDriveSyncStatus.pendingConflicts.length && <p>Only the latest {googleDriveSyncStatus.pendingConflicts.length} pending conflicts are shown here.</p>}
         </div>
       )}
-      <div className="documents-setting-info">
-        <span>Last cycle changes</span>
-        <strong>{googleDriveSyncStatus.lastPublishedCount} uploaded · {googleDriveSyncStatus.lastReceivedCount} received</strong>
-      </div>
-      <div className="sync-actions">
-        <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleRefreshGoogleDriveStatus()} disabled={googleDriveLoading || googleDriveBusy}>
-          {googleDriveLoading ? 'Checking...' : 'Refresh status'}
-        </button>
+
+      <div className="sync-actions sync-workspace-actions">
         <button className="sync-action-button sync-action-secondary" type="button" onClick={() => void handleConnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading}>
-          {googleDriveBusy ? 'Connecting...' : googleDriveConnected && !googleDriveWorkspaceReady ? 'Resume automatic setup' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
+          {googleDriveBusy ? 'Connecting…' : googleDriveConnected && !googleDriveWorkspaceReady ? 'Resume automatic setup' : googleDriveConnected ? 'Reconnect Google account' : 'Connect Google account'}
         </button>
         {googleDriveConnected && !googleDriveWorkspaceReady && (
-          <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleConnectGoogleDrive(true)} disabled={googleDriveBusy || googleDriveLoading}>
-            Reconnect Google account
-          </button>
+          <button className="sync-action-button sync-action-quiet" type="button" onClick={() => void handleConnectGoogleDrive(true)} disabled={googleDriveBusy || googleDriveLoading}>Reauthorize Google account</button>
         )}
-        <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>
-          Disconnect
-        </button>
-        <button
-          className="sync-action-button sync-action-primary"
-          type="button"
-          onClick={() => void handleRunGoogleDriveSync()}
-          disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected || !googleDriveWorkspaceReady}
-          title={!googleDriveConnected ? 'Connect a Google account first.' : !googleDriveWorkspaceReady ? 'Finish automatic setup before starting a sync.' : 'Run one synchronization cycle now.'}
-          aria-describedby={googleDriveConnected && !googleDriveWorkspaceReady ? 'sync-readiness-explanation' : undefined}
-        >
-          {googleDriveBusy ? 'Syncing...' : 'Sync now'}
+        <button className="sync-action-button sync-action-danger" type="button" onClick={() => void handleDisconnectGoogleDrive()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected}>Disconnect this computer</button>
+        <button className="sync-action-button sync-action-primary" type="button" onClick={() => void handleRunGoogleDriveSync()} disabled={googleDriveBusy || googleDriveLoading || !googleDriveConnected || !googleDriveWorkspaceReady} title={!googleDriveConnected ? 'Connect a Google account first.' : !googleDriveWorkspaceReady ? 'Finish automatic setup before starting a sync.' : 'Run one synchronization cycle now.'}>
+          {googleDriveBusy ? 'Syncing…' : 'Sync now'}
         </button>
       </div>
       {googleDriveMessage && <p className="user-success-message" role="status">{googleDriveMessage}</p>}
       {googleDriveError && <p className="database-error" role="alert">{googleDriveError}</p>}
-    </div>
+    </section>
 
+    <section className="sync-panel sync-privacy-panel">
+      <div className="sync-panel-heading">
+        <div><span className="sync-section-kicker">HOW IT WORKS</span><h3>Private workspace, local-first operation</h3></div>
+      </div>
+      <div className="sync-privacy-grid">
+        <div><strong>Automatic restore</strong><p>The first connected computer publishes the initial snapshot. A new empty computer restores it after connecting the same Google account.</p></div>
+        <div><strong>Safe existing data</strong><p>A computer that already contains business records will not be overwritten by an initial restore.</p></div>
+        <div><strong>Account security</strong><p>Google sign-in credentials are protected by this computer’s operating-system secure storage. Keep two-step verification enabled.</p></div>
+      </div>
+      <p className="sync-privacy-warning"><strong>Privacy:</strong> synced business records are stored in this Google account’s app data. The app verifies data integrity, but does not provide end-to-end encryption against Google or anyone who can access this Google account. Only connect computers you trust. Disconnecting removes only this computer’s saved connection; it does not delete cloud data or local business records.</p>
+    </section>
   </div>
  ) : activeSection === 'Notifications' ? (
   <div className="notifications-settings">
