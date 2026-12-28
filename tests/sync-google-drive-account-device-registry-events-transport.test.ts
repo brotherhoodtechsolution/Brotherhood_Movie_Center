@@ -113,6 +113,24 @@ test('continues to reject conflicting duplicate references during publication', 
   assert.equal(uploads, 0)
 })
 
+test('reports safe conflicting metadata fields without exposing event payloads', async () => {
+  const conflicting = {
+    ...metadata(),
+    id: 'drive_registry_event_987654321',
+    appProperties: { ...metadata().appProperties, digest: 'b'.repeat(64), deviceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
+  }
+  await assert.rejects(listGoogleDriveAccountDeviceRegistryEvents({
+    accessToken: token, workspaceId: event.workspaceId,
+    fetcher: async () => response({ files: [metadata(), conflicting] })
+  }), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /conflicting metadata fields: deviceId, digest/)
+    assert.match(error.message, /No cloud records were changed/)
+    assert.doesNotMatch(error.message, /registrationDigest|occurredAt|access_token/)
+    return true
+  })
+})
+
 test('rejects invalid registry event before contacting Drive', async () => {
   let calls = 0
   await assert.rejects(publishGoogleDriveAccountDeviceRegistryEvent({
