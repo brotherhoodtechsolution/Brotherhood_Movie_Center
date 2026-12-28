@@ -190,6 +190,33 @@ test('reconciles registrations only after verifying and persisting their immutab
   } finally { db.close() }
 })
 
+test('rebuilds a missing cloud sync-state mirror from the durable receive cursor', async () => {
+  const db = fixture()
+  const deps = dependencies([local, remote])
+  try {
+    await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId, dependencies: deps
+    })
+    db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = 7 WHERE workspace_id = ? AND origin_device_id = ?')
+      .run(workspaceId, remoteId)
+    db.prepare('DELETE FROM sync_state WHERE device_id = ?').run(remoteId)
+
+    const result = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken: 'access-token', workspaceId, dependencies: deps
+    })
+    assert.ok(result.registeredDeviceIds.has(remoteId))
+    assert.deepEqual(
+      db.prepare('SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?').get(remoteId),
+      { last_server_sequence: 7, sync_status: 'idle' }
+    )
+    assert.equal(
+      (db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+        .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence,
+      7
+    )
+  } finally { db.close() }
+})
+
 test('keeps a pending retirement finalization non-blocking so peers can receive final journal changes', async () => {
   const db = fixture()
   const deps = dependencies([local, remote])
