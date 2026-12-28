@@ -728,23 +728,34 @@ export function importSyncBootstrapSnapshot(
         `).run(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId, snapshot.sourceLastSequence)
       }
     } else {
-      const manifest = db.prepare(`
-        INSERT INTO sync_bootstrap_imports(
-          snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
-          imported_transactions, imported_expenses, imported_payments, imported_orders, imported_tombstones,
-          recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
-          source_credential_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
-        body.businessDays.length, body.transactions.length, body.expenses.length,
-        body.payments.length, orders.length, body.tombstones.length,
+      const manifestValues = [snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
+        body.businessDays.length, body.transactions.length, body.expenses.length, body.payments.length,
+        orders.length, body.tombstones.length,
         transportContext ? localIdentity.setting_value : null,
         transportContext?.encryptedPackageSha256 ?? null,
         transportContext?.transferSha256 ?? null,
         transportContext ? localCredential?.credential_id : null,
         transportContext ? 'pending' : 'legacy',
-        transportContext?.sourceCredentialId ?? null)
+        transportContext?.sourceCredentialId ?? null]
+      if (hasColumn(db, 'sync_bootstrap_imports', 'imported_orders')) {
+        db.prepare(`
+          INSERT INTO sync_bootstrap_imports(
+            snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
+            imported_transactions, imported_expenses, imported_payments, imported_orders, imported_tombstones,
+            recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+            source_credential_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(...manifestValues)
+      } else {
+        db.prepare(`
+          INSERT INTO sync_bootstrap_imports(
+            snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
+            imported_transactions, imported_expenses, imported_payments, imported_tombstones,
+            recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+            source_credential_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(...manifestValues.filter((_, index) => index !== 8))
+      }
   
       db.prepare(`
         INSERT OR IGNORE INTO devices(id, device_name, status)
