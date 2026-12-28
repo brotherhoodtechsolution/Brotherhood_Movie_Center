@@ -70,7 +70,11 @@ testRunner('publishes only when no owner exists and verifies the uploaded immuta
     if (url.includes('/upload/drive/v3/files')) {
       uploaded = true
       assert.equal(init?.method, 'POST')
-      return json(metadata('ownerfile1234567890'))
+      // Upload responses can contain expanded Drive metadata. The client
+      // must ignore this body and verify the stored owner through bounded reads.
+      return new Response('x'.repeat(20 * 1024), {
+        status: 200, headers: { 'content-length': String(20 * 1024) }
+      })
     }
     if (url.includes('/files?')) return json({ files: uploaded ? [metadata('ownerfile1234567890')] : [] })
     return media(record)
