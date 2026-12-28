@@ -35,6 +35,21 @@ type Expense = {
   updatedAt: string | null
   deletedAt: string | null
 }
+type Order = {
+  syncId: string
+  customerName: string
+  customerPhone: string
+  itemDescription: string
+  quantity: number
+  notes: string
+  status: 'pending' | 'accepted' | 'cancelled'
+  createdByName: string
+  createdAt: string
+  acceptedByName: string | null
+  acceptedAt: string | null
+  version: number
+  updatedAt: string | null
+}
 type Payment = {
   syncId: string
   transactionSyncId: string
@@ -72,6 +87,8 @@ interface BootstrapBody {
   transactions: Transaction[]
   expenses: Expense[]
   payments: Payment[]
+  /** Optional for compatibility with previously exported protocol-v1 checkpoints. */
+  orders?: Order[]
   tombstones: Tombstone[]
 }
 export interface SyncBootstrapSnapshot extends BootstrapBody {
@@ -102,6 +119,7 @@ export interface SyncBootstrapImportResult {
   transactions: number
   expenses: number
   payments: number
+  orders: number
   tombstones: number
 }
 
@@ -140,6 +158,10 @@ function tableExists(db: Database.Database, table: string): boolean {
   return Boolean(db.prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
   ).get(table))
+}
+function hasColumn(db: Database.Database, table: string, column: string): boolean {
+  return (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[])
+    .some(item => item.name === column)
 }
 function count(db: Database.Database, table: string): number {
   const row = db.prepare('SELECT COUNT(*) AS count FROM "' + table + '"').get() as { count: number }
@@ -188,6 +210,7 @@ function assertNoLegacyPeerSyncHistory(db: Database.Database, localDeviceId: str
 function isEmptyReceiver(db: Database.Database, accountWorkspaceRestore = false): void {
   if (count(db, 'business_days') || count(db, 'daily_transactions') ||
       count(db, 'daily_expenses') || count(db, 'bill_payments') ||
+      (tableExists(db, 'orders') && count(db, 'orders')) ||
       count(db, 'sync_tombstones') || count(db, 'sync_bootstrap_imports') ||
       count(db, 'sync_queue') || count(db, 'sync_inbox') || count(db, 'sync_conflict_records') ||
       (tableExists(db, 'sync_cloud_snapshot_imports') && count(db, 'sync_cloud_snapshot_imports')) ||
@@ -236,7 +259,8 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   }
   if (!Array.isArray(snapshot.businessDays) || !Array.isArray(snapshot.transactions) ||
       !Array.isArray(snapshot.expenses) || !Array.isArray(snapshot.payments) ||
-      !Array.isArray(snapshot.tombstones) || !snapshot.profile) {
+      !Array.isArray(snapshot.tombstones) || !snapshot.profile ||
+      (snapshot.orders !== undefined && !Array.isArray(snapshot.orders))) {
     throw new Error('Bootstrap snapshot is incomplete.')
   }
   const { contentSha256, ...body } = snapshot
@@ -303,6 +327,34 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
     }
     if (typeof item.usedFor !== 'string') throw new Error('Invalid expense description in bootstrap.')
     assertNonNegative(item.cost, 'expense cost')
+  }
+  for (const item of body.orders ?? []) {
+    addId(item.syncId, 'order')
+    assertText(item.customerName, 'order customerName')
+    assertText(item.customerPhone, 'order customerPhone')
+    assertText(item.itemDescription, 'order itemDescription')
+    assertText(item.notes, 'order notes')
+    assertText(item.createdByName, 'order createdByName')
+    assertOptionalTimestamp(item.updatedAt, 'order updatedAt')
+    assertOptionalTimestamp(item.acceptedAt, 'order acceptedAt')
+    if (!item.customerName.trim() || item.customerName.length > 100 ||
+        !item.itemDescription.trim() || item.itemDescription.length > 160 ||
+        item.customerPhone.length > 30 || item.notes.length > 1000 ||
+        !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 999 ||
+        !['pending', 'accepted', 'cancelled'].includes(item.status) ||
+        !item.createdByName.trim() || typeof item.createdAt !== 'string' ||
+        !Number.isFinite(Date.parse(item.createdAt)) ||
+        !Number.isSafeInteger(item.version) || item.version < 1) {
+      throw new Error('Invalid order record in bootstrap.')
+    }
+    if (item.status === 'accepted') {
+      if (!item.acceptedByName?.trim() || !item.acceptedAt ||
+          !Number.isFinite(Date.parse(item.acceptedAt))) {
+        throw new Error('Accepted bootstrap orders require acceptance identity and timestamp.')
+      }
+    } else if (item.acceptedByName !== null || item.acceptedAt !== null) {
+      throw new Error('Unaccepted bootstrap orders cannot contain acceptance details.')
+    }
   }
   const paymentTotals = new Map<string, number>()
   for (const item of body.payments) {
@@ -390,6 +442,19 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
       FROM bill_payments p JOIN daily_transactions t ON t.id = p.transaction_id
       ORDER BY p.sync_id
     `).all() as Payment[]
+    const orders = hasColumn(db, 'orders', 'sync_id') ? db.prepare(`
+      SELECT o.sync_id AS syncId, o.customer_name AS customerName,
+        o.customer_phone AS customerPhone, o.item_description AS itemDescription,
+        o.quantity, o.notes, o.status,
+        COALESCE(NULLIF(o.created_by_name, ''), creator.username) AS createdByName,
+        o.created_at AS createdAt,
+        COALESCE(o.accepted_by_name, accepter.username) AS acceptedByName,
+        o.accepted_at AS acceptedAt, o.version, o.updated_at AS updatedAt
+      FROM orders o
+      JOIN users creator ON creator.id = o.created_by
+      LEFT JOIN users accepter ON accepter.id = o.accepted_by
+      ORDER BY o.sync_id
+    `).all() as Order[] : []
     const tombstones = db.prepare(`
       SELECT entity_type AS entityType, entity_sync_id AS entitySyncId,
         origin_device_id AS originDeviceId, entity_version AS entityVersion,
@@ -402,7 +467,7 @@ export function createSyncBootstrapSnapshot(db: Database.Database): SyncBootstra
       sourceDeviceId: device.setting_value,
       sourceLastSequence: sequence.next_sequence,
       createdAt: new Date().toISOString(),
-      profile, businessDays, transactions, expenses, payments, tombstones
+      profile, businessDays, transactions, expenses, payments, orders, tombstones
     }
   })
   const body = read()
@@ -581,6 +646,30 @@ export function importSyncBootstrapSnapshot(
       insertPayment.run(transactionId, item.amount, item.paidAt, item.syncId, item.version, item.updatedAt)
     }
 
+    const orders = body.orders ?? []
+    if (orders.length) {
+      const localActor = db.prepare(`
+        SELECT id FROM users WHERE is_active = 1
+        ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id LIMIT 1
+      `).get() as { id: number } | undefined
+      if (!localActor) throw new Error('Order restoration requires an active local user account.')
+      const insertOrder = db.prepare(`
+        INSERT INTO orders(
+          customer_name, customer_phone, item_description, quantity, notes, status,
+          created_by, created_by_name, created_at, accepted_by, accepted_by_name,
+          accepted_at, sync_id, version, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      for (const item of orders) {
+        insertOrder.run(
+          item.customerName, item.customerPhone, item.itemDescription, item.quantity,
+          item.notes, item.status, localActor.id, item.createdByName, item.createdAt,
+          item.status === 'accepted' ? localActor.id : null,
+          item.acceptedByName, item.acceptedAt, item.syncId, item.version, item.updatedAt
+        )
+      }
+    }
+
     const insertTombstone = db.prepare(`
       INSERT INTO sync_tombstones(
         entity_type, entity_sync_id, origin_device_id, entity_version, deleted_at
@@ -640,23 +729,34 @@ export function importSyncBootstrapSnapshot(
         `).run(accountWorkspaceContext.workspaceId, snapshot.sourceDeviceId, snapshot.sourceLastSequence)
       }
     } else {
-      const manifest = db.prepare(`
-        INSERT INTO sync_bootstrap_imports(
-          snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
-          imported_transactions, imported_expenses, imported_payments, imported_tombstones,
-          recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
-          source_credential_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      manifest.run(snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
-        body.businessDays.length, body.transactions.length, body.expenses.length,
-        body.payments.length, body.tombstones.length,
+      const manifestValues = [snapshot.snapshotId, snapshot.sourceDeviceId, snapshot.sourceLastSequence, snapshot.contentSha256,
+        body.businessDays.length, body.transactions.length, body.expenses.length, body.payments.length,
+        orders.length, body.tombstones.length,
         transportContext ? localIdentity.setting_value : null,
         transportContext?.encryptedPackageSha256 ?? null,
         transportContext?.transferSha256 ?? null,
         transportContext ? localCredential?.credential_id : null,
         transportContext ? 'pending' : 'legacy',
-        transportContext?.sourceCredentialId ?? null)
+        transportContext?.sourceCredentialId ?? null]
+      if (hasColumn(db, 'sync_bootstrap_imports', 'imported_orders')) {
+        db.prepare(`
+          INSERT INTO sync_bootstrap_imports(
+            snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
+            imported_transactions, imported_expenses, imported_payments, imported_orders, imported_tombstones,
+            recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+            source_credential_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(...manifestValues)
+      } else {
+        db.prepare(`
+          INSERT INTO sync_bootstrap_imports(
+            snapshot_id, source_device_id, source_last_sequence, content_sha256, imported_business_days,
+            imported_transactions, imported_expenses, imported_payments, imported_tombstones,
+            recipient_device_id, encrypted_package_sha256, transfer_sha256, recipient_credential_id, review_status,
+            source_credential_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(...manifestValues.filter((_, index) => index !== 8))
+      }
   
       db.prepare(`
         INSERT OR IGNORE INTO devices(id, device_name, status)
@@ -691,6 +791,7 @@ export function importSyncBootstrapSnapshot(
     transactions: body.transactions.length,
     expenses: body.expenses.length,
     payments: body.payments.length,
+    orders: (body.orders ?? []).length,
     tombstones: body.tombstones.length
   }
 }
