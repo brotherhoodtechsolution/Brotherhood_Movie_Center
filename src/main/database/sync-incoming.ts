@@ -148,11 +148,13 @@ function validateChange(change: IncomingSyncChange): void {
       const itemDescription = requiredString(change.payload, 'itemDescription')
       const quantity = requiredNumber(change.payload, 'quantity')
       const status = requiredString(change.payload, 'status')
-      requiredString(change.payload, 'createdByName')
-      optionalString(change.payload, 'customerPhone')
-      optionalString(change.payload, 'notes')
+      const createdByName = requiredString(change.payload, 'createdByName')
+      const customerPhone = optionalString(change.payload, 'customerPhone')
+      const notes = optionalString(change.payload, 'notes')
       const createdAt = requiredString(change.payload, 'createdAt')
-      if (customerName.length > 100 || itemDescription.length > 160 ||
+      if (!customerName.trim() || customerName.length > 100 ||
+          !itemDescription.trim() || itemDescription.length > 160 ||
+          customerPhone.length > 30 || notes.length > 1000 || !createdByName.trim() ||
           !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999 ||
           !['pending', 'accepted', 'cancelled'].includes(status) ||
           !Number.isFinite(Date.parse(createdAt))) {
@@ -172,7 +174,7 @@ function validateChange(change: IncomingSyncChange): void {
             typeof acceptedAt !== 'string' || !Number.isFinite(Date.parse(acceptedAt))) {
           throw new Error('Accepted orders require acceptance identity and timestamp.')
         }
-      } else if ((typeof acceptedByName === 'string' && acceptedByName.length > 0) ||
+      } else if ((acceptedByName !== null && acceptedByName !== undefined) ||
           (acceptedAt !== null && acceptedAt !== undefined)) {
         throw new Error('Unaccepted orders cannot contain acceptance details.')
       }
@@ -243,9 +245,9 @@ function conflictReason(db: Database.Database, change: IncomingSyncChange, exist
   if (change.entityType === 'order' && change.operation === 'DELETE') {
     return 'Orders are retained as business history; remote deletion is not supported.'
   }
-  if (change.entityType === 'order' && change.operation === 'UPDATE' && existing?.payload.status === 'accepted' &&
-      change.payload.status !== 'accepted') {
-    return 'An accepted order cannot be reverted by synchronization.'
+  if (change.entityType === 'order' && change.operation === 'UPDATE' && existing &&
+      existing.payload.status !== 'pending' && change.payload.status !== existing.payload.status) {
+    return 'A processed order cannot be moved back to a different status by synchronization.'
   }
   if (change.entityType === 'bill_payment' && change.operation !== 'INSERT') {
     return 'Payment history is append-only; only new payment events can be received.'
