@@ -36,7 +36,7 @@ function assertToken(token: string): void {
 }
 async function readBytes(response: Response): Promise<Buffer> {
   const length = response.headers.get('content-length')
-  if (length && (!/^\\d+$/.test(length) || Number(length) > MAX_BYTES)) {
+  if (length && (!/^\d+$/.test(length) || Number(length) > MAX_BYTES)) {
     throw new Error('Google Drive workspace owner response exceeds the size limit.')
   }
   const reader = response.body?.getReader()
