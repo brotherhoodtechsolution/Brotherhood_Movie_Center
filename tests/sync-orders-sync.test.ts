@@ -9,7 +9,6 @@ import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src
 import { activateDeviceCredential, registerDeviceCredential } from '../src/main/database/sync-device-credentials.ts'
 
 const sourceDevice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-const workspaceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
 function createDatabase(): Database.Database {
   const db = new Database(':memory:')
@@ -189,9 +188,32 @@ test('new checkpoints export and restore orders while preserving historical acto
     assert.equal(snapshot.orders?.[0].createdByName, 'Original Creator')
     assert.equal(snapshot.orders?.[0].acceptedByName, 'Original Manager')
 
-    addApprovedPeer(receiver, source.prepare(
+    const sourceIdentity = source.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-    ).get() as unknown as string)
+    ).get() as { setting_value: string }
+    addApprovedPeer(receiver, sourceIdentity.setting_value)
+    const imported = importSyncBootstrapSnapshot(receiver, snapshot)
+    assert.equal(imported.orders, 1)
+
+    const restored = receiver.prepare(`
+      SELECT o.customer_name, o.status, o.created_by_name, o.accepted_by_name,
+        creator.username AS local_fk_user
+      FROM orders o JOIN users creator ON creator.id = o.created_by
+      WHERE o.sync_id = ?
+    `).get(snapshot.orders?.[0].syncId) as {
+      customer_name: string; status: string; created_by_name: string
+      accepted_by_name: string; local_fk_user: string
+    }
+    assert.deepEqual(restored, {
+      customer_name: 'Restored Customer',
+      status: 'accepted',
+      created_by_name: 'Original Creator',
+      accepted_by_name: 'Original Manager',
+      local_fk_user: 'local-admin'
+    })
+    assert.equal((receiver.prepare('SELECT imported_orders FROM sync_bootstrap_imports WHERE snapshot_id = ?')
+      .get(snapshot.snapshotId) as { imported_orders: number }).imported_orders, 1)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as { count: number }).count, 0)
   } finally {
     source.close()
     receiver.close()
