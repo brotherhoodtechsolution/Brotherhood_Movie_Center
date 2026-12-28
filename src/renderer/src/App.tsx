@@ -613,7 +613,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         <div className="page-content" key={manualRefreshKey}>
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
-            <OrdersPage locked={locked} />
+            <OrdersPage locked={locked} role={session.role} />
           ) : activePage === 'Year Management' ? (
             <YearManagement />
           ) : activePage === 'Daily Accounting' ? (
