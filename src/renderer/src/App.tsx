@@ -46,7 +46,7 @@ type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 const canAccessPage = (page: string, role: 'admin' | 'manager' | 'cashier'): boolean => {
   if (role === 'admin') return true
   if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings', 'Internet Sync'].includes(page)
-  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills'].includes(page)
+  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills', 'Orders'].includes(page)
 }
 
 const navigation = [
