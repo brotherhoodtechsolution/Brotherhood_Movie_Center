@@ -160,7 +160,7 @@ function tableExists(db: Database.Database, table: string): boolean {
   ).get(table))
 }
 function hasColumn(db: Database.Database, table: string, column: string): boolean {
-  return (db.prepare(`PRAGMA table_info(\"${table}\")`).all() as { name: string }[])
+  return (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[])
     .some(item => item.name === column)
 }
 function count(db: Database.Database, table: string): number {
