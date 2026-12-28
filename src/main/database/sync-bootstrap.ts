@@ -50,7 +50,8 @@ type Order = {
   version: number
   updatedAt: string | null
 }
-type Payment = {  syncId: string
+type Payment = {
+  syncId: string
   transactionSyncId: string
   amount: number
   paidAt: string
