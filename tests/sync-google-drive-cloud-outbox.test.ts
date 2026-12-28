@@ -27,6 +27,25 @@ test('maps a local journal row into the account cloud journal envelope', () => {
   assert.equal(result.payload.amountPaid, 25)
 })
 
+test('publishes manual order events through the cloud outbox protocol', () => {
+  const orderId = '55555555-5555-4555-8555-555555555555'
+  const orderRow = {
+    ...row,
+    entity_type: 'order',
+    entity_sync_id: orderId,
+    payload: JSON.stringify({
+      syncId: orderId,
+      version: 1,
+      customerName: 'Customer',
+      itemDescription: 'Movie',
+      status: 'pending'
+    })
+  }
+  const result = mapLocalQueueRowToCloudChange(orderRow, workspaceId, deviceId)
+  assert.equal(result.entityType, 'order')
+  assert.equal(result.entitySyncId, orderId)
+})
+
 test('accepts canonical legacy entity IDs generated before RFC 4122 bits were set', () => {
   const legacyId = 'aaaaaaaa-bbbb-0000-0000-cccccccccccc'
   const legacyRow = {
