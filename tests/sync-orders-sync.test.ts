@@ -202,6 +202,9 @@ test('local permanent deletion writes a DELETE journal event and durable order t
     assert.equal(JSON.parse(event.payload).status, 'accepted')
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_tombstones WHERE entity_type = 'order' AND entity_sync_id = ?").get(order.sync_id) as { count: number }).count, 1)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders WHERE id = ?').get(id) as { count: number }).count, 0)
+    const snapshot = createSyncBootstrapSnapshot(db)
+    assert.equal(snapshot.tombstones.some(item => item.entityType === 'order' && item.entitySyncId === order.sync_id), true)
+    assertValidSyncBootstrapSnapshot(snapshot)
   } finally { db.close() }
 })
 test('previous protocol-v1 checkpoints without an orders field remain valid', () => {
