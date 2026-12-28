@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import {
   applyIncomingSyncChange,
+  SyncDependencyPendingError,
   type IncomingSyncChange,
   type SyncApplyResult
 } from './sync-incoming.ts'
@@ -310,7 +311,19 @@ export async function receiveGoogleDriveAccountCloudChanges(input: {
         accessToken: input.accessToken, workspaceId: input.workspaceId, reference: ref, fetcher
       })
       const apply = input.applyChange ?? ((change, workspaceId) => applyIncomingSyncChange(input.db, change, workspaceId))
-      const applied = apply(toIncomingChange(cloudChange), input.workspaceId)
+      let applied: SyncApplyResult
+      try {
+        applied = apply(toIncomingChange(cloudChange), input.workspaceId)
+      } catch (error) {
+        // Missing parents are temporary cross-origin ordering dependencies, not
+        // permanent failures. Keep this origin's cursor unchanged and continue
+        // processing other origins so the parent can arrive in this cycle.
+        if (error instanceof SyncDependencyPendingError) {
+          result.waitingForSequence += 1
+          break
+        }
+        throw error
+      }
       if (applied.status === 'conflict') {
         result.conflicts += 1
         break
