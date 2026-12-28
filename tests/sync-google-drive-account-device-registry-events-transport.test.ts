@@ -82,6 +82,37 @@ test('retries an identical registry event without creating another file', async 
   assert.equal(uploads, 0)
 })
 
+test('publishes against identical duplicate references using a deterministic verified file', async () => {
+  const duplicate = { ...metadata(), id: 'drive_registry_event_987654321' }
+  let uploads = 0
+  const result = await publishGoogleDriveAccountDeviceRegistryEvent({
+    accessToken: token, event, fetcher: async (input, init) => {
+      const url = new URL(String(input))
+      if (url.searchParams.get('alt') === 'media') return response(event)
+      if (init?.method === 'POST') uploads += 1
+      return response({ files: [duplicate, metadata()] })
+    }
+  })
+  assert.equal(uploads, 0)
+  assert.equal(result.fileId, fileId)
+})
+
+test('continues to reject conflicting duplicate references during publication', async () => {
+  const conflicting = {
+    ...metadata(),
+    id: 'drive_registry_event_987654321',
+    appProperties: { ...metadata().appProperties, digest: 'b'.repeat(64) }
+  }
+  let uploads = 0
+  await assert.rejects(publishGoogleDriveAccountDeviceRegistryEvent({
+    accessToken: token, event, fetcher: async (_input, init) => {
+      if (init?.method === 'POST') uploads += 1
+      return response({ files: [metadata(), conflicting] })
+    }
+  }), /Conflicting duplicate account registry event identities/)
+  assert.equal(uploads, 0)
+})
+
 test('rejects invalid registry event before contacting Drive', async () => {
   let calls = 0
   await assert.rejects(publishGoogleDriveAccountDeviceRegistryEvent({
