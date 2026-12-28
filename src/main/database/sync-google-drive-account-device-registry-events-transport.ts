@@ -117,15 +117,23 @@ function selectIdenticalEventReferences(
   if (references.length === 0) return null
   const first = references[0]
   if (!first) return null
-  if (references.some((reference) =>
-    reference.workspaceId !== first.workspaceId ||
-    reference.eventId !== first.eventId ||
-    reference.deviceId !== first.deviceId ||
-    reference.registrationGeneration !== first.registrationGeneration ||
-    reference.eventType !== first.eventType ||
-    reference.digest !== first.digest
-  )) {
-    throw new Error('Conflicting duplicate account registry event identities exist. Automatic sync is paused for recovery.')
+  const identityFields = [
+    ['workspaceId', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.workspaceId],
+    ['eventId', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.eventId],
+    ['deviceId', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.deviceId],
+    ['registrationGeneration', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.registrationGeneration],
+    ['eventType', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.eventType],
+    ['digest', (reference: GoogleDriveAccountDeviceRegistryEventReference) => reference.digest]
+  ] as const
+  const conflictingFields = identityFields
+    .filter(([, read]) => references.some(reference => read(reference) !== read(first)))
+    .map(([field]) => field)
+  if (conflictingFields.length > 0) {
+    throw new Error(
+      'Conflicting duplicate account registry event identities exist. Automatic sync is paused for recovery. ' +
+      'Read-only diagnostic: event ' + first.eventId + '; conflicting metadata fields: ' +
+      conflictingFields.join(', ') + '. No cloud records were changed.'
+    )
   }
   return [...references].sort((left, right) => left.fileId.localeCompare(right.fileId))[0] ?? null
 }
@@ -236,14 +244,8 @@ export async function listGoogleDriveAccountDeviceRegistryEvents(input: {
         // every signed event field and content digest. The selected reference
         // is still downloaded and its body digest-verified by the registry
         // reconciler. Any disagreement remains a hard recovery condition.
-        if (existing.workspaceId !== ref.workspaceId ||
-            existing.deviceId !== ref.deviceId ||
-            existing.registrationGeneration !== ref.registrationGeneration ||
-            existing.eventType !== ref.eventType ||
-            existing.digest !== ref.digest) {
-          throw new Error('Conflicting duplicate account registry event identities exist. Automatic sync is paused for recovery.')
-        }
-        if (ref.fileId.localeCompare(existing.fileId) < 0) results.set(ref.eventId, ref)
+        const selected = selectIdenticalEventReferences([existing, ref])
+        if (selected?.fileId === ref.fileId) results.set(ref.eventId, ref)
       } else {
         results.set(ref.eventId, ref)
       }
