@@ -399,7 +399,7 @@ test('rejects a registry membership change during the retirement coverage verifi
   try {
     await assert.rejects(reconcileGoogleDriveAccountDeviceRegistry({
       db, accessToken: 'access-token', workspaceId, dependencies: deps
-    }), /registry changed while retirement coverage was being verified/)
+    }), /registry changed while retirement coverage was being verified\. Changed streams: registrations \(1 before, 2 after\)/)
     assert.equal(listCalls, 2)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_account_device_registrations').get() as { count: number }).count, 0)
   } finally { db.close() }
