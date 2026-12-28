@@ -183,8 +183,8 @@ export function registerDatabaseHandlers(): void {
       SELECT o.id, o.customer_name AS customerName,
         o.customer_phone AS customerPhone, o.item_description AS itemDescription,
         o.quantity, o.notes, o.status,
-        creator.username AS createdByName, o.created_at AS createdAt,
-        accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+        COALESCE(NULLIF(o.created_by_name, ''), creator.username) AS createdByName, o.created_at AS createdAt,
+        COALESCE(o.accepted_by_name, accepter.username) AS acceptedByName, o.accepted_at AS acceptedAt
       FROM orders o
       JOIN users creator ON creator.id = o.created_by
       LEFT JOIN users accepter ON accepter.id = o.accepted_by
@@ -207,9 +207,9 @@ export function registerDatabaseHandlers(): void {
     if (notes.length > 1000) throw new Error('Notes must be 1000 characters or fewer')
     const create = db.transaction(() => {
       const result = db.prepare(`
-        INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id)
+        INSERT INTO orders (customer_name, customer_phone, item_description, quantity, notes, created_by, created_by_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(customerName, customerPhone, itemDescription, quantity, notes, session.id, session.username)
       db.prepare(`
         INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
         VALUES (?, 'create', 'orders', ?, ?)
@@ -228,9 +228,9 @@ export function registerDatabaseHandlers(): void {
       if (!existing) throw new Error('Order not found')
       if (existing.status !== 'pending') throw new Error('This order has already been processed')
       const changed = db.prepare(`
-        UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_at = CURRENT_TIMESTAMP
+        UPDATE orders SET status = 'accepted', accepted_by = ?, accepted_by_name = ?, accepted_at = CURRENT_TIMESTAMP
         WHERE id = ? AND status = 'pending'
-      `).run(session.id, orderId)
+      `).run(session.id, session.username, orderId)
       if (changed.changes !== 1) throw new Error('This order has already been processed')
       db.prepare(`
         INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
@@ -240,8 +240,8 @@ export function registerDatabaseHandlers(): void {
         SELECT o.id, o.customer_name AS customerName,
           o.customer_phone AS customerPhone, o.item_description AS itemDescription,
           o.quantity, o.notes, o.status,
-          creator.username AS createdByName, o.created_at AS createdAt,
-          accepter.username AS acceptedByName, o.accepted_at AS acceptedAt
+          COALESCE(NULLIF(o.created_by_name, ''), creator.username) AS createdByName, o.created_at AS createdAt,
+          COALESCE(o.accepted_by_name, accepter.username) AS acceptedByName, o.accepted_at AS acceptedAt
         FROM orders o
         JOIN users creator ON creator.id = o.created_by
         LEFT JOIN users accepter ON accepter.id = o.accepted_by
