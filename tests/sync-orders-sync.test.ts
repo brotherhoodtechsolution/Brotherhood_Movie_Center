@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { initializeDatabase } from '../src/main/database/schema.ts'
 import { runMigrations } from '../src/main/database/migrations/index.ts'
 import { applyIncomingSyncChange, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
-import { createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
+import { assertValidSyncBootstrapSnapshot, createSyncBootstrapSnapshot, importSyncBootstrapSnapshot } from '../src/main/database/sync-bootstrap.ts'
 import { activateDeviceCredential, registerDeviceCredential } from '../src/main/database/sync-device-credentials.ts'
 
 const sourceDevice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -32,6 +32,15 @@ function addApprovedPeer(db: Database.Database, deviceId: string): void {
     pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
   )
   activateDeviceCredential(db, credential.credentialId)
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize)
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>
+    return Object.fromEntries(Object.keys(object).sort().map(key => [key, canonicalize(object[key])]))
+  }
+  return value
 }
 
 function orderChange(input: {
@@ -160,6 +169,23 @@ test('incoming order creation and acceptance preserve remote actor names without
     const rejected = applyIncomingSyncChange(db, deletion)
     assert.equal(rejected.status, 'conflict')
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders').get() as { count: number }).count, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('previous protocol-v1 checkpoints without an orders field remain valid', () => {
+  const db = createDatabase()
+  try {
+    const current = createSyncBootstrapSnapshot(db)
+    const { orders: _orders, contentSha256: _digest, ...legacyBody } = current
+    const legacy = {
+      ...legacyBody,
+      contentSha256: createHash('sha256')
+        .update(JSON.stringify(canonicalize(legacyBody)))
+        .digest('hex')
+    }
+    assertValidSyncBootstrapSnapshot(legacy)
   } finally {
     db.close()
   }
