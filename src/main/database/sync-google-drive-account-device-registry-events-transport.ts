@@ -111,6 +111,24 @@ function parseReference(value: unknown, workspaceId: string): GoogleDriveAccount
   return { fileId: file.id, workspaceId, eventId: app.eventId, deviceId: app.deviceId,
     registrationGeneration: generation, eventType: app.eventType as GoogleDriveAccountDeviceRegistryEvent['eventType'], digest: app.digest }
 }
+function selectIdenticalEventReferences(
+  references: readonly GoogleDriveAccountDeviceRegistryEventReference[]
+): GoogleDriveAccountDeviceRegistryEventReference | null {
+  if (references.length === 0) return null
+  const first = references[0]
+  if (!first) return null
+  if (references.some((reference) =>
+    reference.workspaceId !== first.workspaceId ||
+    reference.eventId !== first.eventId ||
+    reference.deviceId !== first.deviceId ||
+    reference.registrationGeneration !== first.registrationGeneration ||
+    reference.eventType !== first.eventType ||
+    reference.digest !== first.digest
+  )) {
+    throw new Error('Conflicting duplicate account registry event identities exist. Automatic sync is paused for recovery.')
+  }
+  return [...references].sort((left, right) => left.fileId.localeCompare(right.fileId))[0] ?? null
+}
 async function listByEvent(event: GoogleDriveAccountDeviceRegistryEvent, accessToken: string, fetcher: typeof fetch): Promise<GoogleDriveAccountDeviceRegistryEventReference[]> {
   const url = new URL(API + '/files')
   url.searchParams.set('spaces', 'appDataFolder')
@@ -149,11 +167,11 @@ export async function publishGoogleDriveAccountDeviceRegistryEvent(input: {
   const event = validate(input.event)
   const digest = hash(event)
   const existing = await listByEvent(event, input.accessToken, fetcher)
-  if (existing.length > 1) throw new Error('Duplicate account registry events exist. Automatic sync is paused.')
-  if (existing.length === 1) {
-    if (existing[0].digest !== digest) throw new Error('A different registry event already uses this event identity.')
-    await downloadGoogleDriveAccountDeviceRegistryEvent({ accessToken: input.accessToken, reference: existing[0], fetcher })
-    return existing[0]
+  const existingReference = selectIdenticalEventReferences(existing)
+  if (existingReference) {
+    if (existingReference.digest !== digest) throw new Error('A different registry event already uses this event identity.')
+    await downloadGoogleDriveAccountDeviceRegistryEvent({ accessToken: input.accessToken, reference: existingReference, fetcher })
+    return existingReference
   }
   const boundary = 'bmc_registry_' + event.eventId.replace(/-/g, '')
   const metadata = { name: name(event), mimeType: 'application/json', parents: ['appDataFolder'],
@@ -181,9 +199,12 @@ export async function publishGoogleDriveAccountDeviceRegistryEvent(input: {
         uploaded.deviceId !== event.deviceId || uploaded.registrationGeneration !== event.registrationGeneration ||
         uploaded.eventType !== event.eventType) throw new Error('Drive upload response does not match the published registry event.')
     const confirmed = await listByEvent(event, input.accessToken, fetcher)
-    if (confirmed.length !== 1 || confirmed[0].fileId !== uploaded.fileId) throw new Error('Registry event publication is ambiguous. Retry later.')
-    await downloadGoogleDriveAccountDeviceRegistryEvent({ accessToken: input.accessToken, reference: confirmed[0], fetcher })
-    return confirmed[0]
+    const confirmedReference = selectIdenticalEventReferences(confirmed)
+    if (!confirmedReference || confirmedReference.digest !== digest) {
+      throw new Error('Registry event publication is ambiguous. Retry later.')
+    }
+    await downloadGoogleDriveAccountDeviceRegistryEvent({ accessToken: input.accessToken, reference: confirmedReference, fetcher })
+    return confirmedReference
   } finally { multipart.fill(0); head.fill(0); body.fill(0); tail.fill(0) }
 }
 export async function listGoogleDriveAccountDeviceRegistryEvents(input: {
