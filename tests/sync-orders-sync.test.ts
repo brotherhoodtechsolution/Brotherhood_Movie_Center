@@ -117,7 +117,7 @@ test('local order inserts and acceptance updates enter the ordered cloud journal
   }
 })
 
-test('incoming order creation and acceptance preserve remote actor names without transferring user accounts', () => {
+test('incoming order creation, acceptance, and permanent deletion synchronize with tombstones', () => {
   const db = createDatabase()
   try {
     addApprovedPeer(db, sourceDevice)
@@ -164,16 +164,46 @@ test('incoming order creation and acceptance preserve remote actor names without
       sequence: 3,
       orderId,
       operation: 'DELETE',
-      version: 3
+      version: 3,
+      status: 'accepted',
+      acceptedByName: 'Remote Manager',
+      acceptedAt: '2026-12-28 10:00:00'
     })
-    const rejected = applyIncomingSyncChange(db, deletion)
-    assert.equal(rejected.status, 'conflict')
-    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders').get() as { count: number }).count, 1)
+    const removed = applyIncomingSyncChange(db, deletion)
+    assert.equal(removed.status, 'applied')
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders').get() as { count: number }).count, 0)
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_tombstones WHERE entity_type = 'order' AND entity_sync_id = ?").get(orderId) as { count: number }).count, 1)
+    const staleUpdate = applyIncomingSyncChange(db, orderChange({
+      changeId: '44444444444444444444444444444444', sequence: 4, orderId,
+      operation: 'UPDATE', version: 4, status: 'accepted',
+      acceptedByName: 'Remote Manager', acceptedAt: '2026-12-28 10:00:00'
+    }))
+    assert.equal(staleUpdate.status, 'conflict')
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders').get() as { count: number }).count, 0)
   } finally {
     db.close()
   }
 })
 
+
+test('local permanent deletion writes a DELETE journal event and durable order tombstone', () => {
+  const db = createDatabase()
+  try {
+    const creator = db.prepare("SELECT id FROM users WHERE username = 'local-admin'").get() as { id: number }
+    const inserted = db.prepare("INSERT INTO orders(customer_name, customer_phone, item_description, quantity, notes, status, created_by, created_by_name, accepted_by, accepted_by_name, accepted_at) VALUES ('Finished Customer', '', 'Movie order', 1, '', 'accepted', ?, 'Local Admin', ?, 'Local Admin', '2026-12-28 10:00:00')").run(creator.id, creator.id)
+    const id = Number(inserted.lastInsertRowid)
+    const order = db.prepare('SELECT sync_id, version FROM orders WHERE id = ?').get(id) as { sync_id: string; version: number }
+    db.prepare("DELETE FROM orders WHERE id = ? AND status = 'accepted'").run(id)
+    const event = db.prepare("SELECT operation, entity_type, entity_sync_id, entity_version, payload FROM sync_queue WHERE entity_type = 'order' ORDER BY device_sequence DESC LIMIT 1").get() as { operation: string; entity_type: string; entity_sync_id: string; entity_version: number; payload: string }
+    assert.equal(event.operation, 'DELETE')
+    assert.equal(event.entity_type, 'order')
+    assert.equal(event.entity_sync_id, order.sync_id)
+    assert.equal(event.entity_version, order.version + 1)
+    assert.equal(JSON.parse(event.payload).status, 'accepted')
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM sync_tombstones WHERE entity_type = 'order' AND entity_sync_id = ?").get(order.sync_id) as { count: number }).count, 1)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM orders WHERE id = ?').get(id) as { count: number }).count, 0)
+  } finally { db.close() }
+})
 test('previous protocol-v1 checkpoints without an orders field remain valid', () => {
   const db = createDatabase()
   try {
