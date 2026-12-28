@@ -35,7 +35,8 @@ import {
   Menu,
   X,
   MonitorPlay,
-  ShoppingBag
+  ShoppingBag,
+  RefreshCw
 } from 'lucide-react'
 
 
@@ -168,9 +169,10 @@ interface AppProps {
   session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }
   onLogout: () => void
   locked: boolean
+  onSessionUpdate: (session: { id: number; username: string; role: 'admin' | 'manager' | 'cashier' }) => void
 }
 
-function App({ session, onLogout, locked }: AppProps): React.JSX.Element {
+function App({ session, onLogout, locked, onSessionUpdate }: AppProps): React.JSX.Element {
   const [activePage, setActivePage] = useState(session.role === 'cashier' ? 'Income Management' : 'Dashboard')
   const [settingsSection, setSettingsSection] = useState<string | undefined>('General Settings')
   const [startupPageLoaded, setStartupPageLoaded] = useState(false)
@@ -226,6 +228,8 @@ useEffect(() => {
   const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([])
 
   const [refreshKey, setRefreshKey] = useState(0)
+  const [manualRefreshKey, setManualRefreshKey] = useState(0)
+  const [appRefreshing, setAppRefreshing] = useState(false)
 
   const [databaseError, setDatabaseError] = useState('')
 
@@ -319,6 +323,27 @@ useEffect(() => {
   }, [refreshKey, dateFrom, dateTo])
 
 
+  const handleAppRefresh = async (): Promise<void> => {
+    if (appRefreshing) return
+    setAppRefreshing(true)
+    try {
+      // An administrator can request an immediate cloud cycle as well as
+      // refreshing every mounted page. Other roles refresh their local views.
+      if (session.role === 'admin') {
+        const syncStatus = await window.api.getGoogleDriveSyncStatus()
+        if (syncStatus.accountConnected && syncStatus.automaticWorkspaceConfigured) {
+          await window.api.runGoogleDriveSync()
+        }
+      }
+    } catch (error) {
+      console.warn('Manual refresh could not complete a cloud sync cycle:', error)
+    } finally {
+      setRefreshKey((previous) => previous + 1)
+      setManualRefreshKey((previous) => previous + 1)
+      setAppRefreshing(false)
+    }
+  }
+
   const weeklyChartData = (() => {
   const getDateNumber = (date: EthiopianDate): number => {
     const daysBeforeYear =
@@ -381,7 +406,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
   if (!startupPageLoaded) {
   return (
     <div className="app-shell">
-      <div className="page-content">
+      <div className="page-content" key={manualRefreshKey}>
         Loading Brother Hood...
       </div>
     </div>
@@ -514,6 +539,17 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
             </button>
 
             <button
+              className={`icon-button app-refresh-button ${appRefreshing ? 'is-refreshing' : ''}`}
+              type="button"
+              aria-label="Refresh data and synchronize"
+              title={appRefreshing ? 'Refreshing data and synchronizing…' : 'Refresh data and synchronize'}
+              onClick={() => void handleAppRefresh()}
+              disabled={appRefreshing}
+            >
+              <RefreshCw size={18} />
+            </button>
+
+            <button
               className="icon-button"
               aria-label="Notifications"
               title="Business alerts"
@@ -601,6 +637,8 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
           ) : activePage === 'Settings' ? (
             <SettingsPage
               locked={locked}
+              session={session}
+              onSessionUpdate={onSessionUpdate}
               theme={theme}
               onThemeChange={setTheme}
               initialSection={settingsSection}
