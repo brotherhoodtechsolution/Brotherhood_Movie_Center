@@ -1323,6 +1323,7 @@ test('initial bootstrap transfers UUID-linked business history without changing 
       transactions: 1,
       expenses: 1,
       payments: 1,
+      orders: 0,
       tombstones: 1
     })
     const imported = receiver.prepare(`
