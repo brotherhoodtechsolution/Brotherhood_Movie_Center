@@ -25,10 +25,16 @@ const metadata = (id: string): { id: string; name: string; mimeType: string; tra
   }
 })
 function json(value: unknown): Response {
-  return new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
+  const body = JSON.stringify(value)
+  return new Response(body, { status: 200, headers: {
+    'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body))
+  } })
 }
 function media(value: unknown): Response {
-  return new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
+  const body = JSON.stringify(value)
+  return new Response(body, { status: 200, headers: {
+    'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body))
+  } })
 }
 
 testRunner('discovers and verifies the registered Google workspace owner', async () => {
@@ -45,6 +51,16 @@ testRunner('discovers and verifies the registered Google workspace owner', async
 testRunner('returns null when no owner record exists', async () => {
   const fetcher: typeof fetch = async () => json({ files: [] })
   assert.equal(await discoverGoogleDriveAccountOwner({ accessToken: token, workspaceId, fetcher }), null)
+})
+
+testRunner('rejects a genuinely oversized workspace owner response using its numeric content length', async () => {
+  const fetcher: typeof fetch = async () => new Response('{}', {
+    status: 200, headers: { 'content-type': 'application/json', 'content-length': String(16 * 1024 + 1) }
+  })
+  await assert.rejects(
+    discoverGoogleDriveAccountOwner({ accessToken: token, workspaceId, fetcher }),
+    /response exceeds the size limit/
+  )
 })
 
 testRunner('rejects owner metadata bound to another workspace', async () => {
