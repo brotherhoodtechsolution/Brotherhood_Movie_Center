@@ -446,11 +446,25 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
   const referenceDigest = (items: readonly unknown[]): string => digest([...items].sort((left, right) =>
     canonical(left).localeCompare(canonical(right))))
   const expectedEventReferences = verifiedEventReferences.map(item => item.reference)
-  if (referenceDigest(registrationsAfterCoverage) !== referenceDigest(references) ||
-      referenceDigest(eventsAfterCoverage) !== referenceDigest(expectedEventReferences) ||
-      referenceDigest(finalizationsAfterCoverage) !== referenceDigest(finalizationReferences) ||
-      referenceDigest(retirementEventsAfterCoverage) !== referenceDigest(retirementEventReferences)) {
-    throw new Error('The Google account device registry changed while retirement coverage was being verified. Retry synchronization to verify the complete current membership.')
+  const changedStreams: string[] = []
+  if (referenceDigest(registrationsAfterCoverage) !== referenceDigest(references)) {
+    changedStreams.push('registrations (' + references.length + ' before, ' + registrationsAfterCoverage.length + ' after)')
+  }
+  if (referenceDigest(eventsAfterCoverage) !== referenceDigest(expectedEventReferences)) {
+    changedStreams.push('registry events (' + expectedEventReferences.length + ' before, ' + eventsAfterCoverage.length + ' after)')
+  }
+  if (referenceDigest(finalizationsAfterCoverage) !== referenceDigest(finalizationReferences)) {
+    changedStreams.push('retirement finalizations (' + finalizationReferences.length + ' before, ' + finalizationsAfterCoverage.length + ' after)')
+  }
+  if (referenceDigest(retirementEventsAfterCoverage) !== referenceDigest(retirementEventReferences)) {
+    changedStreams.push('retirement events (' + retirementEventReferences.length + ' before, ' + retirementEventsAfterCoverage.length + ' after)')
+  }
+  if (changedStreams.length > 0) {
+    throw new Error(
+      'The Google account device registry changed while retirement coverage was being verified. ' +
+      'Changed streams: ' + changedStreams.join('; ') +
+      '. Retry synchronization to verify the complete current membership.'
+    )
   }
 
   verifiedCredentialDigests.sort((a, b) =>
