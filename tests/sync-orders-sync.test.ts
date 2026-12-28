@@ -178,7 +178,8 @@ test('previous protocol-v1 checkpoints without an orders field remain valid', ()
   const db = createDatabase()
   try {
     const current = createSyncBootstrapSnapshot(db)
-    const { orders: _orders, contentSha256: _digest, ...legacyBody } = current
+    const legacyBody = Object.fromEntries(Object.entries(current)
+      .filter(([key]) => key !== 'orders' && key !== 'contentSha256'))
     const legacy = {
       ...legacyBody,
       contentSha256: createHash('sha256')
