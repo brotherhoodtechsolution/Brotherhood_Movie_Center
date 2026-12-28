@@ -4,7 +4,7 @@ import { LockKeyhole, ShieldCheck } from 'lucide-react'
 type UserRole = 'admin' | 'manager' | 'cashier'
 interface AuthSession { id: number; username: string; role: UserRole }
 interface AuthGateProps {
-  children: (session: AuthSession, logout: () => Promise<void>, locked: boolean) => ReactNode
+  children: (session: AuthSession, logout: () => Promise<void>, locked: boolean, updateSession: (session: AuthSession) => void) => ReactNode
 }
 
 export default function AuthGate({ children }: AuthGateProps): React.JSX.Element {
@@ -77,6 +77,8 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
       for (const eventName of events) window.removeEventListener(eventName, reportActivity)
     }
   }, [session, locked])
+  const updateSession = (nextSession: AuthSession): void => { setSession(nextSession) }
+
   const logout = async (): Promise<void> => {
     await window.api.logout()
     setSession(null)
@@ -179,7 +181,7 @@ export default function AuthGate({ children }: AuthGateProps): React.JSX.Element
 
   if (session) return (
     <>
-      {children(session, logout, locked)}
+      {children(session, logout, locked, updateSession)}
       {locked && (
         <div className="auth-lock-overlay">
           <div className="auth-screen">
