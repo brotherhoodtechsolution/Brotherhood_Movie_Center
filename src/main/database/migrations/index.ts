@@ -32,6 +32,7 @@ import { syncConflictResolutionAuditMigration } from './029_sync_conflict_resolu
 import { googleDriveAccountDeviceRetirementCoverageMigration } from './030_google_drive_account_device_retirement_coverage.ts'
 import { rfc4122EntitySyncIdsMigration } from './031_rfc4122_entity_sync_ids.ts'
 import { orderCloudSyncMigration } from './032_orders_cloud_sync.ts'
+import { orderDeletionSyncMigration } from './033_order_deletion_sync.ts'
 
 export interface Migration {
   version: number
@@ -71,7 +72,8 @@ const migrations: Migration[] = [
   syncConflictResolutionAuditMigration,
   googleDriveAccountDeviceRetirementCoverageMigration,
   rfc4122EntitySyncIdsMigration,
-  orderCloudSyncMigration
+  orderCloudSyncMigration,
+  orderDeletionSyncMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

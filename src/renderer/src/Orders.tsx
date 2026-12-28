@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { CheckCircle2, ClipboardList, Plus, RefreshCw, ShoppingBag } from 'lucide-react'
+import { CheckCircle2, ClipboardList, Plus, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react'
 
 interface Order {
   id: number
@@ -21,7 +21,7 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
-export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.Element {
+export default function OrdersPage({ locked, role }: { locked: boolean; role: 'admin' | 'manager' | 'cashier' }): React.JSX.Element {
   const [orders, setOrders] = useState<Order[]>([])
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -95,6 +95,23 @@ export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.E
     }
   }
 
+  const deleteOrder = async (order: Order): Promise<void> => {
+    if (role === 'cashier' || order.status !== 'accepted') return
+    const confirmed = window.confirm(`Permanently delete finished order #${order.id} for ${order.customerName}? This removes it from every synchronized computer and cannot be undone.`)
+    if (!confirmed) return
+    setBusy(true)
+    setError('')
+    try {
+      await window.api.deleteOrder(order.id)
+      setOrders((current) => current.filter((item) => item.id !== order.id))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to delete order')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canManageOrders = role === 'admin' || role === 'manager'
   const pendingCount = orders.filter((order) => order.status === 'pending').length
 
   return (
@@ -103,14 +120,14 @@ export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.E
         <div className="orders-intro-icon"><ShoppingBag size={24} /></div>
         <div>
           <h2>Order management</h2>
-          <p>Create customer orders manually, then accept them when confirmed.</p>
+          <p>View customer orders and accept them when confirmed. Finished orders can be deleted by Admin or Manager.</p>
         </div>
         <div className="orders-pending-count"><strong>{pendingCount}</strong><span>Pending orders</span></div>
       </section>
 
       {error && <div className="database-error" role="alert">{error}</div>}
 
-      <section className="panel orders-create-panel">
+      {canManageOrders && <section className="panel orders-create-panel">
         <div className="orders-section-heading"><Plus size={18} /><h3>Enter a customer order</h3></div>
         <form className="orders-form" onSubmit={(event) => void createOrder(event)}>
           <label>Customer name<input value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={100} required placeholder="Customer name" disabled={busy} /></label>
@@ -120,7 +137,7 @@ export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.E
           <label className="orders-notes-field">Notes <span>(optional)</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} rows={2} placeholder="Extra details" disabled={busy} /></label>
           <button className="primary-button" type="submit" disabled={busy}><Plus size={16} /> Save pending order</button>
         </form>
-      </section>
+      </section>}
 
       <section className="panel orders-list-panel">
         <div className="orders-section-heading"><ClipboardList size={18} /><h3>Orders</h3><button className="orders-refresh" onClick={() => { setLoading(true); void loadOrders() }} disabled={loading || busy}><RefreshCw size={14} /> Refresh</button></div>
@@ -133,7 +150,7 @@ export default function OrdersPage({ locked }: { locked: boolean }): React.JSX.E
               <td><span className={`orders-status orders-status-${order.status}`}>{order.status}</span></td>
               <td>{formatDate(order.createdAt)}<small>Entered by {order.createdByName}</small></td>
               <td>{order.acceptedByName ? <>{order.acceptedByName}<small>{order.acceptedAt ? formatDate(order.acceptedAt) : ''}</small></> : '—'}</td>
-              <td>{order.status === 'pending' ? <button className="orders-accept-button" onClick={() => void acceptOrder(order)} disabled={busy}><CheckCircle2 size={15} /> Accept</button> : '—'}</td>
+              <td>{order.status === 'pending' ? <button className="orders-accept-button" onClick={() => void acceptOrder(order)} disabled={busy}><CheckCircle2 size={15} /> Accept</button> : order.status === 'accepted' && canManageOrders ? <button className="orders-accept-button" onClick={() => void deleteOrder(order)} disabled={busy} title="Permanently delete finished order"><Trash2 size={15} /> Delete</button> : '—'}</td>
             </tr>)}
           </tbody></table></div>
         )}

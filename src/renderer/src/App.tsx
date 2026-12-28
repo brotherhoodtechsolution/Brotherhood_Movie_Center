@@ -46,7 +46,7 @@ type AppTheme = 'dark' | 'royal' | 'midnight' | 'forest' | 'ocean'
 const canAccessPage = (page: string, role: 'admin' | 'manager' | 'cashier'): boolean => {
   if (role === 'admin') return true
   if (role === 'manager') return !['User Management', 'Backup & Restore', 'Settings', 'Internet Sync'].includes(page)
-  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills'].includes(page)
+  return ['Dashboard', 'Income Management', 'Expense Management', 'Unpaid Bills', 'Orders'].includes(page)
 }
 
 const navigation = [
@@ -613,7 +613,7 @@ const chartAxisMax = Math.ceil(chartMaxValue / 1000) * 1000
         <div className="page-content" key={manualRefreshKey}>
           {databaseError && <div className="database-error">Database error: {databaseError}</div>}
           {activePage === 'Orders' ? (
-            <OrdersPage locked={locked} />
+            <OrdersPage locked={locked} role={session.role} />
           ) : activePage === 'Year Management' ? (
             <YearManagement />
           ) : activePage === 'Daily Accounting' ? (

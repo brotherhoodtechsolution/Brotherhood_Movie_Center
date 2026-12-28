@@ -30,6 +30,7 @@ const api = {
   getOrders: () => ipcRenderer.invoke('orders:list'),
   createOrder: (data: { customerName: string; customerPhone: string; itemDescription: string; quantity: number; notes: string }) => ipcRenderer.invoke('orders:create', data),
   acceptOrder: (id: number) => ipcRenderer.invoke('orders:accept', id),
+  deleteOrder: (id: number) => ipcRenderer.invoke('orders:delete', id),
   getUsers: () => ipcRenderer.invoke('users:list'),
   createUser: (data: { username: string; password: string; role: 'admin' | 'manager' | 'cashier' }) => ipcRenderer.invoke('users:create', data),
   updateUser: (data: { id: number; role: 'admin' | 'manager' | 'cashier'; isActive: boolean }) => ipcRenderer.invoke('users:update', data),

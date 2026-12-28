@@ -375,7 +375,7 @@ function validateSnapshot(snapshot: SyncBootstrapSnapshot): BootstrapBody {
   for (const item of body.tombstones) {
     assertUuid(item.entitySyncId, 'tombstone entity')
     assertUuid(item.originDeviceId, 'tombstone origin')
-    if (!['business_day', 'transaction', 'expense'].includes(item.entityType) ||
+    if (!['business_day', 'transaction', 'expense', 'order'].includes(item.entityType) ||
         !Number.isSafeInteger(item.entityVersion) || item.entityVersion < 1 || !item.deletedAt ||
         !Number.isFinite(Date.parse(item.deletedAt))) {
       throw new Error('Invalid tombstone in bootstrap.')
