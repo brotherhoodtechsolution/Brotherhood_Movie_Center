@@ -5,7 +5,7 @@ import Database from 'better-sqlite3'
 import { receiveGoogleDriveAccountCloudChanges } from '../src/main/database/sync-google-drive-account-cloud-receiver.ts'
 import { googleDriveCloudReceiveStagingMigration } from '../src/main/database/migrations/028_google_drive_cloud_receive_staging.ts'
 import { googleDriveAccountDeviceRetirementCoverageMigration } from '../src/main/database/migrations/030_google_drive_account_device_retirement_coverage.ts'
-import type { IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
+import { SyncDependencyPendingError, type IncomingSyncChange } from '../src/main/database/sync-incoming.ts'
 
 const workspaceId = '33333333-3333-4333-8333-333333333333'
 const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -402,6 +402,52 @@ test('replays multiple registered origins independently from their checkpoint cu
         { origin_device_id: secondRemoteId, last_applied_sequence: 2 }
       ]
     )
+  } finally { db.close() }
+})
+
+test('keeps a missing-parent origin pending while continuing to apply another origin', async () => {
+  const db = dbFixture()
+  const secondRemoteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const changes = [validCloudChange(1, remoteId), validCloudChange(1, secondRemoteId)]
+  const references = changes.map(cloudReference)
+  const applied: string[] = []
+  try {
+    for (const origin of [remoteId, secondRemoteId]) {
+      db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'restored cloud origin', 'cloud')").run(origin)
+      db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(origin)
+      db.prepare("INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, 0)").run(workspaceId, origin)
+    }
+    const result = await receiveGoogleDriveAccountCloudChanges({
+      db, accessToken: token, workspaceId,
+      registeredDeviceIds: new Set([remoteId, secondRemoteId]),
+      fetcher: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/changes/startPageToken')) return driveResponse({ startPageToken: 'initial-feed-token' })
+        if (url.pathname.endsWith('/files')) return driveResponse({ files: references })
+        const fileId = url.pathname.split('/').at(-1)
+        const index = references.findIndex(item => item.id === fileId)
+        if (index < 0) throw new Error('Unexpected cloud file download.')
+        return driveResponse(changes[index])
+      },
+      applyChange: (change) => {
+        if (change.originDeviceId === remoteId) {
+          throw new SyncDependencyPendingError('Parent transaction has not arrived yet.')
+        }
+        applied.push(change.originDeviceId + ':' + change.deviceSequence)
+        db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = ? WHERE workspace_id = ? AND origin_device_id = ?')
+          .run(change.deviceSequence, workspaceId, change.originDeviceId)
+        db.prepare('UPDATE sync_state SET last_server_sequence = ? WHERE device_id = ?')
+          .run(change.deviceSequence, change.originDeviceId)
+        return { status: 'applied', changeId: change.changeId, lastSequence: change.deviceSequence }
+      }
+    })
+    assert.deepEqual(applied, [secondRemoteId + ':1'])
+    assert.equal(result.applied, 1)
+    assert.equal(result.waitingForSequence, 1)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, remoteId) as { last_applied_sequence: number }).last_applied_sequence, 0)
+    assert.equal((db.prepare('SELECT last_applied_sequence FROM sync_cloud_receive_cursors WHERE workspace_id = ? AND origin_device_id = ?')
+      .get(workspaceId, secondRemoteId) as { last_applied_sequence: number }).last_applied_sequence, 1)
   } finally { db.close() }
 })
 
