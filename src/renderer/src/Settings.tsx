@@ -11,7 +11,8 @@ import {
   Bell,
   Monitor,
   Cloud,
-  ChevronRight
+  ChevronRight,
+  RefreshCw
 } from 'lucide-react'
 
 const settingSections = [
