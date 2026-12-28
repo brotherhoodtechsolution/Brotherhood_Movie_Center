@@ -37,6 +37,67 @@ export const orderCloudSyncMigration: Migration = {
     `)
     for (const order of legacy) updateLegacy.run(randomUUID(), order.created_by, order.id)
 
+    // Orders created before this migration had no stable sync identity or journal
+    // events. Publish one INSERT per legacy order so already-paired devices can
+    // receive their history; checkpoint receivers use the snapshot sequence as
+    // their baseline and therefore do not replay these same events.
+    const localDevice = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (localDevice?.setting_value && legacy.length) {
+      const incrementSequence = db.prepare(`
+        INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 1)
+        ON CONFLICT(device_id) DO UPDATE
+          SET next_sequence = sync_device_counters.next_sequence + 1
+      `)
+      const readSequence = db.prepare(
+        'SELECT next_sequence FROM sync_device_counters WHERE device_id = ?'
+      )
+      const enqueueLegacy = db.prepare(`
+        INSERT INTO sync_queue(
+          id, device_id, entity_type, entity_sync_id, operation, payload,
+          sync_status, retry_count, protocol_version, device_sequence,
+          entity_version, origin_device_id
+        ) VALUES (
+          lower(hex(randomblob(16))), ?, 'order', ?, 'INSERT', ?,
+          'pending', 0, 1, ?, ?, ?
+        )
+      `)
+      const readOrder = db.prepare(`
+        SELECT sync_id, customer_name, customer_phone, item_description,
+          quantity, notes, status, created_by_name, created_at,
+          accepted_by_name, accepted_at, version
+        FROM orders WHERE id = ?
+      `)
+      for (const legacyOrder of legacy) {
+        const item = readOrder.get(legacyOrder.id) as {
+          sync_id: string; customer_name: string; customer_phone: string
+          item_description: string; quantity: number; notes: string; status: string
+          created_by_name: string; created_at: string; accepted_by_name: string | null
+          accepted_at: string | null; version: number
+        } | undefined
+        if (!item?.sync_id) continue
+        incrementSequence.run(localDevice.setting_value)
+        const sequence = readSequence.get(localDevice.setting_value) as { next_sequence: number }
+        const payload = JSON.stringify({
+          syncId: item.sync_id,
+          customerName: item.customer_name,
+          customerPhone: item.customer_phone,
+          itemDescription: item.item_description,
+          quantity: item.quantity,
+          notes: item.notes,
+          status: item.status,
+          createdByName: item.created_by_name,
+          createdAt: item.created_at,
+          acceptedByName: item.accepted_by_name,
+          acceptedAt: item.accepted_at,
+          version: item.version
+        })
+        enqueueLegacy.run(localDevice.setting_value, item.sync_id, payload,
+          sequence.next_sequence, item.version, localDevice.setting_value)
+      }
+    }
+
     db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_sync_id ON orders(sync_id);
       CREATE INDEX IF NOT EXISTS idx_orders_updated_at ON orders(updated_at);
