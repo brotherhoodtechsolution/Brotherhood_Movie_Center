@@ -101,7 +101,7 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
   const applyOne = (item: DecryptedIncomingEvent): AccountUserEventApplyStatus => {
     const result = applyIncomingAccountUserPayload({
       db: input.db, workspaceId: input.workspaceId, senderDeviceId: item.senderDeviceId,
-      eventId: item.event.eventId, eventDigestSha256: item.eventDigestSha256, payload: item.payload
+      senderRegistrationGeneration: item.event.senderRegistrationGeneration, eventId: item.event.eventId, eventDigestSha256: item.eventDigestSha256, payload: item.payload
     })
     if (result.status === 'applied') applied += 1
     else if (result.status === 'stale') stale += 1
