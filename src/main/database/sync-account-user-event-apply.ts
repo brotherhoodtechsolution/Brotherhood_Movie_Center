@@ -113,11 +113,11 @@ function tryLinkRecoveredAdministrator(
   ).get(payload.username, localAdmin.id)
   if (conflict) throw new Error('The synchronized administrator username is already used by another local account.')
   db.prepare(`
-    UPDATE users SET sync_id = ?, username = ?, role = 'admin', app_role = 'admin', is_active = 1,
+    UPDATE users SET sync_id = ?, username = ?, role = 'admin', app_role = 'admin', is_active = 1, created_at = ?,
       sync_revision = ?, sync_payload_digest = ?, sync_origin_device_id = ?,
       sync_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(payload.syncId, payload.username, payload.revision, payloadDigest, senderDeviceId, localAdmin.id)
+  `).run(payload.syncId, payload.username, payload.createdAt, payload.revision, payloadDigest, senderDeviceId, localAdmin.id)
   db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
   // Keep the locally recovered password. Queue it as the next revision, based
   // on the remote administrator snapshot that established the shared identity.
@@ -178,6 +178,14 @@ export function applyIncomingAccountUserPayload(input: {
       }
       if (!payload.snapshot && payload.parentRevision !== 0) {
         return recordConflict(input.db, input.eventId, 'The account change is missing its initial account snapshot.')
+      }
+      if (payload.snapshot && payload.role === 'admin') {
+        const activeAdmins = input.db.prepare(
+          "SELECT COUNT(*) AS count FROM users WHERE app_role = 'admin' AND is_active = 1"
+        ).get() as { count: number }
+        if (activeAdmins.count > 0) {
+          return recordConflict(input.db, input.eventId, 'Administrator identity linking is required before importing a separate administrator snapshot.')
+        }
       }
       const duplicateName = input.db.prepare(
         'SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1'
