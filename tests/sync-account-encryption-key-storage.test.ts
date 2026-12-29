@@ -18,6 +18,13 @@ function createDatabase(deviceId = DEVICE_ID): Database.Database {
   db.exec(`
     CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
     CREATE TABLE devices(id TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE sync_account_encryption_key_state(
+      device_id TEXT PRIMARY KEY,
+      protocol_version INTEGER NOT NULL,
+      public_key_fingerprint_sha256 TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
   `)
   db.prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?)").run(deviceId)
   db.prepare("INSERT INTO devices(id, status) VALUES (?, 'active')").run(deviceId)
@@ -152,6 +159,30 @@ test('account encryption key refuses access when the local device is revoked', a
       }),
       /Local device is not active/
     )
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('missing primary and recovery copies never generate a replacement for a recorded identity', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bmc-account-encryption-missing-'))
+  const db = createDatabase()
+  const storageDirectory = join(root, 'user-data', 'secure-sync')
+  const recoveryDirectory = join(root, 'documents', 'Backups', 'secure-sync')
+  try {
+    await ensureLocalAccountEncryptionKey({
+      db, safeStorage: createTestSafeStorage(), storageDirectory, recoveryDirectory, platform: 'win32'
+    })
+    unlinkSync(join(storageDirectory, 'account-encryption-key.json'))
+    rmSync(recoveryDirectory, { recursive: true, force: true })
+    await assert.rejects(
+      ensureLocalAccountEncryptionKey({
+        db, safeStorage: createTestSafeStorage(), storageDirectory, recoveryDirectory, platform: 'win32'
+      }),
+      /recorded device identity exists but its private key and recovery copy are missing/
+    )
+    assert.equal(existsSync(join(storageDirectory, 'account-encryption-key.json')), false)
   } finally {
     db.close()
     rmSync(root, { recursive: true, force: true })
