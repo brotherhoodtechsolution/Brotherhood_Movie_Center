@@ -122,8 +122,23 @@ function validateEvent(value: unknown): AccountUserSyncEvent {
 }
 
 function bodyOf(event: AccountUserSyncEvent): AccountUserSyncEventBody {
-  const { encryptedEnvelopeBase64: _encrypted, signatureBase64Url: _signature, ...body } = event
-  return body
+  return {
+    protocolVersion: event.protocolVersion,
+    eventId: event.eventId,
+    workspaceId: event.workspaceId,
+    senderDeviceId: event.senderDeviceId,
+    senderRegistrationGeneration: event.senderRegistrationGeneration,
+    senderSigningBindingId: event.senderSigningBindingId,
+    senderSigningKeyFingerprintSha256: event.senderSigningKeyFingerprintSha256,
+    recipientDeviceId: event.recipientDeviceId,
+    recipientRegistrationGeneration: event.recipientRegistrationGeneration,
+    recipientEncryptionBindingId: event.recipientEncryptionBindingId,
+    recipientEncryptionKeyFingerprintSha256: event.recipientEncryptionKeyFingerprintSha256,
+    accountSyncId: event.accountSyncId,
+    revision: event.revision,
+    envelopeDigestSha256: event.envelopeDigestSha256,
+    createdAt: event.createdAt
+  }
 }
 
 function contextOf(event: AccountUserSyncEvent): AccountCredentialEnvelopeContext {
