@@ -52,6 +52,7 @@ export const accountUserEventLedgerMigration: Migration = {
         change_id TEXT NOT NULL,
         recipient_device_id TEXT NOT NULL,
         recipient_registration_generation INTEGER NOT NULL CHECK (recipient_registration_generation > 0),
+        delivery_kind TEXT NOT NULL DEFAULT 'revision' CHECK (delivery_kind IN ('revision', 'snapshot')),
         event_id TEXT NOT NULL UNIQUE,
         event_json TEXT NOT NULL CHECK (json_valid(event_json)),
         event_digest_sha256 TEXT NOT NULL CHECK (length(event_digest_sha256) = 64),
@@ -97,7 +98,7 @@ export const accountUserEventLedgerMigration: Migration = {
       END;
 
       CREATE TRIGGER IF NOT EXISTS trg_sync_account_user_delivery_content_immutable
-      BEFORE UPDATE OF change_id, recipient_device_id, event_id, event_json, event_digest_sha256 ON sync_account_user_event_deliveries
+      BEFORE UPDATE OF change_id, recipient_device_id, recipient_registration_generation, delivery_kind, event_id, event_json, event_digest_sha256 ON sync_account_user_event_deliveries
       BEGIN
         SELECT RAISE(ABORT, 'account user delivery content is immutable');
       END;
