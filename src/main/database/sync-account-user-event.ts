@@ -86,6 +86,7 @@ export function validateAccountUserSyncPayload(value: unknown): AccountUserSyncP
       typeof item.snapshot !== 'boolean' ||
       typeof item.actorSyncId !== 'string' || !UUID.test(item.actorSyncId) ||
       !['snapshot', 'create', 'update', 'username', 'password', 'password-reset', 'admin-recovery'].includes(String(item.action)) ||
+      (item.snapshot !== (item.action === 'snapshot')) ||
       (item.snapshot && (item.parentRevision !== 0 || item.parentDigestSha256 !== null)) ||
       (!item.snapshot && Number(item.revision) !== Number(item.parentRevision) + 1) ||
       typeof item.username !== 'string' || item.username.trim() !== item.username ||
