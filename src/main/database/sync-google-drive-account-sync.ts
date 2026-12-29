@@ -114,9 +114,8 @@ function ensureWorkspaceAdminIdentityLinkPending(db: Database.Database, workspac
       ownerDeviceId = baseline?.origin_device_id
       if (ownerDeviceId) {
         db.prepare(`
-          INSERT INTO app_settings (setting_key, setting_value, updated_at)
-          VALUES ('google_drive_auto_workspace_owner_device_id', ?, CURRENT_TIMESTAMP)
-          ON CONFLICT(setting_key) DO NOTHING
+          INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+          VALUES ('google_drive_auto_workspace_owner_device_id', ?)
         `).run(ownerDeviceId)
       }
     }
