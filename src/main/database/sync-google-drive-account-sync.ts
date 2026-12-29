@@ -97,6 +97,46 @@ const VERIFIED_CHECKPOINT_CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
 const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
 
+function ensureWorkspaceAdminIdentityLinkPending(db: Database.Database, workspaceId: string): void {
+  const storedOwner = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_owner_device_id'"
+  ).get() as { setting_value: string } | undefined
+  let ownerDeviceId = storedOwner?.setting_value
+  if (!ownerDeviceId) {
+    const baselineTable = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_cloud_snapshot_source_baselines'"
+    ).get()
+    if (baselineTable) {
+      const baseline = db.prepare(`
+        SELECT origin_device_id FROM sync_cloud_snapshot_source_baselines
+        WHERE workspace_id = ? ORDER BY rowid LIMIT 1
+      `).get(workspaceId) as { origin_device_id: string } | undefined
+      ownerDeviceId = baseline?.origin_device_id
+      if (ownerDeviceId) {
+        db.prepare(`
+          INSERT INTO app_settings (setting_key, setting_value, updated_at)
+          VALUES ('google_drive_auto_workspace_owner_device_id', ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(setting_key) DO NOTHING
+        `).run(ownerDeviceId)
+      }
+    }
+  }
+  const local = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  const linked = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'"
+  ).get() as { setting_value: string } | undefined
+  if (ownerDeviceId && local?.setting_value && local.setting_value !== ownerDeviceId &&
+      linked?.setting_value !== 'true') {
+    db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value, updated_at)
+      VALUES ('google_drive_auto_admin_account_link_pending', 'true', CURRENT_TIMESTAMP)
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+    `).run()
+  }
+}
+
 function checkpointCacheMatches(
   cached: VerifiedCheckpointCacheEntry | undefined,
   workspaceId: string,
@@ -287,6 +327,7 @@ export function runGoogleDriveAccountSync(input: {
       google_drive_auto_last_error: ''
     })
     try {
+      ensureWorkspaceAdminIdentityLinkPending(input.db, input.workspaceId)
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
