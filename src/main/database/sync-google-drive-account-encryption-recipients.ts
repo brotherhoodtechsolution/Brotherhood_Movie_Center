@@ -21,6 +21,9 @@ import {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export interface GoogleDriveAccountEncryptionRecipient {
+  registration: GoogleDriveAccountDeviceRegistration
+  signingBinding: GoogleDriveAccountDeviceCredentialBinding
+  encryptionBinding: GoogleDriveAccountDeviceEncryptionKeyBinding
   deviceId: string
   deviceName: string
   registrationGeneration: number
@@ -129,6 +132,9 @@ export async function discoverGoogleDriveAccountEncryptionRecipients(input: {
     }
     if (row.device_id !== local.setting_value) {
       recipients.push({
+        registration,
+        signingBinding,
+        encryptionBinding,
         deviceId: row.device_id,
         deviceName: registration.deviceName,
         registrationGeneration: row.registration_generation,
