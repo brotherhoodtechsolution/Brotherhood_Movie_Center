@@ -61,7 +61,8 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
     SELECT change_id, account_sync_id, revision, parent_revision, parent_digest_sha256,
       payload_digest_sha256, payload_json, origin_device_id, created_at
     FROM sync_account_user_changes
-    WHERE origin_device_id IS NULL OR origin_device_id = ?
+    WHERE (origin_device_id IS NULL OR origin_device_id = ?)
+      AND EXISTS (SELECT 1 FROM users u WHERE u.sync_id = sync_account_user_changes.account_sync_id)
     ORDER BY account_sync_id, revision
   `).all(localDeviceId) as AccountUserChangeRow[]
   let eventsPublished = 0
