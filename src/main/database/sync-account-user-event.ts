@@ -22,6 +22,9 @@ const SIGNATURE_CONTEXT = Buffer.from('BMC-ACCOUNT-USER-EVENT-V1:', 'utf8')
 export interface AccountUserSyncPayload {
   syncId: string
   revision: number
+  parentRevision: number
+  parentDigestSha256: string | null
+  snapshot: boolean
   username: string
   role: 'admin' | 'manager' | 'cashier'
   isActive: boolean
@@ -72,9 +75,15 @@ function validatePayload(value: unknown): AccountUserSyncPayload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Account user payload is invalid.')
   const item = value as Record<string, unknown>
   if (Object.keys(item).sort().join(',') !==
-      ['syncId', 'revision', 'username', 'role', 'isActive', 'passwordHash', 'createdAt', 'updatedAt'].sort().join(',') ||
+      ['syncId', 'revision', 'parentRevision', 'parentDigestSha256', 'snapshot', 'username', 'role', 'isActive', 'passwordHash', 'createdAt', 'updatedAt'].sort().join(',') ||
       typeof item.syncId !== 'string' || !UUID.test(item.syncId) ||
       !Number.isSafeInteger(item.revision) || Number(item.revision) < 1 ||
+      !Number.isSafeInteger(item.parentRevision) || Number(item.parentRevision) < 0 ||
+      Number(item.parentRevision) >= Number(item.revision) ||
+      (item.parentRevision === 0 ? item.parentDigestSha256 !== null : typeof item.parentDigestSha256 !== 'string' || !HASH.test(item.parentDigestSha256)) ||
+      typeof item.snapshot !== 'boolean' ||
+      (item.snapshot && (item.parentRevision !== 0 || item.parentDigestSha256 !== null)) ||
+      (!item.snapshot && Number(item.revision) !== Number(item.parentRevision) + 1) ||
       typeof item.username !== 'string' || item.username.trim() !== item.username ||
       item.username.length < 1 || item.username.length > 64 ||
       !['admin', 'manager', 'cashier'].includes(String(item.role)) ||
