@@ -117,7 +117,7 @@ function recordPublishedSnapshotBaseline(
     const linked = db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'"
     ).get() as { setting_value: string } | undefined
-    if (local?.setting_value && local.setting_value !== sourceDeviceId && linked?.setting_value !== 'true') {
+    if (local?.setting_value && local.setting_value !== (owner?.setting_value ?? sourceDeviceId) && linked?.setting_value !== 'true') {
       db.prepare(`
         INSERT INTO app_settings (setting_key, setting_value, updated_at)
         VALUES ('google_drive_auto_admin_account_link_pending', 'true', CURRENT_TIMESTAMP)
