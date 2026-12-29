@@ -279,7 +279,6 @@ export function applyIncomingAccountUserPayload(input: {
       payload.username, payload.passwordHash, payload.role === 'admin' ? 'admin' : 'staff', payload.role,
       payload.isActive ? 1 : 0, payload.updatedAt, payload.revision, payloadDigest, input.senderDeviceId, existing.id
     )
-    recordRelayedLocalAccountUserSnapshot(input.db, existing.id)
     recordRelayedLocalAccountUserChange(input.db, payload)
     input.db.prepare(`
       INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
