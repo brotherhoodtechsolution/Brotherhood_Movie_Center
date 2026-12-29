@@ -126,8 +126,14 @@ function ensureWorkspaceAdminIdentityLinkPending(db: Database.Database, workspac
   const linked = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'"
   ).get() as { setting_value: string } | undefined
-  if (ownerDeviceId && local?.setting_value && local.setting_value !== ownerDeviceId &&
-      linked?.setting_value !== 'true') {
+  if (ownerDeviceId && local?.setting_value === ownerDeviceId) {
+    db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
+    db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value)
+      VALUES ('google_drive_auto_admin_account_link_complete', 'true')
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
+    `).run()
+  } else if (ownerDeviceId && local?.setting_value && linked?.setting_value !== 'true') {
     db.prepare(`
       INSERT INTO app_settings (setting_key, setting_value)
       VALUES ('google_drive_auto_admin_account_link_pending', 'true')
