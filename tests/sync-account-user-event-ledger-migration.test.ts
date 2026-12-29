@@ -63,8 +63,8 @@ test('encrypted delivery content is immutable while delivery status can advance'
     accountUserEventLedgerMigration.up(db)
     const change = db.prepare('SELECT change_id FROM sync_account_user_changes WHERE account_sync_id = ?').get(accountId) as { change_id: string }
     db.prepare(`
-      INSERT INTO sync_account_user_event_deliveries (delivery_id, change_id, recipient_device_id, event_id, event_json, event_digest_sha256)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO sync_account_user_event_deliveries (delivery_id, change_id, recipient_device_id, recipient_registration_generation, event_id, event_json, event_digest_sha256)
+      VALUES (?, ?, ?, 1, ?, ?, ?)
     `).run('cccccccc-cccc-4ccc-8ccc-cccccccccccc', change.change_id,
       'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
       '{"encryptedEnvelopeBase64":"ciphertext"}', 'a'.repeat(64))
