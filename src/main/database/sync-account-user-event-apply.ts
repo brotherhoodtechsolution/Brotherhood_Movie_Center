@@ -178,6 +178,16 @@ export function applyIncomingAccountUserPayload(input: {
       return { status: inbox.status }
     }
     const existing = readExistingUser(input.db, payload.syncId)
+    if (!existing && payload.snapshot && payload.action === 'snapshot' && payload.role === 'admin') {
+      const recoveryRequired = input.db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_recovery_required'"
+      ).get() as { setting_value: string } | undefined
+      if (recoveryRequired?.setting_value === 'true') {
+        const reason = 'Complete local administrator recovery before linking the shared administrator account.'
+        updateInboxStatus(input.db, input.eventId, 'waiting', reason)
+        return { status: 'waiting', reason }
+      }
+    }
     if (!existing) {
       const linkRecoveredAdmin = input.db.transaction(() =>
         tryLinkRecoveredAdministrator(input.db, payload, payloadDigest, input.senderDeviceId)
