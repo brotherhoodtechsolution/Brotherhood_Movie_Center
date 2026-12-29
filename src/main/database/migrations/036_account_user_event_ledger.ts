@@ -141,6 +141,8 @@ export const accountUserEventLedgerMigration: Migration = {
         parentRevision: 0,
         parentDigestSha256: null,
         snapshot: true,
+        actorSyncId: user.sync_id,
+        action: 'snapshot',
         username: user.username,
         role: user.app_role,
         isActive: user.is_active === 1,
