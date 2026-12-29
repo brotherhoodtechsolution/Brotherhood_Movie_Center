@@ -540,7 +540,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         UPDATE users SET username = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(originalUsername, hashPassword(password), userId)
-      recordUpdatedLocalAccountUserChange(db, userId)
+      recordUpdatedLocalAccountUserChange(db, userId, userId, 'admin-recovery')
       db.prepare(`
         INSERT INTO audit_logs(user_id, action, entity, entity_id, details)
         VALUES (?, 'admin-recovery', 'users', ?, 'Restored the original local administrator username and established a new device password')
@@ -579,7 +579,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         VALUES (?, ?, 'admin', 'admin', 1)
       `).run(username, hashPassword(password))
       const createdId = Number(result.lastInsertRowid)
-      recordNewLocalAccountUserChange(db, createdId)
+      recordNewLocalAccountUserChange(db, createdId, createdId, 'snapshot')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'setup', 'users', ?, 'Initial administrator account created')").run(createdId, createdId)
       return createdId
     })()
@@ -691,7 +691,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         VALUES (?, ?, ?, ?, 1)
       `).run(username, hashPassword(password), role === 'admin' ? 'admin' : 'staff', role)
       const userId = Number(result.lastInsertRowid)
-      recordNewLocalAccountUserChange(db, userId)
+      recordNewLocalAccountUserChange(db, userId, actor.id, 'create')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'create', 'users', ?, ?)")
         .run(actor.id, userId, `Created ${role} account: ${username}`)
     })()
@@ -720,7 +720,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         UPDATE users SET app_role = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(role, role === 'admin' ? 'admin' : 'staff', isActive ? 1 : 0, id)
-      recordUpdatedLocalAccountUserChange(db, id)
+      recordUpdatedLocalAccountUserChange(db, id, actor.id, 'update')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'update', 'users', ?, ?)")
         .run(actor.id, id, `Updated account role to ${role}; active: ${isActive}`)
     })()
@@ -737,7 +737,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       const result = db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
         .run(hashPassword(password), id)
       if (result.changes !== 1) throw new Error('User account was not found')
-      recordUpdatedLocalAccountUserChange(db, id)
+      recordUpdatedLocalAccountUserChange(db, id, actor.id, 'password-reset')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-reset', 'users', ?, 'Administrator reset account password')")
         .run(actor.id, id)
     })()
@@ -760,7 +760,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     db.transaction(() => {
       db.prepare('UPDATE users SET username = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
         .run(username, session.id)
-      recordUpdatedLocalAccountUserChange(db, session.id)
+      recordUpdatedLocalAccountUserChange(db, session.id, session.id, 'username')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'username-change', 'users', ?, ?)")
         .run(session.id, session.id, 'Administrator changed their username')
     })()
@@ -779,7 +779,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (!account || !verifyPassword(currentPassword, account.passwordHash)) throw new Error('Your current password is incorrect')
     db.transaction(() => {
       db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hashPassword(newPassword), session.id)
-      recordUpdatedLocalAccountUserChange(db, session.id)
+      recordUpdatedLocalAccountUserChange(db, session.id, session.id, 'password')
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-change', 'users', ?, 'User changed their own password')").run(session.id, session.id)
     })()
     return { success: true }
