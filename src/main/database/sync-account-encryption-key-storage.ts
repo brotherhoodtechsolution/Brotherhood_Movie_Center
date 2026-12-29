@@ -287,6 +287,11 @@ export async function loadLocalAccountEncryptionPrivateKey(input: {
   const deviceId = localDeviceId(input.db)
   const envelope = readEnvelope(join(input.storageDirectory, FILE_NAME), deviceId, platform)
   if (!envelope) throw new Error('Local account encryption key is missing; recovery is required.')
+  const expectedFingerprint = storedKeyFingerprint(input.db, deviceId)
+  if (!expectedFingerprint ||
+      publicKeyInfo(envelope.publicKeyDerBase64).fingerprint !== expectedFingerprint) {
+    throw new Error('Local account encryption key does not match its recorded device identity.')
+  }
   const loaded = await decryptAndValidate(envelope, input.safeStorage)
   if (loaded.rotatedCiphertext) {
     persist(input.storageDirectory, { ...envelope, encryptedPrivateKeyBase64: loaded.rotatedCiphertext }, platform, true)
