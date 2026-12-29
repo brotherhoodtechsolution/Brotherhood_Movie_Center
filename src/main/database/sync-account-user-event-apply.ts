@@ -159,19 +159,21 @@ export function applyIncomingAccountUserPayload(input: {
     }
     input.db.prepare(`
       INSERT OR IGNORE INTO sync_account_user_event_inbox (
-        event_id, workspace_id, sender_device_id, recipient_device_id, account_sync_id, revision, event_digest_sha256
-      ) VALUES (?, ?, ?, (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'), ?, ?, ?)
-    `).run(input.eventId, input.workspaceId, input.senderDeviceId, payload.syncId, payload.revision, input.eventDigestSha256)
+        event_id, workspace_id, sender_device_id, recipient_device_id, account_sync_id, revision, account_role, action, event_digest_sha256
+      ) VALUES (?, ?, ?, (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'), ?, ?, ?, ?, ?)
+    `).run(input.eventId, input.workspaceId, input.senderDeviceId, payload.syncId, payload.revision, payload.role, payload.action, input.eventDigestSha256)
     const inbox = input.db.prepare(
       `SELECT workspace_id, sender_device_id, recipient_device_id, account_sync_id, revision,
-        event_digest_sha256, status FROM sync_account_user_event_inbox WHERE event_id = ?`
+        account_role, action, event_digest_sha256, status FROM sync_account_user_event_inbox WHERE event_id = ?`
     ).get(input.eventId) as {
       workspace_id: string; sender_device_id: string; recipient_device_id: string;
-      account_sync_id: string; revision: number; event_digest_sha256: string; status: string
+      account_sync_id: string; revision: number; account_role: string; action: string;
+      event_digest_sha256: string; status: string
     } | undefined
     if (!inbox || inbox.workspace_id !== input.workspaceId || inbox.sender_device_id !== input.senderDeviceId ||
         inbox.recipient_device_id !== localDevice.setting_value || inbox.account_sync_id !== payload.syncId ||
-        inbox.revision !== payload.revision || inbox.event_digest_sha256 !== input.eventDigestSha256) {
+        inbox.revision !== payload.revision || inbox.account_role !== payload.role || inbox.action !== payload.action ||
+        inbox.event_digest_sha256 !== input.eventDigestSha256) {
       return recordConflict(input.db, input.eventId, 'The event identity was reused with different content or device context.')
     }
     if (inbox.status === 'applied' || inbox.status === 'stale') {
@@ -303,6 +305,15 @@ export function applyIncomingAccountUserPayload(input: {
       payload.isActive ? 1 : 0, payload.updatedAt, payload.revision, payloadDigest, input.senderDeviceId, existing.id
     )
     recordRelayedLocalAccountUserChange(input.db, payload)
+    if (payload.action === 'admin-recovery' && payload.role === 'admin') {
+      input.db.prepare(`
+        UPDATE sync_account_user_event_inbox
+        SET status = 'stale', last_error = 'Superseded by the linked workspace administrator identity.',
+          applied_at = CURRENT_TIMESTAMP
+        WHERE workspace_id = ? AND sender_device_id = ? AND account_sync_id <> ?
+          AND account_role = 'admin' AND action = 'snapshot' AND status = 'conflict'
+      `).run(input.workspaceId, input.senderDeviceId, payload.syncId)
+    }
     input.db.prepare(`
       INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
       VALUES (?, 'account-sync-update', 'users', ?, ?)
