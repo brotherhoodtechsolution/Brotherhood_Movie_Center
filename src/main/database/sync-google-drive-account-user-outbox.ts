@@ -34,10 +34,10 @@ async function ensureAndPublishDelivery(input: {
   fetcher?: typeof fetch
 }): Promise<boolean> {
   const existing = input.db.prepare(`
-    SELECT event_id, event_json, event_digest_sha256, status FROM sync_account_user_event_deliveries
+    SELECT event_id, event_json, event_digest_sha256, delivery_kind, status FROM sync_account_user_event_deliveries
     WHERE change_id = ? AND recipient_device_id = ? AND recipient_registration_generation = ?
   `).get(input.change.change_id, input.recipient.deviceId, input.recipient.registrationGeneration) as {
-    event_id: string; event_json: string; event_digest_sha256: string; status: string
+    event_id: string; event_json: string; event_digest_sha256: string; delivery_kind: string; status: string
   } | undefined
   let event: AccountUserSyncEvent
   if (existing) {
@@ -49,7 +49,7 @@ async function ensureAndPublishDelivery(input: {
       recipientSigningBinding: input.recipient.signingBinding,
       recipientEncryptionBinding: input.recipient.encryptionBinding
     })
-    if (verified.eventId !== existing.event_id || verified.accountSyncId !== input.payload.syncId ||
+    if (existing.delivery_kind !== input.deliveryKind || verified.eventId !== existing.event_id || verified.accountSyncId !== input.payload.syncId ||
         verified.revision !== input.payload.revision || digestAccountUserSyncEvent(verified) !== existing.event_digest_sha256) {
       throw new Error('A persisted encrypted account delivery failed its signature, revision, or digest check.')
     }
