@@ -25,6 +25,8 @@ export interface AccountUserSyncPayload {
   parentRevision: number
   parentDigestSha256: string | null
   snapshot: boolean
+  actorSyncId: string
+  action: 'snapshot' | 'create' | 'update' | 'username' | 'password' | 'password-reset' | 'admin-recovery'
   username: string
   role: 'admin' | 'manager' | 'cashier'
   isActive: boolean
@@ -75,13 +77,15 @@ export function validateAccountUserSyncPayload(value: unknown): AccountUserSyncP
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Account user payload is invalid.')
   const item = value as Record<string, unknown>
   if (Object.keys(item).sort().join(',') !==
-      ['syncId', 'revision', 'parentRevision', 'parentDigestSha256', 'snapshot', 'username', 'role', 'isActive', 'passwordHash', 'createdAt', 'updatedAt'].sort().join(',') ||
+      ['syncId', 'revision', 'parentRevision', 'parentDigestSha256', 'snapshot', 'actorSyncId', 'action', 'username', 'role', 'isActive', 'passwordHash', 'createdAt', 'updatedAt'].sort().join(',') ||
       typeof item.syncId !== 'string' || !UUID.test(item.syncId) ||
       !Number.isSafeInteger(item.revision) || Number(item.revision) < 1 ||
       !Number.isSafeInteger(item.parentRevision) || Number(item.parentRevision) < 0 ||
       Number(item.parentRevision) >= Number(item.revision) ||
       (item.parentRevision === 0 ? item.parentDigestSha256 !== null : typeof item.parentDigestSha256 !== 'string' || !HASH.test(item.parentDigestSha256)) ||
       typeof item.snapshot !== 'boolean' ||
+      typeof item.actorSyncId !== 'string' || !UUID.test(item.actorSyncId) ||
+      !['snapshot', 'create', 'update', 'username', 'password', 'password-reset', 'admin-recovery'].includes(String(item.action)) ||
       (item.snapshot && (item.parentRevision !== 0 || item.parentDigestSha256 !== null)) ||
       (!item.snapshot && Number(item.revision) !== Number(item.parentRevision) + 1) ||
       typeof item.username !== 'string' || item.username.trim() !== item.username ||
