@@ -45,7 +45,6 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
     ...(input.platform ? { platform: input.platform } : {})
   })
   const incoming: DecryptedIncomingEvent[] = []
-  let persistedConflicts = 0
   let persistedStale = 0
   for (const reference of references) {
     const priorInbox = input.db.prepare(
@@ -57,7 +56,6 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
       }
       if (priorInbox.status === 'applied') continue
       if (priorInbox.status === 'stale') { persistedStale += 1; continue }
-      if (priorInbox.status === 'conflict') { persistedConflicts += 1; continue }
     }
     const sender = senders.get(reference.senderDeviceId)
     if (!sender) {
@@ -88,7 +86,7 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
   })
   let applied = 0
   let stale = persistedStale
-  let conflicts = persistedConflicts
+  let conflicts = 0
   const unresolved: DecryptedIncomingEvent[] = []
   const applyOne = (item: DecryptedIncomingEvent): AccountUserEventApplyStatus => {
     const result = applyIncomingAccountUserPayload({
