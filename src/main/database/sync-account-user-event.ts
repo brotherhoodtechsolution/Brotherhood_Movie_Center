@@ -71,7 +71,7 @@ function digest(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function validatePayload(value: unknown): AccountUserSyncPayload {
+export function validateAccountUserSyncPayload(value: unknown): AccountUserSyncPayload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Account user payload is invalid.')
   const item = value as Record<string, unknown>
   if (Object.keys(item).sort().join(',') !==
@@ -94,6 +94,10 @@ function validatePayload(value: unknown): AccountUserSyncPayload {
     throw new Error('Account user payload failed protocol validation.')
   }
   return item as unknown as AccountUserSyncPayload
+}
+
+export function digestAccountUserSyncPayload(value: unknown): string {
+  return createHash('sha256').update(canonical(validateAccountUserSyncPayload(value)), 'utf8').digest('hex')
 }
 
 function validateEvent(value: unknown): AccountUserSyncEvent {
@@ -171,7 +175,7 @@ export async function createAccountUserSyncEvent(input: {
   createdAt: string
   signMessage: (message: Uint8Array) => Promise<string>
 }): Promise<AccountUserSyncEvent> {
-  const payload = validatePayload(input.payload)
+  const payload = validateAccountUserSyncPayload(input.payload)
   if (!UUID.test(input.workspaceId) || input.senderRegistration.workspaceId !== input.workspaceId ||
       input.recipientRegistration.workspaceId !== input.workspaceId ||
       input.senderRegistration.deviceId === input.recipientRegistration.deviceId ||
@@ -280,7 +284,7 @@ export function decryptAccountUserSyncEvent(input: {
       envelopeBytes: encrypted, recipientPrivateKey: input.recipientPrivateKey,
       expectedContext: contextOf(input.event)
     })
-    const payload = validatePayload(JSON.parse(plaintext.toString('utf8')))
+    const payload = validateAccountUserSyncPayload(JSON.parse(plaintext.toString('utf8')))
     if (payload.syncId !== input.event.accountSyncId || payload.revision !== input.event.revision) {
       throw new Error('Decrypted account user payload does not match its signed event identity.')
     }
