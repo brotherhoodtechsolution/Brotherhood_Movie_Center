@@ -119,9 +119,9 @@ function recordPublishedSnapshotBaseline(
     ).get() as { setting_value: string } | undefined
     if (local?.setting_value && local.setting_value !== (owner?.setting_value ?? sourceDeviceId) && linked?.setting_value !== 'true') {
       db.prepare(`
-        INSERT INTO app_settings (setting_key, setting_value, updated_at)
-        VALUES ('google_drive_auto_admin_account_link_pending', 'true', CURRENT_TIMESTAMP)
-        ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+        INSERT INTO app_settings (setting_key, setting_value)
+        VALUES ('google_drive_auto_admin_account_link_pending', 'true')
+        ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
       `).run()
     }
   })
