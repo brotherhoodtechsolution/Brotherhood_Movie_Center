@@ -114,12 +114,14 @@ test('concurrent account branches with the same revision are reported as conflic
 test('recovered administrator links to the shared identity while preserving its new local password', () => {
   const db = fixture(false)
   try {
-    db.prepare("INSERT INTO app_settings (setting_key, setting_value) VALUES ('google_drive_auto_admin_account_link_pending', 'true')").run()
     const payload = eventPayload({
       syncId: remoteAdminSyncId, revision: 4, parentRevision: 0, parentDigestSha256: null, snapshot: true,
       actorSyncId: remoteAdminSyncId, action: 'snapshot', username: 'sharedadmin', role: 'admin', isActive: true, passwordHash: remoteHash
     })
-    const result = apply(db, payload, '11111111-1111-4111-8111-111111111117')
+    const eventId = '11111111-1111-4111-8111-111111111117'
+    assert.equal(apply(db, payload, eventId).status, 'conflict')
+    db.prepare("INSERT INTO app_settings (setting_key, setting_value) VALUES ('google_drive_auto_admin_account_link_pending', 'true')").run()
+    const result = apply(db, payload, eventId)
     assert.equal(result.status, 'applied')
     const admin = db.prepare('SELECT sync_id, username, password_hash, sync_revision FROM users WHERE id = 1').get() as {
       sync_id: string; username: string; password_hash: string; sync_revision: number
