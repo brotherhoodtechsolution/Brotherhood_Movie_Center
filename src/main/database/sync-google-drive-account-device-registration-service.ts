@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
+import { publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding } from './sync-google-drive-account-device-encryption-key-binding-service.ts'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider.ts'
 import {
   buildGoogleDriveAccountDeviceRegistration,
@@ -17,6 +18,7 @@ type RegistrationDependencies = {
   publishRegistration?: typeof publishGoogleDriveAccountDeviceRegistration
   publishRegistryEvent?: typeof publishGoogleDriveAccountDeviceRegistryEvent
   publishCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
+  publishEncryptionKeyBinding?: typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding
 }
 
 /**
@@ -58,6 +60,16 @@ export async function registerGoogleDriveAccountDevice(input: {
     accessToken, event, ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
   await (input.dependencies?.publishCredentialBinding ?? publishLocalGoogleDriveAccountDeviceCredentialBinding)({
+    db: input.db,
+    safeStorage: input.safeStorage,
+    storageDirectory: input.storageDirectory,
+    ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
+    accessToken,
+    registration,
+    ...(input.platform ? { platform: input.platform } : {}),
+    ...(input.fetcher ? { fetcher: input.fetcher } : {})
+  })
+  await (input.dependencies?.publishEncryptionKeyBinding ?? publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding)({
     db: input.db,
     safeStorage: input.safeStorage,
     storageDirectory: input.storageDirectory,
