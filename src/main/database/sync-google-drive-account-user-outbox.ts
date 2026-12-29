@@ -186,9 +186,9 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
       const lastReceived = input.db.prepare(`
         SELECT MAX(revision) AS revision
         FROM sync_account_user_event_inbox
-        WHERE workspace_id = ? AND sender_device_id = ? AND account_sync_id = ?
+        WHERE workspace_id = ? AND sender_device_id = ? AND sender_registration_generation = ? AND account_sync_id = ?
           AND status IN ('applied', 'stale')
-      `).get(input.workspaceId, recipient.deviceId, accountSyncId) as { revision: number | null }
+      `).get(input.workspaceId, recipient.deviceId, recipient.registrationGeneration, accountSyncId) as { revision: number | null }
       const baselineRevision = Math.max(
         snapshotDelivery?.revision ?? 0,
         lastPublished.revision ?? 0,
