@@ -89,7 +89,7 @@ export function recordNewLocalAccountUserChange(
   const existing = db.prepare(
     'SELECT payload_digest_sha256 FROM sync_account_user_changes WHERE account_sync_id = ? AND revision = ?'
   ).get(row.sync_id, row.sync_revision) as { payload_digest_sha256: string } | undefined
-  const payload = payloadFromRow(row, row.sync_revision, 0, null, false, readActorSyncId(db, actorUserId), action)
+  const payload = payloadFromRow(row, row.sync_revision, 0, null, action === 'snapshot', readActorSyncId(db, actorUserId), action)
   const payloadDigest = digestAccountUserSyncPayload(payload)
   if (existing) {
     if (existing.payload_digest_sha256 !== payloadDigest) {
