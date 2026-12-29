@@ -30,7 +30,7 @@ async function ensureAndPublishDelivery(input: {
   accessToken: string; workspaceId: string;
   localSecurity: Awaited<ReturnType<typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding>>;
   recipient: Awaited<ReturnType<typeof discoverGoogleDriveAccountEncryptionRecipients>>[number];
-  change: AccountUserChangeRow; payload: AccountUserSyncPayload; platform: NodeJS.Platform;
+  change: AccountUserChangeRow; payload: AccountUserSyncPayload; deliveryKind: 'revision' | 'snapshot'; platform: NodeJS.Platform;
   fetcher?: typeof fetch
 }): Promise<boolean> {
   const existing = input.db.prepare(`
@@ -78,11 +78,11 @@ async function ensureAndPublishDelivery(input: {
     input.db.prepare(`
       INSERT INTO sync_account_user_event_deliveries (
         delivery_id, change_id, recipient_device_id, recipient_registration_generation,
-        event_id, event_json, event_digest_sha256, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+        delivery_kind, event_id, event_json, event_digest_sha256, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
     `).run(
       randomUUID(), input.change.change_id, input.recipient.deviceId, input.recipient.registrationGeneration,
-      event.eventId, JSON.stringify(event), digestAccountUserSyncEvent(event)
+      input.deliveryKind, event.eventId, JSON.stringify(event), digestAccountUserSyncEvent(event)
     )
   }
   const reference = await publishGoogleDriveAccountUserSyncEvent({
@@ -145,11 +145,42 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
       throw new Error('The current account state does not match its latest immutable outbox revision.')
     }
     for (const recipient of recipients) {
+      const snapshotDelivery = input.db.prepare(`
+        SELECT d.change_id, c.revision
+        FROM sync_account_user_event_deliveries d
+        INNER JOIN sync_account_user_changes c ON c.change_id = d.change_id
+        WHERE c.account_sync_id = ? AND d.recipient_device_id = ?
+          AND d.recipient_registration_generation = ? AND d.delivery_kind = 'snapshot'
+        LIMIT 1
+      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as {
+        change_id: string; revision: number
+      } | undefined
+      if (snapshotDelivery) {
+        const snapshotChange = accountChanges.find(change => change.change_id === snapshotDelivery.change_id)
+        if (!snapshotChange) throw new Error('A persisted account snapshot delivery has no matching immutable outbox row.')
+        const snapshotChangePayload = validateAccountUserSyncPayload(JSON.parse(snapshotChange.payload_json))
+        if (await ensureAndPublishDelivery({
+          db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
+          accessToken: input.accessToken, workspaceId: input.workspaceId, localSecurity: input.localSecurity,
+          recipient, change: snapshotChange, payload: snapshotChangePayload, deliveryKind: 'snapshot',
+          platform: input.platform ?? process.platform, ...(input.fetcher ? { fetcher: input.fetcher } : {})
+        })) eventsPublished += 1
+        for (const change of accountChanges.filter(item => item.revision > snapshotDelivery.revision)) {
+          const payload = validateAccountUserSyncPayload(JSON.parse(change.payload_json))
+          if (await ensureAndPublishDelivery({
+            db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
+            accessToken: input.accessToken, workspaceId: input.workspaceId, localSecurity: input.localSecurity,
+            recipient, change, payload, deliveryKind: 'revision', platform: input.platform ?? process.platform,
+            ...(input.fetcher ? { fetcher: input.fetcher } : {})
+          })) eventsPublished += 1
+        }
+        continue
+      }
       const prior = input.db.prepare(`
-        SELECT COUNT(*) AS count, MAX(c.revision) AS max_revision FROM sync_account_user_event_deliveries d
+        SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries d
         INNER JOIN sync_account_user_changes c ON c.change_id = d.change_id
         WHERE c.account_sync_id = ? AND d.recipient_device_id = ? AND d.recipient_registration_generation = ?
-      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { count: number; max_revision: number | null }
+      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { count: number }
       if (prior.count === 0) {
         const snapshot = validateAccountUserSyncPayload({
           syncId: current.sync_id, revision: current.sync_revision, parentRevision: 0,
@@ -163,17 +194,17 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
         if (await ensureAndPublishDelivery({
           db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
           accessToken: input.accessToken, workspaceId: input.workspaceId, localSecurity: input.localSecurity,
-          recipient, change: latestChange, payload: snapshot, platform: input.platform ?? process.platform,
-          ...(input.fetcher ? { fetcher: input.fetcher } : {})
+          recipient, change: latestChange, payload: snapshot, deliveryKind: 'snapshot',
+          platform: input.platform ?? process.platform, ...(input.fetcher ? { fetcher: input.fetcher } : {})
         })) eventsPublished += 1
         continue
       }
-      for (const change of accountChanges.filter(item => item.revision > (prior.max_revision ?? 0))) {
+      for (const change of accountChanges) {
         const payload = validateAccountUserSyncPayload(JSON.parse(change.payload_json))
         if (await ensureAndPublishDelivery({
           db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
           accessToken: input.accessToken, workspaceId: input.workspaceId, localSecurity: input.localSecurity,
-          recipient, change, payload, platform: input.platform ?? process.platform,
+          recipient, change, payload, deliveryKind: 'revision', platform: input.platform ?? process.platform,
           ...(input.fetcher ? { fetcher: input.fetcher } : {})
         })) eventsPublished += 1
       }
