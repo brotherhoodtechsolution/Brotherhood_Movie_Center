@@ -555,10 +555,9 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         )
       `).run()
       db.prepare(`
-        INSERT INTO app_settings (setting_key, setting_value, updated_at)
-        VALUES ('google_drive_auto_admin_account_link_pending', 'true', CURRENT_TIMESTAMP)
-        ON CONFLICT(setting_key) DO UPDATE SET
-          setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP
+        INSERT INTO app_settings (setting_key, setting_value)
+        VALUES ('google_drive_auto_admin_account_link_pending', 'true')
+        ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
       `).run()
       db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'").run()
     })
