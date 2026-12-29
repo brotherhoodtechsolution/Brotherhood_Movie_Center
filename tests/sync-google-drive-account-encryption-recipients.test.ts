@@ -26,7 +26,10 @@ function fixture(): Database.Database {
   return db
 }
 
-function dependencies(options: { omitRemoteEncryption?: boolean } = {}) {
+type TestDependencies = NonNullable<Parameters<typeof discoverGoogleDriveAccountEncryptionRecipients>[0]['dependencies']>
+type TestReference = { fileId: string; workspaceId: string; deviceId: string; registrationGeneration: number; bindingId: string; digest: string }
+
+function dependencies(options: { omitRemoteEncryption?: boolean } = {}): TestDependencies {
   const registrations = [localId, remoteId].map(deviceId => ({
     protocolVersion: 1 as const, workspaceId, deviceId, registrationGeneration: 1,
     deviceName: deviceId === localId ? 'Local' : 'Remote',
@@ -43,7 +46,7 @@ function dependencies(options: { omitRemoteEncryption?: boolean } = {}) {
     encryptionPublicKeyDerBase64: 'AQ==', encryptionKeyFingerprintSha256: 'e'.repeat(64),
     createdAt: '2026-12-29T10:00:00.000Z', signatureBase64Url: 'B'.repeat(86)
   } as GoogleDriveAccountDeviceEncryptionKeyBinding
-  const references = (deviceId: string) => ({
+  const references = (deviceId: string): TestReference => ({
     fileId: 'file-' + deviceId, workspaceId, deviceId, registrationGeneration: 1,
     bindingId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', digest: 'a'.repeat(64)
   })
