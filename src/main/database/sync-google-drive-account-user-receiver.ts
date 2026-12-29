@@ -45,7 +45,20 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
     ...(input.platform ? { platform: input.platform } : {})
   })
   const incoming: DecryptedIncomingEvent[] = []
+  let persistedConflicts = 0
+  let persistedStale = 0
   for (const reference of references) {
+    const priorInbox = input.db.prepare(
+      'SELECT event_digest_sha256, status FROM sync_account_user_event_inbox WHERE event_id = ?'
+    ).get(reference.eventId) as { event_digest_sha256: string; status: string } | undefined
+    if (priorInbox) {
+      if (priorInbox.event_digest_sha256 !== reference.digestSha256) {
+        throw new Error('A previously received account event changed its immutable Drive content digest.')
+      }
+      if (priorInbox.status === 'applied') continue
+      if (priorInbox.status === 'stale') { persistedStale += 1; continue }
+      if (priorInbox.status === 'conflict') { persistedConflicts += 1; continue }
+    }
     const sender = senders.get(reference.senderDeviceId)
     if (!sender) {
       throw new Error('An account user event was published by a device that is not an active verified member of this workspace.')
@@ -74,8 +87,8 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
       a.payload.revision - b.payload.revision || a.event.eventId.localeCompare(b.event.eventId)
   })
   let applied = 0
-  let stale = 0
-  let conflicts = 0
+  let stale = persistedStale
+  let conflicts = persistedConflicts
   const unresolved: DecryptedIncomingEvent[] = []
   const applyOne = (item: DecryptedIncomingEvent): AccountUserEventApplyStatus => {
     const result = applyIncomingAccountUserPayload({
