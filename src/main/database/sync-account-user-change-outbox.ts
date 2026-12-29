@@ -100,6 +100,23 @@ export function recordNewLocalAccountUserChange(
   insertChange(db, payload, localDeviceId(db))
 }
 
+/** Creates a local relay snapshot for an account received from another paired device. */
+export function recordRelayedLocalAccountUserSnapshot(db: Database.Database, userId: number): void {
+  const row = readUser(db, userId)
+  const payload = payloadFromRow(row, row.sync_revision, 0, null, true, row.sync_id, 'snapshot')
+  const payloadDigest = digestAccountUserSyncPayload(payload)
+  const existing = db.prepare(
+    'SELECT payload_digest_sha256 FROM sync_account_user_changes WHERE account_sync_id = ? AND revision = ?'
+  ).get(row.sync_id, row.sync_revision) as { payload_digest_sha256: string } | undefined
+  if (existing) {
+    if (existing.payload_digest_sha256 !== payloadDigest) {
+      throw new Error('A different account state already occupies this relay snapshot revision.')
+    }
+    return
+  }
+  insertChange(db, payload, localDeviceId(db))
+}
+
 /** Records a local account mutation with a strict parent revision and state digest. */
 export function recordUpdatedLocalAccountUserChange(
   db: Database.Database,
