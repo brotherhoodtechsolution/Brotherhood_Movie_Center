@@ -8,7 +8,8 @@ import {
   createAccountUserSyncEvent,
   decryptAccountUserSyncEvent,
   verifyAccountUserSyncEvent,
-  type AccountUserSyncPayload
+  type AccountUserSyncPayload,
+  type AccountUserSyncEvent
 } from '../src/main/database/sync-account-user-event.ts'
 
 const workspaceId = '11111111-1111-4111-8111-111111111111'
@@ -50,7 +51,9 @@ const payload: AccountUserSyncPayload = {
   createdAt: '2026-12-28T09:00:00.000Z', updatedAt: '2026-12-29T10:00:00.000Z'
 }
 
-async function createEvent() {
+type DeviceFixture = Awaited<ReturnType<typeof makeDevice>>
+
+async function createEvent(): Promise<{ sender: DeviceFixture; recipient: DeviceFixture; event: AccountUserSyncEvent }> {
   const sender = await makeDevice(senderId, 'Sender')
   const recipient = await makeDevice(recipientId, 'Recipient')
   const event = await createAccountUserSyncEvent({
@@ -92,7 +95,7 @@ test('account user event rejects ciphertext tampering and altered signatures', a
 })
 
 test('account user event cannot be decrypted on a different device', async () => {
-  const { sender, recipient, event } = await createEvent()
+  const { recipient, event } = await createEvent()
   const other = await makeDevice('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'Other')
   assert.throws(() => decryptAccountUserSyncEvent({
     event, recipientPrivateKey: other.encryption.privateKey, expectedRecipientDeviceId: other.registration.deviceId
