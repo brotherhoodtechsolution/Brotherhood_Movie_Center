@@ -102,7 +102,17 @@ export function validateAccountUserSyncPayload(value: unknown): AccountUserSyncP
 }
 
 export function digestAccountUserSyncPayload(value: unknown): string {
-  return createHash('sha256').update(canonical(validateAccountUserSyncPayload(value)), 'utf8').digest('hex')
+  const payload = validateAccountUserSyncPayload(value)
+  const state = {
+    syncId: payload.syncId,
+    username: payload.username,
+    role: payload.role,
+    isActive: payload.isActive,
+    passwordHash: payload.passwordHash,
+    createdAt: payload.createdAt,
+    updatedAt: payload.updatedAt
+  }
+  return createHash('sha256').update(canonical(state), 'utf8').digest('hex')
 }
 
 function validateEvent(value: unknown): AccountUserSyncEvent {
