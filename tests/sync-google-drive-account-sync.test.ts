@@ -290,6 +290,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
       dependencies: {
         getAccessToken: async () => 'access-token',
         publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
+        publishLocalEncryptionKeyBinding: async () => ({}) as never,
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => {
           registryCalls += 1
