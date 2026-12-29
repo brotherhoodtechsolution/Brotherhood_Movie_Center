@@ -47,6 +47,7 @@ async function makeDevice(deviceId: string, deviceName: string): Promise<{
 const payload: AccountUserSyncPayload = {
   syncId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', revision: 3,
   parentRevision: 2, parentDigestSha256: 'a'.repeat(64), snapshot: false,
+  actorSyncId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', action: 'create',
   username: 'cashier1', role: 'cashier', isActive: true,
   passwordHash: 'scrypt:' + '1'.repeat(32) + ':' + '2'.repeat(128),
   createdAt: '2026-12-28T09:00:00.000Z', updatedAt: '2026-12-29T10:00:00.000Z'
