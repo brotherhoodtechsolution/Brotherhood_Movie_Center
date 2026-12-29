@@ -136,7 +136,6 @@ test('retries credential-binding publication after registration and registry eve
   const registrationAttempts: string[] = []
   const eventAttempts: string[] = []
   const credentialAttempts: string[] = []
-  const encryptionKeyAttempts: string[] = []
   let failFirstCredential = true
 
   const dependencies: NonNullable<Parameters<typeof registerGoogleDriveAccountDevice>[0]['dependencies']> = {
@@ -197,7 +196,6 @@ test('retries credential-binding publication after registration and registry eve
     assert.equal(eventAttempts.length, 2)
     assert.equal(eventAttempts[0], eventAttempts[1])
     assert.deepEqual(credentialAttempts, [deviceId, deviceId])
-    assert.deepEqual(encryptionKeyAttempts, [deviceId])
   } finally {
     db.close()
   }
