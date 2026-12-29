@@ -161,7 +161,7 @@ export function applyIncomingAccountUserPayload(input: {
     input.db.prepare(`
       INSERT OR IGNORE INTO sync_account_user_event_inbox (
         event_id, workspace_id, sender_device_id, sender_registration_generation, recipient_device_id, account_sync_id, revision, account_role, action, event_digest_sha256
-      ) VALUES (?, ?, ?, ?, (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'), ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'), ?, ?, ?, ?, ?)
     `).run(input.eventId, input.workspaceId, input.senderDeviceId, input.senderRegistrationGeneration, payload.syncId, payload.revision, payload.role, payload.action, input.eventDigestSha256)
     const inbox = input.db.prepare(
       `SELECT workspace_id, sender_device_id, sender_registration_generation, recipient_device_id, account_sync_id, revision,
