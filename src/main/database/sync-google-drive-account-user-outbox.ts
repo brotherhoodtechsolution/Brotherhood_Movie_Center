@@ -4,6 +4,7 @@ import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
 import {
   createAccountUserSyncEvent,
+  type AccountUserSyncEvent,
   digestAccountUserSyncEvent,
   digestAccountUserSyncPayload,
   validateAccountUserSyncPayload,
@@ -83,7 +84,7 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
       `).get(change.change_id, recipient.deviceId, recipient.registrationGeneration) as {
         delivery_id: string; event_id: string; event_json: string; event_digest_sha256: string; status: string
       } | undefined
-      let event
+      let event: AccountUserSyncEvent
       if (existing) {
         event = JSON.parse(existing.event_json)
         const verified = verifyAccountUserSyncEvent({
