@@ -255,9 +255,9 @@ export function applyIncomingAccountUserPayload(input: {
         if (payload.snapshot && payload.action === 'snapshot' && payload.role === 'admin') {
           input.db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
           input.db.prepare(`
-            INSERT INTO app_settings (setting_key, setting_value, updated_at)
-            VALUES ('google_drive_auto_admin_account_link_complete', 'true', CURRENT_TIMESTAMP)
-            ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+            INSERT INTO app_settings (setting_key, setting_value)
+            VALUES ('google_drive_auto_admin_account_link_complete', 'true')
+            ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
           `).run()
         }
         recordRelayedLocalAccountUserChange(input.db, payload)
