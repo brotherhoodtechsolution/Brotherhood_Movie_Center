@@ -107,8 +107,8 @@ function recordPublishedSnapshotBaseline(
     ).get() as { setting_value: string } | undefined
     if (!owner) {
       db.prepare(`
-        INSERT INTO app_settings (setting_key, setting_value, updated_at)
-        VALUES ('google_drive_auto_workspace_owner_device_id', ?, CURRENT_TIMESTAMP)
+        INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+        VALUES ('google_drive_auto_workspace_owner_device_id', ?)
       `).run(sourceDeviceId)
     }
     const local = db.prepare(
