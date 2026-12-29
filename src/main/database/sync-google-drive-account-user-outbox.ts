@@ -140,6 +140,6 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
   const pending = input.db.prepare(
     "SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries WHERE status = 'pending'"
   ).get() as { count: number }
-  eventsPending = pending.count
+  eventsPending = pending.count + (recipients.length === 0 ? changes.length : 0)
   return { changesScanned: changes.length, recipients: recipients.length, eventsPublished, eventsPending }
 }
