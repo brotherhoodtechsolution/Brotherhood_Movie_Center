@@ -150,7 +150,15 @@ export const accountUserEventLedgerMigration: Migration = {
         createdAt: user.created_at,
         updatedAt: user.updated_at
       }
-      const payloadDigest = digest(payload)
+      const payloadDigest = digest({
+        syncId: payload.syncId,
+        username: payload.username,
+        role: payload.role,
+        isActive: payload.isActive,
+        passwordHash: payload.passwordHash,
+        createdAt: payload.createdAt,
+        updatedAt: payload.updatedAt
+      })
       updateDigest.run(payloadDigest, user.id)
       insertChange.run(
         randomUUID(), user.sync_id, user.sync_revision, payloadDigest, JSON.stringify(payload),
