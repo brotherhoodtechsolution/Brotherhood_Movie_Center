@@ -100,17 +100,22 @@ export function recordNewLocalAccountUserChange(
   insertChange(db, payload, localDeviceId(db))
 }
 
-/** Creates a local relay snapshot for an account received from another paired device. */
-export function recordRelayedLocalAccountUserSnapshot(db: Database.Database, userId: number): void {
-  const row = readUser(db, userId)
-  const payload = payloadFromRow(row, row.sync_revision, 0, null, true, row.sync_id, 'snapshot')
+/** Persists a verified incoming revision locally so this device can relay it to later peers. */
+export function recordRelayedLocalAccountUserChange(db: Database.Database, value: unknown): void {
+  const payload = validateAccountUserSyncPayload(value)
+  const userId = db.prepare('SELECT id FROM users WHERE sync_id = ?').get(payload.syncId) as { id: number } | undefined
+  if (!userId) throw new Error('Relayed account state is missing its local user row.')
+  const row = readUser(db, userId.id)
   const payloadDigest = digestAccountUserSyncPayload(payload)
+  if (row.sync_revision !== payload.revision || row.sync_payload_digest !== payloadDigest) {
+    throw new Error('Relayed account state does not match the locally applied revision.')
+  }
   const existing = db.prepare(
     'SELECT payload_digest_sha256 FROM sync_account_user_changes WHERE account_sync_id = ? AND revision = ?'
-  ).get(row.sync_id, row.sync_revision) as { payload_digest_sha256: string } | undefined
+  ).get(payload.syncId, payload.revision) as { payload_digest_sha256: string } | undefined
   if (existing) {
     if (existing.payload_digest_sha256 !== payloadDigest) {
-      throw new Error('A different account state already occupies this relay snapshot revision.')
+      throw new Error('A different account state already occupies this relay revision.')
     }
     return
   }
