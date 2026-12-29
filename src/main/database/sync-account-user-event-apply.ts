@@ -167,8 +167,11 @@ export function applyIncomingAccountUserPayload(input: {
     }
     const existing = readExistingUser(input.db, payload.syncId)
     if (!existing) {
+      const linkRecoveredAdmin = input.db.transaction(() =>
+        tryLinkRecoveredAdministrator(input.db, payload, payloadDigest, input.senderDeviceId)
+      )
       try {
-        const linkedAdminId = tryLinkRecoveredAdministrator(input.db, payload, payloadDigest, input.senderDeviceId)
+        const linkedAdminId = linkRecoveredAdmin()
         if (linkedAdminId !== null) {
           updateInboxStatus(input.db, input.eventId, 'applied')
           return { status: 'applied', userId: linkedAdminId }
