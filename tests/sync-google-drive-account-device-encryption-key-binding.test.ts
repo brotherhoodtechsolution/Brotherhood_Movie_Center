@@ -47,7 +47,7 @@ async function createBindings(): Promise<{
     signingBinding,
     encryptionPublicKeyDerBase64,
     createdAt: registration.registeredAt,
-    signMessage: async message => cryptoSign(null, message, signing.privateKey).toString('base64url')
+    signMessage: async message => cryptoSign(null, Buffer.concat([Buffer.from('BMC-ACCOUNT-ENCRYPTION-KEY-BINDING-V1:'), Buffer.from(message)]), signing.privateKey).toString('base64url')
   })
   return { signing, signingBinding, encryption, binding }
 }
@@ -109,7 +109,7 @@ test('account encryption key binding rejects a non-X25519 public key', async () 
       signingBinding,
       encryptionPublicKeyDerBase64: wrongKey,
       createdAt: registration.registeredAt,
-      signMessage: async message => cryptoSign(null, message, signing.privateKey).toString('base64url')
+      signMessage: async message => cryptoSign(null, Buffer.concat([Buffer.from('BMC-ACCOUNT-ENCRYPTION-KEY-BINDING-V1:'), Buffer.from(message)]), signing.privateKey).toString('base64url')
     }),
     /must be a valid X25519/
   )
