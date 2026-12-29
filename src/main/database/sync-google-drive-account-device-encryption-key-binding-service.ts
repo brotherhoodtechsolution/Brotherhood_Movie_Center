@@ -26,7 +26,11 @@ export async function publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding(i
   registration: GoogleDriveAccountDeviceRegistration
   platform?: NodeJS.Platform
   fetcher?: typeof fetch
-}): Promise<void> {
+}): Promise<{
+  registration: GoogleDriveAccountDeviceRegistration
+  signingBinding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceCredentialBinding>>
+  encryptionBinding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceEncryptionKeyBinding>>
+}> {
   const platform = input.platform ?? process.platform
   const signingKey = await ensureLocalDeviceSigningKey(
     input.db, input.safeStorage, input.storageDirectory, platform, input.recoveryDirectory
@@ -76,4 +80,5 @@ export async function publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding(i
     binding,
     ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
+  return { registration: input.registration, signingBinding, encryptionBinding: binding }
 }
