@@ -51,6 +51,7 @@ export const accountUserEventLedgerMigration: Migration = {
         delivery_id TEXT PRIMARY KEY,
         change_id TEXT NOT NULL,
         recipient_device_id TEXT NOT NULL,
+        recipient_registration_generation INTEGER NOT NULL CHECK (recipient_registration_generation > 0),
         event_id TEXT NOT NULL UNIQUE,
         event_json TEXT NOT NULL CHECK (json_valid(event_json)),
         event_digest_sha256 TEXT NOT NULL CHECK (length(event_digest_sha256) = 64),
@@ -59,7 +60,7 @@ export const accountUserEventLedgerMigration: Migration = {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         published_at TEXT,
         FOREIGN KEY (change_id) REFERENCES sync_account_user_changes(change_id) ON DELETE RESTRICT,
-        UNIQUE (change_id, recipient_device_id)
+        UNIQUE (change_id, recipient_device_id, recipient_registration_generation)
       );
 
       CREATE INDEX IF NOT EXISTS idx_sync_account_user_deliveries_pending
