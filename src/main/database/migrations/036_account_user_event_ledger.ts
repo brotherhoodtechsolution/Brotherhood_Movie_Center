@@ -131,7 +131,7 @@ export const accountUserEventLedgerMigration: Migration = {
     for (const user of users) {
       if (!user.sync_id || !Number.isSafeInteger(user.sync_revision) || user.sync_revision < 1 ||
           !['admin', 'manager', 'cashier'].includes(user.app_role) ||
-          !/^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(user.password_hash.replace(/^scrypt:/, ''))) {
+          typeof user.password_hash !== 'string' || user.password_hash.length < 1) {
         throw new Error('Existing user account cannot be prepared for secure synchronization.')
       }
       const payload = {
