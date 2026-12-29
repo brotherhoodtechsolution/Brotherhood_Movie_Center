@@ -227,6 +227,8 @@ test('rebuilds a missing cloud device mirror from the durable receive cursor', a
     })
     db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = 11 WHERE workspace_id = ? AND origin_device_id = ?')
       .run(workspaceId, remoteId)
+    db.prepare('UPDATE sync_state SET last_server_sequence = 11 WHERE device_id = ?')
+      .run(remoteId)
     db.prepare('DELETE FROM devices WHERE id = ?').run(remoteId)
 
     const result = await reconcileGoogleDriveAccountDeviceRegistry({
