@@ -95,7 +95,7 @@ function tryLinkRecoveredAdministrator(
   payloadDigest: string,
   senderDeviceId: string
 ): number | null {
-  if (!payload.snapshot || payload.action !== 'snapshot' || payload.role !== 'admin' ||
+  if (!payload.snapshot || payload.action !== 'snapshot' || payload.role !== 'admin' || !payload.isActive ||
       payload.actorSyncId !== payload.syncId) return null
   const marker = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'"
