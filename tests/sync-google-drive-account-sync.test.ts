@@ -171,7 +171,7 @@ test('publishes a signed retirement acknowledgement only after the clean journal
       dependencies: {
         getAccessToken: async () => 'access-token',
         publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
-        publishLocalEncryptionKeyBinding: async () => ({}) as never,
+        publishLocalEncryptionKeyBinding: async () => { order.push('encryption-key-binding'); return {} as never },
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => ({
           registrations: [registration],
@@ -200,7 +200,7 @@ test('publishes a signed retirement acknowledgement only after the clean journal
     })
     assert.equal(result.receivedCount, 3)
     assert.deepEqual(order, [
-      'credential-binding', 'receive', 'build-retirement-ack',
+      'credential-binding', 'encryption-key-binding', 'receive', 'build-retirement-ack',
       'publish-retirement-ack', 'publish-checkpoint'
     ])
   } finally {
