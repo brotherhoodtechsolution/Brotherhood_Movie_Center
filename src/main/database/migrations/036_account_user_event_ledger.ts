@@ -71,6 +71,7 @@ export const accountUserEventLedgerMigration: Migration = {
         event_id TEXT PRIMARY KEY,
         workspace_id TEXT NOT NULL,
         sender_device_id TEXT NOT NULL,
+        sender_registration_generation INTEGER NOT NULL DEFAULT 1 CHECK (sender_registration_generation > 0),
         recipient_device_id TEXT NOT NULL,
         account_sync_id TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK (revision > 0),
