@@ -46,17 +46,26 @@ export const userAccountSyncIdentityMigration: Migration = {
       update.run(syncId, updatedAt, localDevice?.setting_value ?? null, row.id)
     }
 
-    db.exec([
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sync_id ON users(sync_id);',
-      'CREATE TRIGGER IF NOT EXISTS trg_users_assign_sync_identity',
-      'AFTER INSERT ON users',
-      'WHEN NEW.sync_id IS NULL OR length(NEW.sync_id) = 0',
-      'BEGIN',
-      '  UPDATE users SET sync_id = lower(hex(randomblob(4))) || ''-'' || lower(hex(randomblob(2))) || ''-4'' || substr(lower(hex(randomblob(2)), 2) || ''-'' || substr(''89ab'', (random() & 3) + 1, 1) || substr(lower(hex(randomblob(2))), 2) || ''-'' || lower(hex(randomblob(6))),',
-      '    sync_revision = CASE WHEN NEW.sync_revision < 1 THEN 1 ELSE NEW.sync_revision END,',
-      '    sync_updated_at = COALESCE(NULLIF(NEW.updated_at, ''''), CURRENT_TIMESTAMP)',
-      '  WHERE id = NEW.id;',
-      'END;'
-    ].join('\n'))
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sync_id
+        ON users(sync_id);
+
+      CREATE TRIGGER IF NOT EXISTS trg_users_assign_sync_identity
+      AFTER INSERT ON users
+      WHEN NEW.sync_id IS NULL OR length(NEW.sync_id) = 0
+      BEGIN
+        UPDATE users
+        SET sync_id =
+          lower(hex(randomblob(4))) || '-' ||
+          lower(hex(randomblob(2))) || '-4' ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          substr('89ab', (random() & 3) + 1, 1) ||
+          substr(lower(hex(randomblob(2))), 2) || '-' ||
+          lower(hex(randomblob(6))),
+          sync_revision = CASE WHEN NEW.sync_revision < 1 THEN 1 ELSE NEW.sync_revision END,
+          sync_updated_at = COALESCE(NULLIF(NEW.updated_at, ''), CURRENT_TIMESTAMP)
+        WHERE id = NEW.id;
+      END;
+    `)
   }
 }
