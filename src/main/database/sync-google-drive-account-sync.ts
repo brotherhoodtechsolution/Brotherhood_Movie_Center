@@ -357,7 +357,12 @@ export function runGoogleDriveAccountSync(input: {
       const accountUserOutboxExists = Boolean(input.db.prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_account_user_changes'"
       ).get())
-      if (localEncryptionSecurity && input.storageDirectory && accountUserOutboxExists) {
+      const accountUserSecurityReady = Boolean(
+        localEncryptionSecurity?.registration?.deviceId &&
+        localEncryptionSecurity?.signingBinding?.bindingId &&
+        localEncryptionSecurity?.encryptionBinding?.bindingId
+      )
+      if (accountUserSecurityReady && localEncryptionSecurity && input.storageDirectory && accountUserOutboxExists) {
         try {
           const accountUserResult = await (input.dependencies?.publishAccountUserChanges ?? publishPendingGoogleDriveAccountUserChanges)({
             db: input.db,
@@ -638,7 +643,7 @@ export function runGoogleDriveAccountSync(input: {
         acknowledgementCount,
         verifiedAcknowledgementCount: verifiedAcknowledgements.length,
         checkpointPublished,
-        ...(accountUserOutboxExists && localEncryptionSecurity ? {
+        ...(accountUserOutboxExists && accountUserSecurityReady ? {
           accountUserEventsPublished,
           accountUserEventsPending,
           ...(accountUserSyncError ? { accountUserSyncError } : {})
