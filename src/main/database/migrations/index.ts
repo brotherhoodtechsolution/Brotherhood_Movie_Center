@@ -33,6 +33,7 @@ import { googleDriveAccountDeviceRetirementCoverageMigration } from './030_googl
 import { rfc4122EntitySyncIdsMigration } from './031_rfc4122_entity_sync_ids.ts'
 import { orderCloudSyncMigration } from './032_orders_cloud_sync.ts'
 import { orderDeletionSyncMigration } from './033_order_deletion_sync.ts'
+import { accountEncryptionKeyStateMigration } from './034_account_encryption_key_state.ts'
 
 export interface Migration {
   version: number
@@ -73,7 +74,8 @@ const migrations: Migration[] = [
   googleDriveAccountDeviceRetirementCoverageMigration,
   rfc4122EntitySyncIdsMigration,
   orderCloudSyncMigration,
-  orderDeletionSyncMigration
+  orderDeletionSyncMigration,
+  accountEncryptionKeyStateMigration
 ]
 
 export function runMigrations(db: Database.Database): void {
