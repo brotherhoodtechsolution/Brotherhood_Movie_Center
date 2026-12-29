@@ -166,9 +166,6 @@ test('retries credential-binding publication after registration and registry eve
         throw new Error('simulated credential binding publication interruption')
       }
     },
-    publishEncryptionKeyBinding: async ({ registration }) => {
-      encryptionKeyAttempts.push(registration.deviceId)
-    }
   }
 
   try {
