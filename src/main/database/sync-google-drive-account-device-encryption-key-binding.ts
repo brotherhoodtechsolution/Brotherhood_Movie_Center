@@ -145,7 +145,7 @@ export async function createGoogleDriveAccountDeviceEncryptionKeyBinding(input: 
   signMessage: (message: Uint8Array) => Promise<string>
 }): Promise<GoogleDriveAccountDeviceEncryptionKeyBinding> {
   const body = buildGoogleDriveAccountDeviceEncryptionKeyBindingBody(input)
-  const message = Buffer.concat([SIGNATURE_CONTEXT, Buffer.from(canonical(body), 'utf8')])
+  const message = Buffer.from(canonical(body), 'utf8')
   try {
     const signatureBase64Url = await input.signMessage(message)
     if (typeof signatureBase64Url !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(signatureBase64Url)) {
