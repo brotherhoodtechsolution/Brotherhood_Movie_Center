@@ -117,6 +117,16 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
     FROM sync_account_user_changes
     WHERE (origin_device_id IS NULL OR origin_device_id = ?)
       AND EXISTS (SELECT 1 FROM users u WHERE u.sync_id = sync_account_user_changes.account_sync_id)
+      AND NOT (
+        EXISTS (
+          SELECT 1 FROM app_settings s
+          WHERE s.setting_key = 'google_drive_auto_admin_account_link_pending' AND s.setting_value = 'true'
+        )
+        AND EXISTS (
+          SELECT 1 FROM users admin_user
+          WHERE admin_user.sync_id = sync_account_user_changes.account_sync_id AND admin_user.app_role = 'admin'
+        )
+      )
     ORDER BY account_sync_id, revision
   `).all(localDeviceId) as AccountUserChangeRow[]
   const grouped = new Map<string, AccountUserChangeRow[]>()
