@@ -119,6 +119,11 @@ function tryLinkRecoveredAdministrator(
     WHERE id = ?
   `).run(payload.syncId, payload.username, payload.createdAt, payload.revision, payloadDigest, senderDeviceId, localAdmin.id)
   db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
+  db.prepare(`
+    INSERT INTO app_settings (setting_key, setting_value, updated_at)
+    VALUES ('google_drive_auto_admin_account_link_complete', 'true', CURRENT_TIMESTAMP)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+  `).run()
   // Keep the locally recovered password. Preserve the remote baseline for relay,
   // then queue it as the next revision based on that shared identity.
   recordUpdatedLocalAccountUserChange(db, localAdmin.id, localAdmin.id, 'admin-recovery')
@@ -235,6 +240,14 @@ export function applyIncomingAccountUserPayload(input: {
     }
     if (payload.revision === existing.sync_revision) {
       if (payloadDigest === existing.sync_payload_digest) {
+        if (payload.snapshot && payload.action === 'snapshot' && payload.role === 'admin') {
+          input.db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
+          input.db.prepare(`
+            INSERT INTO app_settings (setting_key, setting_value, updated_at)
+            VALUES ('google_drive_auto_admin_account_link_complete', 'true', CURRENT_TIMESTAMP)
+            ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+          `).run()
+        }
         recordRelayedLocalAccountUserChange(input.db, payload)
         updateInboxStatus(input.db, input.eventId, 'applied')
         return { status: 'applied', userId: existing.id }
