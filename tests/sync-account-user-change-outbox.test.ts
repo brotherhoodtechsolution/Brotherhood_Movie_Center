@@ -6,7 +6,6 @@ import { accountUserEventLedgerMigration } from '../src/main/database/migrations
 import { recordNewLocalAccountUserChange, recordUpdatedLocalAccountUserChange } from '../src/main/database/sync-account-user-change-outbox.ts'
 
 const deviceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const hash = 'scrypt:' + '1'.repeat(32) + ':' + '2'.repeat(128)
 
 function fixture(): Database.Database {
