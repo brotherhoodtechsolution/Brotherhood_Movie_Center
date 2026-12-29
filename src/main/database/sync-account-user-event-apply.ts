@@ -139,9 +139,10 @@ export function applyIncomingAccountUserPayload(input: {
 }): AccountUserEventApplyResult {
   const payload = validateAccountUserSyncPayload(input.payload)
   const payloadDigest = digestAccountUserSyncPayload(payload)
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
   if (!/^[a-f0-9]{64}$/i.test(input.eventDigestSha256) ||
-      !/^[0-9a-f-]{36}$/i.test(input.workspaceId) ||
-      !/^[0-9a-f-]{36}$/i.test(input.senderDeviceId)) {
+      !uuidPattern.test(input.eventId) || !uuidPattern.test(input.workspaceId) ||
+      !uuidPattern.test(input.senderDeviceId)) {
     throw new Error('Incoming account user event identity is invalid.')
   }
   return input.db.transaction(() => {
@@ -157,10 +158,16 @@ export function applyIncomingAccountUserPayload(input: {
       ) VALUES (?, ?, ?, (SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'), ?, ?, ?)
     `).run(input.eventId, input.workspaceId, input.senderDeviceId, payload.syncId, payload.revision, input.eventDigestSha256)
     const inbox = input.db.prepare(
-      'SELECT event_digest_sha256, status FROM sync_account_user_event_inbox WHERE event_id = ?'
-    ).get(input.eventId) as { event_digest_sha256: string; status: string } | undefined
-    if (!inbox || inbox.event_digest_sha256 !== input.eventDigestSha256) {
-      return recordConflict(input.db, input.eventId, 'The event identity was reused with different content.')
+      `SELECT workspace_id, sender_device_id, recipient_device_id, account_sync_id, revision,
+        event_digest_sha256, status FROM sync_account_user_event_inbox WHERE event_id = ?`
+    ).get(input.eventId) as {
+      workspace_id: string; sender_device_id: string; recipient_device_id: string;
+      account_sync_id: string; revision: number; event_digest_sha256: string; status: string
+    } | undefined
+    if (!inbox || inbox.workspace_id !== input.workspaceId || inbox.sender_device_id !== input.senderDeviceId ||
+        inbox.recipient_device_id !== localDevice.setting_value || inbox.account_sync_id !== payload.syncId ||
+        inbox.revision !== payload.revision || inbox.event_digest_sha256 !== input.eventDigestSha256) {
+      return recordConflict(input.db, input.eventId, 'The event identity was reused with different content or device context.')
     }
     if (inbox.status === 'applied' || inbox.status === 'stale') {
       return { status: inbox.status }
