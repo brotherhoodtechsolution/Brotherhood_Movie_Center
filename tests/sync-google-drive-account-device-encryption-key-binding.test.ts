@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import { generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto'
 import { test } from 'node:test'
 import {
   createGoogleDriveAccountDeviceCredentialBinding
@@ -20,7 +20,12 @@ const registration: GoogleDriveAccountDeviceRegistration = {
   registeredAt: '2026-12-29T10:00:00.000Z'
 }
 
-async function createBindings() {
+async function createBindings(): Promise<{
+  signing: { publicKey: KeyObject; privateKey: KeyObject }
+  signingBinding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceCredentialBinding>>
+  encryption: { publicKey: KeyObject; privateKey: KeyObject }
+  binding: Awaited<ReturnType<typeof createGoogleDriveAccountDeviceEncryptionKeyBinding>>
+}> {
   const signing = generateKeyPairSync('ed25519')
   const encryption = generateKeyPairSync('x25519')
   const signingPublicKeyDerBase64 = signing.publicKey
