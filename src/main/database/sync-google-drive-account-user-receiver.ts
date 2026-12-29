@@ -64,6 +64,11 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
     const event = await downloadGoogleDriveAccountUserSyncEvent({
       accessToken: input.accessToken, reference, ...(input.fetcher ? { fetcher: input.fetcher } : {})
     })
+    if (event.recipientRegistrationGeneration !== input.localSecurity.registration.registrationGeneration) {
+      // Events addressed to a previous registration generation are superseded.
+      // The sender creates a fresh encrypted snapshot for the current generation.
+      continue
+    }
     const verified = verifyAccountUserSyncEvent({
       event, senderRegistration: sender.registration, senderSigningBinding: sender.signingBinding,
       recipientRegistration: input.localSecurity.registration,
