@@ -38,7 +38,8 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
       ...(input.fetcher ? { fetcher: input.fetcher } : {})
     })
   ])
-  const senders = new Map(recipients.map(device => [device.deviceId, device]))
+  const senders = new Map<string, (typeof recipients)[number]>()
+  for (const device of recipients) senders.set(device.deviceId, device)
   const privateKey = await loadLocalAccountEncryptionPrivateKey({
     db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
     ...(input.platform ? { platform: input.platform } : {})
