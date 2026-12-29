@@ -54,7 +54,7 @@ function eventPayload(input: Partial<AccountUserSyncPayload> & Pick<AccountUserS
 
 function apply(db: Database.Database, payload: AccountUserSyncPayload, eventId: string): ReturnType<typeof applyIncomingAccountUserPayload> {
   return applyIncomingAccountUserPayload({
-    db, workspaceId, senderDeviceId, eventId, eventDigestSha256: eventId.replace(/-/g, '').padEnd(64, 'a').slice(0, 64), payload
+    db, workspaceId, senderDeviceId, senderRegistrationGeneration: 1, eventId, eventDigestSha256: eventId.replace(/-/g, '').padEnd(64, 'a').slice(0, 64), payload
   })
 }
 
