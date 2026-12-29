@@ -146,10 +146,10 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
     }
     for (const recipient of recipients) {
       const prior = input.db.prepare(`
-        SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries d
+        SELECT COUNT(*) AS count, MAX(c.revision) AS max_revision FROM sync_account_user_event_deliveries d
         INNER JOIN sync_account_user_changes c ON c.change_id = d.change_id
         WHERE c.account_sync_id = ? AND d.recipient_device_id = ? AND d.recipient_registration_generation = ?
-      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { count: number }
+      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { count: number; max_revision: number | null }
       if (prior.count === 0) {
         const snapshot = validateAccountUserSyncPayload({
           syncId: current.sync_id, revision: current.sync_revision, parentRevision: 0,
@@ -168,7 +168,7 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
         })) eventsPublished += 1
         continue
       }
-      for (const change of accountChanges) {
+      for (const change of accountChanges.filter(item => item.revision > (prior.max_revision ?? 0))) {
         const payload = validateAccountUserSyncPayload(JSON.parse(change.payload_json))
         if (await ensureAndPublishDelivery({
           db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
