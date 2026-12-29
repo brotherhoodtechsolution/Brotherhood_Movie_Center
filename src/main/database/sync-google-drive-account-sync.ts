@@ -331,6 +331,7 @@ export function runGoogleDriveAccountSync(input: {
       google_drive_auto_sync_state: 'syncing',
       google_drive_auto_last_error: ''
     })
+    let accountUserSyncError = ''
     try {
       ensureWorkspaceAdminIdentityLinkPending(input.db, input.workspaceId)
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
@@ -357,15 +358,21 @@ export function runGoogleDriveAccountSync(input: {
           registration: localRegistration,
           ...(input.platform ? { platform: input.platform } : {})
         })
-        localEncryptionSecurity = await (input.dependencies?.publishLocalEncryptionKeyBinding ?? publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding)({
-          db: input.db,
-          safeStorage: input.safeStorage,
-          storageDirectory: input.storageDirectory,
-          ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
-          accessToken,
-          registration: localRegistration,
-          ...(input.platform ? { platform: input.platform } : {})
-        })
+        try {
+          localEncryptionSecurity = await (input.dependencies?.publishLocalEncryptionKeyBinding ?? publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory,
+            ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
+            accessToken,
+            registration: localRegistration,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+        } catch (error) {
+          accountUserSyncError = error instanceof Error
+            ? error.message
+            : 'This computer could not publish its secure account-encryption identity.'
+        }
       }
       const registry = input.dependencies?.reconcileDeviceRegistry
         ? await input.dependencies.reconcileDeviceRegistry({
@@ -403,7 +410,6 @@ export function runGoogleDriveAccountSync(input: {
       let accountUserEventsReceived = 0
       let accountUserEventsPublished = 0
       let accountUserEventsPending = 0
-      let accountUserSyncError = ''
       const accountUserOutboxExists = Boolean(input.db.prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_account_user_changes'"
       ).get())
