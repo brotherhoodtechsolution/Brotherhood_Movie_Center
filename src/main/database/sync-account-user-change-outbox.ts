@@ -40,9 +40,24 @@ function readUser(db: Database.Database, userId: number): UserAccountRow {
   return row
 }
 
-function payloadFromRow(row: UserAccountRow, revision: number, parentRevision: number, parentDigestSha256: string | null, snapshot: boolean): AccountUserSyncPayload {
+function readActorSyncId(db: Database.Database, actorUserId: number): string {
+  const actor = db.prepare('SELECT sync_id FROM users WHERE id = ?').get(actorUserId) as { sync_id: string } | undefined
+  if (!actor?.sync_id) throw new Error('Account change actor is missing its stable synchronization identity.')
+  return actor.sync_id
+}
+
+function payloadFromRow(
+  row: UserAccountRow,
+  revision: number,
+  parentRevision: number,
+  parentDigestSha256: string | null,
+  snapshot: boolean,
+  actorSyncId: string,
+  action: AccountUserSyncPayload['action']
+): AccountUserSyncPayload {
   return validateAccountUserSyncPayload({
     syncId: row.sync_id, revision, parentRevision, parentDigestSha256, snapshot,
+    actorSyncId, action,
     username: row.username, role: row.app_role, isActive: row.is_active === 1,
     passwordHash: row.password_hash, createdAt: row.created_at, updatedAt: row.updated_at
   })
@@ -64,12 +79,17 @@ function insertChange(db: Database.Database, payload: AccountUserSyncPayload, or
 }
 
 /** Records the initial account snapshot after a local user row has been inserted. */
-export function recordNewLocalAccountUserChange(db: Database.Database, userId: number): void {
+export function recordNewLocalAccountUserChange(
+  db: Database.Database,
+  userId: number,
+  actorUserId: number = userId,
+  action: AccountUserSyncPayload['action'] = 'create'
+): void {
   const row = readUser(db, userId)
   const existing = db.prepare(
     'SELECT payload_digest_sha256 FROM sync_account_user_changes WHERE account_sync_id = ? AND revision = ?'
   ).get(row.sync_id, row.sync_revision) as { payload_digest_sha256: string } | undefined
-  const payload = payloadFromRow(row, row.sync_revision, 0, null, false)
+  const payload = payloadFromRow(row, row.sync_revision, 0, null, false, readActorSyncId(db, actorUserId), action)
   const payloadDigest = digestAccountUserSyncPayload(payload)
   if (existing) {
     if (existing.payload_digest_sha256 !== payloadDigest) {
@@ -81,20 +101,25 @@ export function recordNewLocalAccountUserChange(db: Database.Database, userId: n
 }
 
 /** Records a local account mutation with a strict parent revision and state digest. */
-export function recordUpdatedLocalAccountUserChange(db: Database.Database, userId: number): void {
+export function recordUpdatedLocalAccountUserChange(
+  db: Database.Database,
+  userId: number,
+  actorUserId: number = userId,
+  action: AccountUserSyncPayload['action'] = 'password'
+): void {
   const row = readUser(db, userId)
   const originDeviceId = localDeviceId(db) ?? row.sync_origin_device_id
   const parentRevision = row.sync_revision
   let parentDigest = row.sync_payload_digest
   if (!/^[a-f0-9]{64}$/i.test(parentDigest)) {
-    const baseline = payloadFromRow(row, row.sync_revision, 0, null, true)
+    const baseline = payloadFromRow(row, row.sync_revision, 0, null, true, row.sync_id, 'snapshot')
     parentDigest = digestAccountUserSyncPayload(baseline)
     db.prepare('UPDATE users SET sync_payload_digest = ? WHERE id = ?').run(parentDigest, userId)
     insertChange(db, baseline, originDeviceId)
   }
   const revision = parentRevision + 1
   if (!Number.isSafeInteger(revision)) throw new Error('User account synchronization revision is exhausted.')
-  const payload = payloadFromRow(row, revision, parentRevision, parentDigest, false)
+  const payload = payloadFromRow(row, revision, parentRevision, parentDigest, false, readActorSyncId(db, actorUserId), action)
   const payloadDigest = digestAccountUserSyncPayload(payload)
   db.prepare(`
     UPDATE users SET sync_revision = ?, sync_payload_digest = ?,
