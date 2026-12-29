@@ -18,6 +18,7 @@ import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
+import { publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding } from './sync-google-drive-account-device-encryption-key-binding-service.ts'
 import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { selectDominantAccountCloudCheckpointV2, type AccountCloudCheckpointSelectionCandidate } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
@@ -54,6 +55,7 @@ type SyncDependencies = {
   verifyRetirementAcknowledgementCoverage?: typeof verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage
   publishRetirementEvent?: typeof publishGoogleDriveAccountDeviceRetirementEventV2
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
+  publishLocalEncryptionKeyBinding?: typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
   createCheckpoint?: typeof createAccountCloudCheckpointV2
@@ -292,6 +294,15 @@ export function runGoogleDriveAccountSync(input: {
           workspaceId: input.workspaceId
         })
         await (input.dependencies?.publishLocalCredentialBinding ?? publishLocalGoogleDriveAccountDeviceCredentialBinding)({
+          db: input.db,
+          safeStorage: input.safeStorage,
+          storageDirectory: input.storageDirectory,
+          ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
+          accessToken,
+          registration: localRegistration,
+          ...(input.platform ? { platform: input.platform } : {})
+        })
+        await (input.dependencies?.publishLocalEncryptionKeyBinding ?? publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding)({
           db: input.db,
           safeStorage: input.safeStorage,
           storageDirectory: input.storageDirectory,
