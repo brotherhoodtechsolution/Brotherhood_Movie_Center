@@ -57,6 +57,16 @@ function authorizeAccountChange(
     return { allowed: true, actorId: target?.id ?? null }
   }
   if (!target) {
+    if (payload.action === 'create') {
+      const actor = readActor(db, payload.actorSyncId)
+      if (!actor) {
+        return { allowed: false, status: 'waiting', reason: 'The administrator account authorizing this change has not synchronized yet.' }
+      }
+      if (actor.is_active !== 1 || actor.app_role !== 'admin') {
+        return { allowed: false, status: 'conflict', reason: 'Only an active administrator can create a synchronized account.' }
+      }
+      return { allowed: true, actorId: actor.id }
+    }
     return { allowed: false, status: 'waiting', reason: 'The target account must be established before this change can be applied.' }
   }
   const selfChange = payload.actorSyncId === payload.syncId
@@ -129,7 +139,18 @@ export function applyIncomingAccountUserPayload(input: {
 }): AccountUserEventApplyResult {
   const payload = validateAccountUserSyncPayload(input.payload)
   const payloadDigest = digestAccountUserSyncPayload(payload)
+  if (!/^[a-f0-9]{64}$/i.test(input.eventDigestSha256) ||
+      !/^[0-9a-f-]{36}$/i.test(input.workspaceId) ||
+      !/^[0-9a-f-]{36}$/i.test(input.senderDeviceId)) {
+    throw new Error('Incoming account user event identity is invalid.')
+  }
   return input.db.transaction(() => {
+    const localDevice = input.db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!localDevice?.setting_value) {
+      throw new Error('The local synchronization device identity is unavailable.')
+    }
     input.db.prepare(`
       INSERT OR IGNORE INTO sync_account_user_event_inbox (
         event_id, workspace_id, sender_device_id, recipient_device_id, account_sync_id, revision, event_digest_sha256
@@ -143,12 +164,6 @@ export function applyIncomingAccountUserPayload(input: {
     }
     if (inbox.status === 'applied' || inbox.status === 'stale') {
       return { status: inbox.status }
-    }
-    const localDevice = input.db.prepare(
-      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
-    ).get() as { setting_value: string } | undefined
-    if (!localDevice?.setting_value) {
-      return recordConflict(input.db, input.eventId, 'The local synchronization device identity is unavailable.')
     }
     const existing = readExistingUser(input.db, payload.syncId)
     if (!existing) {
