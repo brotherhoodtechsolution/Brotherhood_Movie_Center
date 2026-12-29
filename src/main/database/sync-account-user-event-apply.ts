@@ -150,7 +150,7 @@ export function applyIncomingAccountUserPayload(input: {
       !uuidPattern.test(input.senderDeviceId)) {
     throw new Error('Incoming account user event identity is invalid.')
   }
-  return input.db.transaction(() => {
+  return input.db.transaction((): AccountUserEventApplyResult => {
     const localDevice = input.db.prepare(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
     ).get() as { setting_value: string } | undefined
