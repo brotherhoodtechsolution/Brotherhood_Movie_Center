@@ -53,6 +53,15 @@ async function assertSecureStorage(safeStorage: SecureStorageAdapter, platform: 
   }
 }
 
+function storedKeyFingerprint(db: Database.Database, deviceId: string): string | undefined {
+  const row = db.prepare(`
+    SELECT public_key_fingerprint_sha256 AS fingerprint
+    FROM sync_account_encryption_key_state
+    WHERE device_id = ? AND protocol_version = 1
+  `).get(deviceId) as { fingerprint: string } | undefined
+  return row?.fingerprint
+}
+
 function localDeviceId(db: Database.Database): string {
   const row = db.prepare(
     "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
@@ -201,16 +210,28 @@ export async function ensureLocalAccountEncryptionKey(input: {
   await assertSecureStorage(input.safeStorage, platform)
   const deviceId = localDeviceId(input.db)
   safeDirectory(input.storageDirectory, platform)
+  const registeredFingerprint = storedKeyFingerprint(input.db, deviceId)
   let envelope = readEnvelope(join(input.storageDirectory, FILE_NAME), deviceId, platform)
+  if (envelope && registeredFingerprint &&
+      publicKeyInfo(envelope.publicKeyDerBase64).fingerprint !== registeredFingerprint) {
+    throw new Error('Local account encryption key does not match its recorded device identity. Recovery review is required.')
+  }
   if (!envelope && input.recoveryDirectory) {
     const backupDirectory = join(input.recoveryDirectory, deviceId)
     safeDirectory(backupDirectory, platform)
     const backup = readEnvelope(join(backupDirectory, FILE_NAME), deviceId, platform)
     if (backup) {
+      const backupFingerprint = publicKeyInfo(backup.publicKeyDerBase64).fingerprint
+      if (registeredFingerprint && backupFingerprint !== registeredFingerprint) {
+        throw new Error('Account encryption recovery key does not match its recorded device identity.')
+      }
       await decryptAndValidate(backup, input.safeStorage)
       persist(input.storageDirectory, backup, platform)
       envelope = backup
     }
+  }
+  if (!envelope && registeredFingerprint) {
+    throw new Error('Registered account encryption identity exists but its private key and recovery copy are missing. No replacement key was generated.')
   }
   if (!envelope) {
     const pair = generateKeyPairSync('x25519')
@@ -236,6 +257,16 @@ export async function ensureLocalAccountEncryptionKey(input: {
     console.warn('Account encryption-key recovery backup could not be refreshed:', error)
   }
   const info = publicKeyInfo(envelope.publicKeyDerBase64)
+  if (registeredFingerprint && registeredFingerprint !== info.fingerprint) {
+    throw new Error('Account encryption key does not match its recorded device identity.')
+  }
+  if (!registeredFingerprint) {
+    input.db.prepare(`
+      INSERT INTO sync_account_encryption_key_state (
+        device_id, protocol_version, public_key_fingerprint_sha256
+      ) VALUES (?, 1, ?)
+    `).run(deviceId, info.fingerprint)
+  }
   return {
     deviceId,
     publicKeyDerBase64: envelope.publicKeyDerBase64,
