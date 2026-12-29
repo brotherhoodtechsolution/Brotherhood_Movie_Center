@@ -20,6 +20,7 @@ import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-a
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
 import { publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding } from './sync-google-drive-account-device-encryption-key-binding-service.ts'
 import { publishPendingGoogleDriveAccountUserChanges } from './sync-google-drive-account-user-outbox.ts'
+import { receiveGoogleDriveAccountUserEvents } from './sync-google-drive-account-user-receiver.ts'
 import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { selectDominantAccountCloudCheckpointV2, type AccountCloudCheckpointSelectionCandidate } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
@@ -35,6 +36,7 @@ export interface GoogleDriveAccountSyncResult {
   acknowledgementCount: number
   verifiedAcknowledgementCount: number
   checkpointPublished: boolean
+  accountUserEventsReceived?: number
   accountUserEventsPublished?: number
   accountUserEventsPending?: number
   accountUserSyncError?: string
@@ -61,6 +63,7 @@ type SyncDependencies = {
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
   publishLocalEncryptionKeyBinding?: typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding
   publishAccountUserChanges?: typeof publishPendingGoogleDriveAccountUserChanges
+  receiveAccountUserChanges?: typeof receiveGoogleDriveAccountUserEvents
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
   createCheckpoint?: typeof createAccountCloudCheckpointV2
@@ -351,6 +354,7 @@ export function runGoogleDriveAccountSync(input: {
       })
       const pendingReceiveCount = received.pendingCount ?? 0
       const pendingPublishCount = countUnpublishedLocalCloudChanges(input.db, input.workspaceId)
+      let accountUserEventsReceived = 0
       let accountUserEventsPublished = 0
       let accountUserEventsPending = 0
       let accountUserSyncError = ''
@@ -364,6 +368,20 @@ export function runGoogleDriveAccountSync(input: {
       )
       if (accountUserSecurityReady && localEncryptionSecurity && input.storageDirectory && accountUserOutboxExists) {
         try {
+          const accountUserReceive = await (input.dependencies?.receiveAccountUserChanges ?? receiveGoogleDriveAccountUserEvents)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory,
+            accessToken,
+            workspaceId: input.workspaceId,
+            localSecurity: localEncryptionSecurity,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+          accountUserEventsReceived = accountUserReceive.applied
+          accountUserEventsPending += accountUserReceive.waiting + accountUserReceive.conflicts
+          if (accountUserReceive.conflicts > 0 || accountUserReceive.waiting > 0) {
+            accountUserSyncError = 'Account user synchronization has unresolved revisions or account conflicts.'
+          }
           const accountUserResult = await (input.dependencies?.publishAccountUserChanges ?? publishPendingGoogleDriveAccountUserChanges)({
             db: input.db,
             safeStorage: input.safeStorage,
@@ -375,7 +393,7 @@ export function runGoogleDriveAccountSync(input: {
             ...(input.platform ? { platform: input.platform } : {})
           })
           accountUserEventsPublished = accountUserResult.eventsPublished
-          accountUserEventsPending = accountUserResult.eventsPending
+          accountUserEventsPending += accountUserResult.eventsPending
         } catch (error) {
           accountUserSyncError = error instanceof Error
             ? error.message
@@ -384,7 +402,7 @@ export function runGoogleDriveAccountSync(input: {
             "SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries WHERE status = 'pending'"
           ).get() as { count: number }
           const changes = input.db.prepare('SELECT COUNT(*) AS count FROM sync_account_user_changes').get() as { count: number }
-          accountUserEventsPending = pending.count + (pending.count === 0 ? changes.count : 0)
+          accountUserEventsPending = Math.max(accountUserEventsPending, pending.count + (pending.count === 0 ? changes.count : 0))
         }
       }
       const feedScanPending = received.feedScanPending === true
@@ -644,6 +662,7 @@ export function runGoogleDriveAccountSync(input: {
         verifiedAcknowledgementCount: verifiedAcknowledgements.length,
         checkpointPublished,
         ...(accountUserOutboxExists && accountUserSecurityReady ? {
+          accountUserEventsReceived,
           accountUserEventsPublished,
           accountUserEventsPending,
           ...(accountUserSyncError ? { accountUserSyncError } : {})
@@ -659,6 +678,7 @@ export function runGoogleDriveAccountSync(input: {
         google_drive_auto_last_received_count: String(received.applied),
         google_drive_auto_last_pending_receive_count: String(pendingReceiveCount),
         google_drive_auto_last_pending_publish_count: String(pendingPublishCount),
+        google_drive_auto_account_user_events_received: String(accountUserEventsReceived),
         google_drive_auto_account_user_events_published: String(accountUserEventsPublished),
         google_drive_auto_account_user_events_pending: String(accountUserEventsPending),
         google_drive_auto_account_user_sync_error: accountUserSyncError,
