@@ -180,7 +180,7 @@ test('missing primary and recovery copies never generate a replacement for a rec
       ensureLocalAccountEncryptionKey({
         db, safeStorage: createTestSafeStorage(), storageDirectory, recoveryDirectory, platform: 'win32'
       }),
-      /recorded device identity exists but its private key and recovery copy are missing/
+      /account encryption identity exists but its private key and recovery copy are missing/
     )
     assert.equal(existsSync(join(storageDirectory, 'account-encryption-key.json')), false)
   } finally {
