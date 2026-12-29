@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
+  createHash,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
@@ -80,19 +81,12 @@ function publicKeyInfo(encoded: string): { key: KeyObject; fingerprint: string }
   try {
     const key = createPublicKey({ key: der, format: 'der', type: 'spki' })
     if (key.asymmetricKeyType !== 'x25519') throw new Error('Account encryption public key must use X25519.')
-    const { createHash } = awaitlessCryptoHash()
     return { key, fingerprint: createHash('sha256').update(der).digest('hex') }
   } finally {
     der.fill(0)
   }
 }
 
-// Kept as a tiny helper to avoid retaining decoded public-key bytes in callers.
-function awaitlessCryptoHash(): typeof import('node:crypto') {
-  return requireCrypto
-}
-
-import * as requireCrypto from 'node:crypto'
 
 function safeDirectory(directory: string, platform: NodeJS.Platform): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
