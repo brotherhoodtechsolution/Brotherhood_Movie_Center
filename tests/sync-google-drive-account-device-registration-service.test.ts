@@ -43,6 +43,7 @@ test('retries partial account device registration without changing immutable rec
   const registrationAttempts: string[] = []
   const eventAttempts: string[] = []
   const credentialAttempts: string[] = []
+  const encryptionKeyAttempts: string[] = []
   let failFirstEvent = true
 
   const dependencies: NonNullable<Parameters<typeof registerGoogleDriveAccountDevice>[0]['dependencies']> = {
@@ -72,6 +73,9 @@ test('retries partial account device registration without changing immutable rec
     },
     publishCredentialBinding: async ({ registration }) => {
       credentialAttempts.push(registration.deviceId)
+    },
+    publishEncryptionKeyBinding: async ({ registration }) => {
+      encryptionKeyAttempts.push(registration.deviceId)
     }
   }
 
@@ -100,6 +104,7 @@ test('retries partial account device registration without changing immutable rec
     assert.equal(eventAttempts.length, 2)
     assert.equal(eventAttempts[0], eventAttempts[1])
     assert.deepEqual(credentialAttempts, [deviceId])
+    assert.deepEqual(encryptionKeyAttempts, [deviceId])
   } finally {
     db.close()
   }
@@ -136,6 +141,7 @@ test('retries credential-binding publication after registration and registry eve
   const registrationAttempts: string[] = []
   const eventAttempts: string[] = []
   const credentialAttempts: string[] = []
+  const encryptionKeyAttempts: string[] = []
   let failFirstCredential = true
 
   const dependencies: NonNullable<Parameters<typeof registerGoogleDriveAccountDevice>[0]['dependencies']> = {
@@ -165,6 +171,9 @@ test('retries credential-binding publication after registration and registry eve
         failFirstCredential = false
         throw new Error('simulated credential binding publication interruption')
       }
+    },
+    publishEncryptionKeyBinding: async ({ registration }) => {
+      encryptionKeyAttempts.push(registration.deviceId)
     }
   }
 
@@ -193,6 +202,7 @@ test('retries credential-binding publication after registration and registry eve
     assert.equal(eventAttempts.length, 2)
     assert.equal(eventAttempts[0], eventAttempts[1])
     assert.deepEqual(credentialAttempts, [deviceId, deviceId])
+    assert.deepEqual(encryptionKeyAttempts, [deviceId])
   } finally {
     db.close()
   }
