@@ -81,8 +81,13 @@ export async function receiveGoogleDriveAccountUserEvents(input: {
   incoming.sort((a, b) => {
     const aAdminSnapshot = a.payload.snapshot && a.payload.action === 'snapshot' && a.payload.role === 'admin' ? 0 : 1
     const bAdminSnapshot = b.payload.snapshot && b.payload.action === 'snapshot' && b.payload.role === 'admin' ? 0 : 1
-    return aAdminSnapshot - bAdminSnapshot || a.payload.syncId.localeCompare(b.payload.syncId) ||
-      a.payload.revision - b.payload.revision || a.event.eventId.localeCompare(b.event.eventId)
+    const accountOrder = a.payload.syncId.localeCompare(b.payload.syncId)
+    const revisionOrder = a.payload.snapshot && b.payload.snapshot
+      ? b.payload.revision - a.payload.revision
+      : a.payload.snapshot ? -1 : b.payload.snapshot ? 1
+      : a.payload.revision - b.payload.revision
+    return aAdminSnapshot - bAdminSnapshot || accountOrder || revisionOrder ||
+      a.event.eventId.localeCompare(b.event.eventId)
   })
   let applied = 0
   let stale = persistedStale
