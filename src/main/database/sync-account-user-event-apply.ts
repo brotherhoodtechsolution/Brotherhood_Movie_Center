@@ -4,7 +4,7 @@ import {
   validateAccountUserSyncPayload,
   type AccountUserSyncPayload
 } from './sync-account-user-event.ts'
-import { recordRelayedLocalAccountUserSnapshot, recordUpdatedLocalAccountUserChange } from './sync-account-user-change-outbox.ts'
+import { recordRelayedLocalAccountUserChange, recordUpdatedLocalAccountUserChange } from './sync-account-user-change-outbox.ts'
 
 export type AccountUserEventApplyStatus = 'applied' | 'stale' | 'waiting' | 'conflict'
 
@@ -121,7 +121,6 @@ function tryLinkRecoveredAdministrator(
   db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
   // Keep the locally recovered password. Preserve the remote baseline for relay,
   // then queue it as the next revision based on that shared identity.
-  recordRelayedLocalAccountUserSnapshot(db, localAdmin.id)
   recordUpdatedLocalAccountUserChange(db, localAdmin.id, localAdmin.id, 'admin-recovery')
   db.prepare(`
     INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
@@ -221,7 +220,7 @@ export function applyIncomingAccountUserPayload(input: {
         input.senderDeviceId, payloadDigest
       )
       const userId = Number(result.lastInsertRowid)
-      recordRelayedLocalAccountUserSnapshot(input.db, userId)
+      recordRelayedLocalAccountUserChange(input.db, payload)
       input.db.prepare(`
         INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
         VALUES (?, 'account-sync-create', 'users', ?, ?)
@@ -231,13 +230,12 @@ export function applyIncomingAccountUserPayload(input: {
     }
 
     if (payload.revision < existing.sync_revision) {
-      recordRelayedLocalAccountUserSnapshot(input.db, existing.id)
       updateInboxStatus(input.db, input.eventId, 'stale')
       return { status: 'stale', userId: existing.id }
     }
     if (payload.revision === existing.sync_revision) {
       if (payloadDigest === existing.sync_payload_digest) {
-        recordRelayedLocalAccountUserSnapshot(input.db, existing.id)
+        recordRelayedLocalAccountUserChange(input.db, payload)
         updateInboxStatus(input.db, input.eventId, 'applied')
         return { status: 'applied', userId: existing.id }
       }
@@ -282,6 +280,7 @@ export function applyIncomingAccountUserPayload(input: {
       payload.isActive ? 1 : 0, payload.updatedAt, payload.revision, payloadDigest, input.senderDeviceId, existing.id
     )
     recordRelayedLocalAccountUserSnapshot(input.db, existing.id)
+    recordRelayedLocalAccountUserChange(input.db, payload)
     input.db.prepare(`
       INSERT INTO audit_logs (user_id, action, entity, entity_id, details)
       VALUES (?, 'account-sync-update', 'users', ?, ?)
