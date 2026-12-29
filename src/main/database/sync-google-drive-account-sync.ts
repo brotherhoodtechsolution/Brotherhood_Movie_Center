@@ -435,6 +435,14 @@ export function runGoogleDriveAccountSync(input: {
           })
           accountUserEventsPublished = accountUserResult.eventsPublished
           accountUserEventsPending += accountUserResult.eventsPending
+          const adminLinkPending = input.db.prepare(
+            "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'"
+          ).get() as { setting_value: string } | undefined
+          if (adminLinkPending?.setting_value === 'true') {
+            accountUserEventsPending += 1
+            accountUserSyncError = accountUserSyncError ||
+              'Waiting for the workspace owner computer to link the administrator account.'
+          }
         } catch (error) {
           accountUserSyncError = error instanceof Error
             ? error.message
