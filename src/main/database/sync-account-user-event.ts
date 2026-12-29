@@ -134,6 +134,10 @@ function validateEvent(value: unknown): AccountUserSyncEvent {
   return item as unknown as AccountUserSyncEvent
 }
 
+export function digestAccountUserSyncEvent(value: unknown): string {
+  return createHash('sha256').update(canonical(validateEvent(value)), 'utf8').digest('hex')
+}
+
 function bodyOf(event: AccountUserSyncEvent): AccountUserSyncEventBody {
   return {
     protocolVersion: event.protocolVersion,
