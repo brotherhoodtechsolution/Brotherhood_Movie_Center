@@ -111,8 +111,7 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
           createdAt: change.created_at,
           signMessage: message => signLocalDeviceMessage(
             input.db, input.safeStorage, input.storageDirectory, message,
-            input.platform ?? process.platform, 'BMC-ACCOUNT-USER-EVENT-V1:',
-            input.recoveryDirectory
+            input.platform ?? process.platform, 'BMC-ACCOUNT-USER-EVENT-V1:'
           )
         })
         const eventDigest = digestAccountUserSyncEvent(event)
