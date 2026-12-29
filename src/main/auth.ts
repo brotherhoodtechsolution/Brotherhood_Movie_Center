@@ -16,6 +16,7 @@ import { pauseGoogleDriveAccountSync, runGoogleDriveAccountSync } from './databa
 import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflicts } from './database/sync-google-drive-conflict-summary'
 import { resolveGoogleDriveSyncConflictKeepLocal } from './database/sync-google-drive-conflict-resolution'
 import { resumeGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-account-resume'
+import { recordNewLocalAccountUserChange, recordUpdatedLocalAccountUserChange } from './database/sync-account-user-change-outbox'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -539,6 +540,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
         UPDATE users SET username = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(originalUsername, hashPassword(password), userId)
+      recordUpdatedLocalAccountUserChange(db, userId)
       db.prepare(`
         INSERT INTO audit_logs(user_id, action, entity, entity_id, details)
         VALUES (?, 'admin-recovery', 'users', ?, 'Restored the original local administrator username and established a new device password')
@@ -571,14 +573,19 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (count.count !== 0) throw new Error('Administrator setup has already been completed')
     const username = normalizeUsername(data?.username)
     const password = validatePassword(data?.password)
-    const result = db.prepare(`
-      INSERT INTO users (username, password_hash, role, app_role, is_active)
-      VALUES (?, ?, 'admin', 'admin', 1)
-    `).run(username, hashPassword(password))
-    currentSession = { id: Number(result.lastInsertRowid), username, role: 'admin' }
+    const userId = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO users (username, password_hash, role, app_role, is_active)
+        VALUES (?, ?, 'admin', 'admin', 1)
+      `).run(username, hashPassword(password))
+      const createdId = Number(result.lastInsertRowid)
+      recordNewLocalAccountUserChange(db, createdId)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'setup', 'users', ?, 'Initial administrator account created')").run(createdId, createdId)
+      return createdId
+    })()
+    currentSession = { id: userId, username, role: 'admin' }
     sessionLocked = false
     resetInactivityTimer()
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'setup', 'users', ?, 'Initial administrator account created')").run(currentSession.id, currentSession.id)
     return { success: true, session: currentSession }
   })
 
@@ -678,12 +685,16 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const username = normalizeUsername(data?.username)
     const password = validatePassword(data?.password)
     const role = validateRole(data?.role)
-    const result = db.prepare(`
-      INSERT INTO users (username, password_hash, role, app_role, is_active)
-      VALUES (?, ?, ?, ?, 1)
-    `).run(username, hashPassword(password), role === 'admin' ? 'admin' : 'staff', role)
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'create', 'users', ?, ?)")
-      .run(actor.id, Number(result.lastInsertRowid), `Created ${role} account: ${username}`)
+    db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO users (username, password_hash, role, app_role, is_active)
+        VALUES (?, ?, ?, ?, 1)
+      `).run(username, hashPassword(password), role === 'admin' ? 'admin' : 'staff', role)
+      const userId = Number(result.lastInsertRowid)
+      recordNewLocalAccountUserChange(db, userId)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'create', 'users', ?, ?)")
+        .run(actor.id, userId, `Created ${role} account: ${username}`)
+    })()
     return { success: true }
   })
 
@@ -704,12 +715,15 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       actorId: actor.id, targetId: id, targetRole: target.role,
       newRole: role, isActive, activeAdminCount: activeAdmins
     })
-    db.prepare(`
-      UPDATE users SET app_role = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(role, role === 'admin' ? 'admin' : 'staff', isActive ? 1 : 0, id)
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'update', 'users', ?, ?)")
-      .run(actor.id, id, `Updated account role to ${role}; active: ${isActive}`)
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE users SET app_role = ?, role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(role, role === 'admin' ? 'admin' : 'staff', isActive ? 1 : 0, id)
+      recordUpdatedLocalAccountUserChange(db, id)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'update', 'users', ?, ?)")
+        .run(actor.id, id, `Updated account role to ${role}; active: ${isActive}`)
+    })()
     return { success: true }
   })
 
@@ -719,11 +733,14 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const id = Number(data?.id)
     const password = validatePassword(data?.password)
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select a valid user')
-    const result = db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(hashPassword(password), id)
-    if (result.changes !== 1) throw new Error('User account was not found')
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-reset', 'users', ?, 'Administrator reset account password')")
-      .run(actor.id, id)
+    db.transaction(() => {
+      const result = db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+        .run(hashPassword(password), id)
+      if (result.changes !== 1) throw new Error('User account was not found')
+      recordUpdatedLocalAccountUserChange(db, id)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-reset', 'users', ?, 'Administrator reset account password')")
+        .run(actor.id, id)
+    })()
     return { success: true }
   })
 
@@ -740,12 +757,15 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     const duplicate = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ?')
       .get(username, session.id)
     if (duplicate) throw new Error('That username is already in use')
-    db.prepare('UPDATE users SET username = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(username, session.id)
+    db.transaction(() => {
+      db.prepare('UPDATE users SET username = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+        .run(username, session.id)
+      recordUpdatedLocalAccountUserChange(db, session.id)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'username-change', 'users', ?, ?)")
+        .run(session.id, session.id, 'Administrator changed their username')
+    })()
     const updatedSession = { ...session, username }
     currentSession = updatedSession
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'username-change', 'users', ?, ?)")
-      .run(session.id, session.id, 'Administrator changed their username')
     return { success: true, session: updatedSession }
   })
 
@@ -757,8 +777,11 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     if (currentPassword === newPassword) throw new Error('Your new password must be different from your current password')
     const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?').get(session.id) as { passwordHash: string } | undefined
     if (!account || !verifyPassword(currentPassword, account.passwordHash)) throw new Error('Your current password is incorrect')
-    db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hashPassword(newPassword), session.id)
-    db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-change', 'users', ?, 'User changed their own password')").run(session.id, session.id)
+    db.transaction(() => {
+      db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hashPassword(newPassword), session.id)
+      recordUpdatedLocalAccountUserChange(db, session.id)
+      db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'password-change', 'users', ?, 'User changed their own password')").run(session.id, session.id)
+    })()
     return { success: true }
   })
 
