@@ -175,23 +175,31 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
           recipient, change: snapshotChange, payload: snapshotChangePayload, deliveryKind: 'snapshot',
           platform: input.platform ?? process.platform, ...(input.fetcher ? { fetcher: input.fetcher } : {})
         })) eventsPublished += 1
-        for (const change of accountChanges.filter(item => item.revision > snapshotDelivery.revision)) {
-          const payload = validateAccountUserSyncPayload(JSON.parse(change.payload_json))
-          if (await ensureAndPublishDelivery({
-            db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
-            accessToken: input.accessToken, workspaceId: input.workspaceId, localSecurity: input.localSecurity,
-            recipient, change, payload, deliveryKind: 'revision', platform: input.platform ?? process.platform,
-            ...(input.fetcher ? { fetcher: input.fetcher } : {})
-          })) eventsPublished += 1
-        }
-        continue
       }
-      const prior = input.db.prepare(`
-        SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries d
+      const lastPublished = input.db.prepare(`
+        SELECT MAX(c.revision) AS revision
+        FROM sync_account_user_event_deliveries d
         INNER JOIN sync_account_user_changes c ON c.change_id = d.change_id
-        WHERE c.account_sync_id = ? AND d.recipient_device_id = ? AND d.recipient_registration_generation = ?
-      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { count: number }
-      if (prior.count === 0) {
+        WHERE c.account_sync_id = ? AND d.recipient_device_id = ?
+          AND d.recipient_registration_generation = ? AND d.status = 'published'
+      `).get(accountSyncId, recipient.deviceId, recipient.registrationGeneration) as { revision: number | null }
+      const lastReceived = input.db.prepare(`
+        SELECT MAX(revision) AS revision
+        FROM sync_account_user_event_inbox
+        WHERE workspace_id = ? AND sender_device_id = ? AND account_sync_id = ?
+          AND status IN ('applied', 'stale')
+      `).get(input.workspaceId, recipient.deviceId, accountSyncId) as { revision: number | null }
+      const baselineRevision = Math.max(
+        snapshotDelivery?.revision ?? 0,
+        lastPublished.revision ?? 0,
+        lastReceived.revision ?? 0
+      )
+      const pendingDeliveries = input.db.prepare(`
+        SELECT change_id FROM sync_account_user_event_deliveries
+        WHERE recipient_device_id = ? AND recipient_registration_generation = ? AND status = 'pending'
+      `).all(recipient.deviceId, recipient.registrationGeneration) as Array<{ change_id: string }>
+      const pendingChangeIds = new Set(pendingDeliveries.map(row => row.change_id))
+      if (baselineRevision === 0 && pendingChangeIds.size === 0) {
         const snapshot = validateAccountUserSyncPayload({
           syncId: current.sync_id, revision: current.sync_revision, parentRevision: 0,
           parentDigestSha256: null, snapshot: true, actorSyncId: current.sync_id, action: 'snapshot',
@@ -209,7 +217,9 @@ export async function publishPendingGoogleDriveAccountUserChanges(input: {
         })) eventsPublished += 1
         continue
       }
-      for (const change of accountChanges) {
+      for (const change of accountChanges.filter(item =>
+        item.revision > baselineRevision || pendingChangeIds.has(item.change_id)
+      )) {
         const payload = validateAccountUserSyncPayload(JSON.parse(change.payload_json))
         if (await ensureAndPublishDelivery({
           db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
