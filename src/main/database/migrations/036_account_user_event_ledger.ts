@@ -74,6 +74,8 @@ export const accountUserEventLedgerMigration: Migration = {
         recipient_device_id TEXT NOT NULL,
         account_sync_id TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK (revision > 0),
+        account_role TEXT NOT NULL DEFAULT 'cashier' CHECK (account_role IN ('admin', 'manager', 'cashier')),
+        action TEXT NOT NULL DEFAULT 'snapshot' CHECK (action IN ('snapshot', 'create', 'update', 'username', 'password', 'password-reset', 'admin-recovery')),
         event_digest_sha256 TEXT NOT NULL CHECK (length(event_digest_sha256) = 64),
         status TEXT NOT NULL DEFAULT 'received'
           CHECK (status IN ('received', 'applied', 'stale', 'waiting', 'conflict')),
