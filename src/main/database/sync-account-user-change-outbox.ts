@@ -84,7 +84,7 @@ export function recordNewLocalAccountUserChange(db: Database.Database, userId: n
 export function recordUpdatedLocalAccountUserChange(db: Database.Database, userId: number): void {
   const row = readUser(db, userId)
   const originDeviceId = localDeviceId(db) ?? row.sync_origin_device_id
-  let parentRevision = row.sync_revision
+  const parentRevision = row.sync_revision
   let parentDigest = row.sync_payload_digest
   if (!/^[a-f0-9]{64}$/i.test(parentDigest)) {
     const baseline = payloadFromRow(row, row.sync_revision, 0, null, true)
