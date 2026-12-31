@@ -116,7 +116,8 @@ restoreDatabaseBackup: () =>
   saveFreshStartEmailConfig: (data: { senderEmail: string; appPassword: string }) =>
     ipcRenderer.invoke('fresh-start-email:save-config', data),
   sendFreshStartVerification: (currentPassword: string) =>
-    ipcRenderer.invoke('fresh-start:send-verification', { currentPassword })
+    ipcRenderer.invoke('fresh-start:send-verification', { currentPassword }),
+  verifyFreshStartCode: (code: string) => ipcRenderer.invoke('fresh-start:verify-code', { code })
 }
 
 contextBridge.exposeInMainWorld('api', api)
