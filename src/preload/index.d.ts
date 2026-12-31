@@ -179,6 +179,7 @@ saveDocumentSettings: (data: {
     Promise<{ success: boolean; senderEmail: string; configured: boolean }>
   sendFreshStartVerification: (currentPassword: string) =>
     Promise<{ success: boolean; maskedRecipient: string; expiresInSeconds: number }>
+  verifyFreshStartCode: (code: string) => Promise<{ success: boolean; authorizationExpiresInSeconds: number }>
 
 }
 
