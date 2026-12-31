@@ -71,6 +71,12 @@ function Settings({ theme, locked, onThemeChange, initialSection, onSectionChang
   const [logoPreview, setLogoPreview] = useState('')
   const [backupLoading, setBackupLoading] = useState(false)
   const [backupMessage, setBackupMessage] = useState('')
+  const [freshStartSmtpSenderEmail, setFreshStartSmtpSenderEmail] = useState('')
+  const [freshStartSmtpAppPassword, setFreshStartSmtpAppPassword] = useState('')
+  const [freshStartSmtpConfigured, setFreshStartSmtpConfigured] = useState(false)
+  const [freshStartSmtpSaving, setFreshStartSmtpSaving] = useState(false)
+  const [freshStartSmtpMessage, setFreshStartSmtpMessage] = useState('')
+  const [freshStartSmtpError, setFreshStartSmtpError] = useState('')
 
   const [restoreLoading, setRestoreLoading] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState('')
@@ -175,6 +181,21 @@ const [googleDriveSyncStatus, setGoogleDriveSyncStatus] = useState<{
       .finally(() => { if (active) setAutoLockLoading(false) })
     return () => { active = false }
   }, [activeSection])
+  useEffect(() => {
+    if (locked || activeSection !== 'Backup & Storage' || session.role !== 'admin') return
+    let active = true
+    window.api.getFreshStartEmailStatus()
+      .then((status) => {
+        if (!active) return
+        setFreshStartSmtpConfigured(status.configured)
+        setFreshStartSmtpSenderEmail(status.senderEmail)
+        setFreshStartSmtpError('')
+      })
+      .catch((error: unknown) => {
+        if (active) setFreshStartSmtpError(error instanceof Error ? error.message : 'Could not load SMTP settings.')
+      })
+    return () => { active = false }
+  }, [activeSection, locked, session.role])
   useEffect(() => {
     if (locked || activeSection !== 'Internet Sync' || googleDriveBusy) return
     let active = true
@@ -457,6 +478,30 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setRestoreMessage('Failed to restore database.')
     } finally {
       setRestoreLoading(false)
+    }
+  }
+
+  const handleSaveFreshStartSmtp = async (): Promise<void> => {
+    setFreshStartSmtpMessage('')
+    setFreshStartSmtpError('')
+    if (!freshStartSmtpSenderEmail.trim() || !freshStartSmtpAppPassword.trim()) {
+      setFreshStartSmtpError('Enter the Gmail sender address and its Google App Password.')
+      return
+    }
+    setFreshStartSmtpSaving(true)
+    try {
+      const result = await window.api.saveFreshStartEmailConfig({
+        senderEmail: freshStartSmtpSenderEmail,
+        appPassword: freshStartSmtpAppPassword
+      })
+      setFreshStartSmtpSenderEmail(result.senderEmail)
+      setFreshStartSmtpAppPassword('')
+      setFreshStartSmtpConfigured(result.configured)
+      setFreshStartSmtpMessage('Gmail SMTP connection verified. The App Password is stored using Windows secure credential storage.')
+    } catch (error) {
+      setFreshStartSmtpError(error instanceof Error ? error.message : 'Could not verify Gmail SMTP credentials.')
+    } finally {
+      setFreshStartSmtpSaving(false)
     }
   }
 
@@ -1000,6 +1045,32 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
 {restoreMessage && (
   <p className="backup-message">{restoreMessage}</p>
 )}
+
+      {session.role === 'admin' && (
+        <section className="backup-card fresh-start-email-card">
+          <div className="backup-card-icon"><ShieldCheck size={28} /></div>
+          <div className="backup-card-info">
+            <strong>Fresh Start Email Verification</strong>
+            <p>Configure a Gmail or Google Workspace sender. Its App Password is encrypted with Windows secure credential storage and is never shown again.</p>
+            {freshStartSmtpConfigured && <p className="settings-message">SMTP verified for {freshStartSmtpSenderEmail}.</p>}
+          </div>
+          <div className="profile-form-grid">
+            <label>Gmail sender address
+              <input type="email" value={freshStartSmtpSenderEmail} onChange={(event) => setFreshStartSmtpSenderEmail(event.target.value)} placeholder="security@gmail.com" autoComplete="username" />
+            </label>
+            <label>Google App Password
+              <input type="password" value={freshStartSmtpAppPassword} onChange={(event) => setFreshStartSmtpAppPassword(event.target.value)} placeholder={freshStartSmtpConfigured ? 'Enter a new App Password to replace it' : '16-character Google App Password'} autoComplete="new-password" />
+            </label>
+          </div>
+          <div className="backup-actions">
+            <button className="profile-save-button" type="button" onClick={() => void handleSaveFreshStartSmtp()} disabled={freshStartSmtpSaving || !freshStartSmtpSenderEmail.trim() || !freshStartSmtpAppPassword.trim()}>
+              {freshStartSmtpSaving ? 'Verifying Gmail SMTP…' : 'Verify & Save Email'}
+            </button>
+          </div>
+          {freshStartSmtpError && <p className="database-error" role="alert">{freshStartSmtpError}</p>}
+          {freshStartSmtpMessage && <p className="user-success-message" role="status">{freshStartSmtpMessage}</p>}
+        </section>
+      )}
     </div>
     ) : activeSection === 'Security & Privacy' ? (
   <div className="security-settings">
