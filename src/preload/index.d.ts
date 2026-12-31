@@ -177,6 +177,8 @@ saveDocumentSettings: (data: {
   getFreshStartEmailStatus: () => Promise<{ configured: boolean; senderEmail: string }>
   saveFreshStartEmailConfig: (data: { senderEmail: string; appPassword: string }) =>
     Promise<{ success: boolean; senderEmail: string; configured: boolean }>
+  sendFreshStartVerification: (currentPassword: string) =>
+    Promise<{ success: boolean; maskedRecipient: string; expiresInSeconds: number }>
 
 }
 
