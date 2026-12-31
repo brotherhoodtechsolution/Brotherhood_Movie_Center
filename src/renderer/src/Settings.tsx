@@ -1126,7 +1126,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
             {freshStartCodeSent && (
               <>
                 <label>Six-digit email verification code
-                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={freshStartVerificationCode} onChange={(event) => setFreshStartVerificationCode(event.target.value.replace(/\\D/g, '').slice(0, 6))} />
+                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={freshStartVerificationCode} onChange={(event) => setFreshStartVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
                 </label>
                 <button className="profile-save-button" type="button" onClick={() => void handleVerifyFreshStartCode()} disabled={freshStartVerificationBusy || freshStartVerificationCode.length !== 6}>
                   Verify Email Code
