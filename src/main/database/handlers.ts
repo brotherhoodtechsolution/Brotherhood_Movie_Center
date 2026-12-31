@@ -298,6 +298,28 @@ export function registerDatabaseHandlers(): void {
     return { success: true, maskedRecipient, expiresInSeconds: 600 }
   })
 
+  registerSecureIpcHandler('fresh-start:verify-code', (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = getObject(raw)
+    const code = typeof data.code === 'string' ? data.code.trim() : ''
+    if (!/^\\d{6}$/.test(code)) throw new Error('Enter the six-digit verification code.')
+    const profile = db.prepare('SELECT email FROM business_profile WHERE id = 1').get() as { email: string } | undefined
+    const recipient = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
+    if (!recipient) throw new Error('The administrator email address is no longer available.')
+    const scope: FreshStartChallengeScope = {
+      operation: 'clear-local-database',
+      databaseFingerprint: fingerprintFreshStartDatabase(db)
+    }
+    const sessionId = getCurrentAuthSessionChallengeId()
+    const verified = freshStartEmailVerification.verifyAndAuthorize(sessionId, recipient, scope, code)
+    if (!verified) throw new Error('The verification code is invalid, expired, or no longer matches this database. Request a new code.')
+    db.prepare(`
+      INSERT INTO audit_logs (user_id, action, entity, details)
+      VALUES (?, 'email-verified', 'fresh-start', 'Administrator verified email for local database reset')
+    `).run(actor.id)
+    return { success: true, authorizationExpiresInSeconds: 180 }
+  })
+
   registerSecureIpcHandler('orders:list', () => {
     requireRole('admin', 'manager', 'cashier')
     return db.prepare(`
