@@ -8,7 +8,7 @@ export interface FreshStartSmtpConfig {
 export interface FreshStartMailTransport {
   verify(): Promise<unknown>
   sendMail(message: {
-    from: string
+    from: string | { name: string; address: string }
     to: string
     subject: string
     text: string
@@ -30,8 +30,8 @@ export type FreshStartTransportFactory = (options: {
 
 export function normalizeFreshStartSmtpConfig(input: FreshStartSmtpConfig): FreshStartSmtpConfig {
   const senderEmail = typeof input?.senderEmail === 'string' ? input.senderEmail.trim().toLowerCase() : ''
-  const appPassword = typeof input?.appPassword === 'string' ? input.appPassword.replace(/\\s/g, '') : ''
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(senderEmail)) {
+  const appPassword = typeof input?.appPassword === 'string' ? input.appPassword.replace(/\s/g, '') : ''
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail)) {
     throw new Error('Enter a valid Gmail or Google Workspace sender address.')
   }
   if (appPassword.length < 16 || appPassword.length > 128) {
@@ -78,27 +78,27 @@ export async function sendFreshStartVerificationEmail(
 ): Promise<void> {
   const normalized = normalizeFreshStartSmtpConfig(config)
   const destination = typeof recipient === 'string' ? recipient.trim().toLowerCase() : ''
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(destination)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destination)) {
     throw new Error('The administrator email address is invalid.')
   }
-  if (typeof code !== 'string' || !/^\\d{6}$/.test(code)) {
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) {
     throw new Error('The verification code is invalid.')
   }
 
   const transport = createFreshStartMailTransport(normalized, factory)
   try {
     await transport.sendMail({
-      from: { name: 'Brotherhood Movie Center Security', address: normalized.senderEmail } as unknown as string,
+      from: { name: 'Brotherhood Movie Center Security', address: normalized.senderEmail },
       to: destination,
       subject: 'Brotherhood Movie Center — Fresh Start verification',
       text: [
         'A request was made to clear the local Brotherhood Movie Center database.',
         '',
-        `Your verification code is: ${code}`,
+        'Your verification code is: ' + code,
         '',
         'This code expires in 10 minutes and can be used once.',
         'If you did not request this operation, ignore this email. No data has been changed.'
-      ].join('\\n')
+      ].join('\n')
     })
   } finally {
     transport.close()
