@@ -302,7 +302,7 @@ export function registerDatabaseHandlers(): void {
     const actor = requireRole('admin')
     const data = getObject(raw)
     const code = typeof data.code === 'string' ? data.code.trim() : ''
-    if (!/^\\d{6}$/.test(code)) throw new Error('Enter the six-digit verification code.')
+    if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit verification code.')
     const profile = db.prepare('SELECT email FROM business_profile WHERE id = 1').get() as { email: string } | undefined
     const recipient = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
     if (!recipient) throw new Error('The administrator email address is no longer available.')
