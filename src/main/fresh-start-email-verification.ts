@@ -55,6 +55,8 @@ export class FreshStartEmailVerification {
     window.timestamps.push(currentTime)
     this.sendWindows.set(sessionId, window)
 
+    // A failed resend must not leave an older code usable.
+    this.challenges.delete(sessionId)
     const code = randomInt(0, 10 ** CODE_DIGITS).toString().padStart(CODE_DIGITS, '0')
     await sendCode(recipient, code)
 
