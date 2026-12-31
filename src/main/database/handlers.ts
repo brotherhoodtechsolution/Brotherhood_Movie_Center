@@ -16,9 +16,8 @@ import { runMigrations } from './migrations'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdentitySnapshot } from './sync-device-identity'
 import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig, sendFreshStartVerificationEmail } from '../fresh-start-email'
 import { verifyPassword } from '../auth-security'
-import { FreshStartEmailVerification, fingerprintFreshStartDatabase, type FreshStartChallengeScope } from '../fresh-start-email-verification'
-
-const freshStartEmailVerification = new FreshStartEmailVerification()
+import { fingerprintFreshStartDatabase, type FreshStartChallengeScope } from '../fresh-start-email-verification'
+import { freshStartEmailVerification } from '../fresh-start-email-verification-state'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
