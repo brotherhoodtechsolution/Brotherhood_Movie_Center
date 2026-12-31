@@ -299,7 +299,7 @@ export function registerDatabaseHandlers(): void {
   })
 
   registerSecureIpcHandler('fresh-start:verify-code', (_event, raw: unknown) => {
-    const actor = requireRole('admin')
+    requireRole('admin')
     const data = getObject(raw)
     const code = typeof data.code === 'string' ? data.code.trim() : ''
     if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit verification code.')
