@@ -38,7 +38,11 @@ export class FreshStartEmailVerification {
   private readonly challenges = new Map<string, Challenge>()
   private readonly sendWindows = new Map<string, SendWindow>()
 
-  constructor(private readonly now: () => number = Date.now) {}
+  private readonly now: () => number
+
+  constructor(now: () => number = Date.now) {
+    this.now = now
+  }
 
   async issue(
     sessionId: string,
