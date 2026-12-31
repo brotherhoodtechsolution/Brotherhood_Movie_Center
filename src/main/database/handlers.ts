@@ -14,8 +14,12 @@ import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 import { runMigrations } from './migrations'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdentitySnapshot } from './sync-device-identity'
-import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig } from '../fresh-start-email'
+import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig, sendFreshStartVerificationEmail } from '../fresh-start-email'
 import { verifyPassword } from '../auth-security'
+import { FreshStartEmailVerification, fingerprintFreshStartDatabase, type FreshStartChallengeScope } from '../fresh-start-email-verification'
+import { getCurrentAuthSessionChallengeId } from '../auth'
+
+const freshStartEmailVerification = new FreshStartEmailVerification()
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -229,6 +233,70 @@ export function registerDatabaseHandlers(): void {
     })
     save()
     return { success: true, senderEmail: config.senderEmail, configured: true }
+  })
+
+  registerSecureIpcHandler('fresh-start:send-verification', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = getObject(raw)
+    const currentPassword = typeof data.currentPassword === 'string' ? data.currentPassword : ''
+    if (currentPassword.length < 6 || currentPassword.length > 128) {
+      throw new Error('Enter your current administrator password.')
+    }
+    const account = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?')
+      .get(actor.id) as { passwordHash: string } | undefined
+    if (!account || !verifyPassword(currentPassword, account.passwordHash)) {
+      throw new Error('Your current administrator password is incorrect.')
+    }
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows secure credential storage is unavailable. Email verification cannot continue.')
+    }
+
+    const profile = db.prepare('SELECT email FROM business_profile WHERE id = 1')
+      .get() as { email: string } | undefined
+    const recipient = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
+    if (!recipient) {
+      throw new Error('Add the administrator email address in Business Profile before requesting a verification code.')
+    }
+
+    const settings = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value
+      FROM app_settings
+      WHERE setting_key IN ('fresh_start_smtp_sender_email', 'fresh_start_smtp_app_password_encrypted')
+    `).all() as { key: string; value: string }[]
+    const values = new Map(settings.map((row) => [row.key, row.value]))
+    const senderEmail = values.get('fresh_start_smtp_sender_email')
+    const encryptedPassword = values.get('fresh_start_smtp_app_password_encrypted')
+    if (!senderEmail || !encryptedPassword) {
+      throw new Error('Configure and verify Gmail SMTP in Backup & Storage before requesting a reset code.')
+    }
+
+    let appPassword: string
+    try {
+      appPassword = safeStorage.decryptString(Buffer.from(encryptedPassword, 'base64'))
+    } catch {
+      throw new Error('The saved Gmail App Password cannot be unlocked on this Windows account. Configure Gmail SMTP again.')
+    }
+
+    // Log before fingerprinting: the challenge is tied to this exact database state.
+    db.prepare(`
+      INSERT INTO audit_logs (user_id, action, entity, details)
+      VALUES (?, 'verification-request', 'fresh-start', 'Administrator requested a local database reset verification email')
+    `).run(actor.id)
+
+    const scope: FreshStartChallengeScope = {
+      operation: 'clear-local-database',
+      databaseFingerprint: fingerprintFreshStartDatabase(db)
+    }
+    const sessionId = getCurrentAuthSessionChallengeId()
+    await freshStartEmailVerification.issue(sessionId, recipient, scope, async (to, code) => {
+      await sendFreshStartVerificationEmail({ senderEmail, appPassword }, to, code)
+    })
+
+    const [local, domain] = recipient.split('@')
+    const maskedRecipient = local.length <= 2
+      ? local[0] + '***@' + domain
+      : local.slice(0, 2) + '***@' + domain
+    return { success: true, maskedRecipient, expiresInSeconds: 600 }
   })
 
   registerSecureIpcHandler('orders:list', () => {
