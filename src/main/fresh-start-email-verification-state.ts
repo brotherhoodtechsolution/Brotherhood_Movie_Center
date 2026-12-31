@@ -1,4 +1,4 @@
-import { FreshStartEmailVerification } from './fresh-start-email-verification'
+import { FreshStartEmailVerification } from './fresh-start-email-verification.ts'
 
 export const freshStartEmailVerification = new FreshStartEmailVerification()
 
