@@ -18,6 +18,7 @@ import { countPendingGoogleDriveSyncConflicts, listPendingGoogleDriveSyncConflic
 import { resolveGoogleDriveSyncConflictKeepLocal } from './database/sync-google-drive-conflict-resolution'
 import { resumeGoogleDriveAutomaticWorkspace } from './database/sync-google-drive-account-resume'
 import { recordNewLocalAccountUserChange, recordUpdatedLocalAccountUserChange } from './database/sync-account-user-change-outbox'
+import { invalidateFreshStartSession } from './fresh-start-email-verification-state'
 
 export type UserRole = 'admin' | 'manager' | 'cashier'
 
@@ -60,6 +61,7 @@ function clearInactivityTimer(): void {
 function lockCurrentSession(): void {
   if (!currentSession || sessionLocked) return
   clearInactivityTimer()
+  invalidateFreshStartSession(currentSessionChallengeId)
   sessionLocked = true
   getDatabase().prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, details) VALUES (?, 'auto-lock', 'users', ?, 'Application locked after inactivity')").run(currentSession.id, currentSession.id)
   for (const window of BrowserWindow.getAllWindows()) {
@@ -82,6 +84,7 @@ function refreshCurrentSession(): AuthSession | null {
 
   if (!account || account.isActive !== 1) {
     clearInactivityTimer()
+    invalidateFreshStartSession(currentSessionChallengeId)
     currentSession = null
     currentSessionChallengeId = null
     sessionLocked = false
@@ -806,6 +809,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
 registerSecureIpcHandler('auth:logout', () => {
     clearInactivityTimer()
+    invalidateFreshStartSession(currentSessionChallengeId)
     sessionLocked = false
     if (currentSession) {
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'logout', 'users', ?)").run(currentSession.id, currentSession.id)
