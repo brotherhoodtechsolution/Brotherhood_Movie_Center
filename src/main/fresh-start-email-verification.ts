@@ -1,10 +1,14 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
 const CODE_DIGITS = 6
 const CODE_TTL_MS = 10 * 60 * 1000
 const MAX_SENDS = 3
 const SEND_WINDOW_MS = 15 * 60 * 1000
 const MAX_VERIFY_ATTEMPTS = 5
+
+export function fingerprintFreshStartDatabase(database: { serialize: () => Uint8Array }): string {
+  return createHash('sha256').update(database.serialize()).digest('hex')
+}
 
 export interface FreshStartChallengeScope {
   operation: 'clear-local-database'
