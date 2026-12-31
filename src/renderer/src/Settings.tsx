@@ -77,6 +77,13 @@ function Settings({ theme, locked, onThemeChange, initialSection, onSectionChang
   const [freshStartSmtpSaving, setFreshStartSmtpSaving] = useState(false)
   const [freshStartSmtpMessage, setFreshStartSmtpMessage] = useState('')
   const [freshStartSmtpError, setFreshStartSmtpError] = useState('')
+  const [freshStartAdminPassword, setFreshStartAdminPassword] = useState('')
+  const [freshStartVerificationCode, setFreshStartVerificationCode] = useState('')
+  const [freshStartMaskedRecipient, setFreshStartMaskedRecipient] = useState('')
+  const [freshStartCodeSent, setFreshStartCodeSent] = useState(false)
+  const [freshStartCodeVerified, setFreshStartCodeVerified] = useState(false)
+  const [freshStartVerificationBusy, setFreshStartVerificationBusy] = useState(false)
+  const [freshStartVerificationMessage, setFreshStartVerificationMessage] = useState('')
 
   const [restoreLoading, setRestoreLoading] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState('')
@@ -502,6 +509,42 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setFreshStartSmtpError(error instanceof Error ? error.message : 'Could not verify Gmail SMTP credentials.')
     } finally {
       setFreshStartSmtpSaving(false)
+    }
+  }
+
+  const handleRequestFreshStartCode = async (): Promise<void> => {
+    setFreshStartVerificationMessage('')
+    if (freshStartAdminPassword.length < 6 || freshStartAdminPassword.length > 128) {
+      setFreshStartVerificationMessage('Enter your current administrator password.')
+      return
+    }
+    setFreshStartVerificationBusy(true)
+    try {
+      const result = await window.api.sendFreshStartVerification(freshStartAdminPassword)
+      setFreshStartMaskedRecipient(result.maskedRecipient)
+      setFreshStartCodeSent(true)
+      setFreshStartCodeVerified(false)
+      setFreshStartVerificationCode('')
+      setFreshStartVerificationMessage(`A verification code was sent to ${result.maskedRecipient}. It expires in 10 minutes.`)
+    } catch (error) {
+      setFreshStartVerificationMessage(error instanceof Error ? error.message : 'Could not send the verification code.')
+    } finally {
+      setFreshStartVerificationBusy(false)
+    }
+  }
+
+  const handleVerifyFreshStartCode = async (): Promise<void> => {
+    setFreshStartVerificationMessage('')
+    setFreshStartVerificationBusy(true)
+    try {
+      await window.api.verifyFreshStartCode(freshStartVerificationCode.trim())
+      setFreshStartCodeVerified(true)
+      setFreshStartVerificationMessage('Email verified. Final reset authorization is valid for 3 minutes. The database has not been cleared.')
+    } catch (error) {
+      setFreshStartCodeVerified(false)
+      setFreshStartVerificationMessage(error instanceof Error ? error.message : 'Email verification failed.')
+    } finally {
+      setFreshStartVerificationBusy(false)
     }
   }
 
@@ -1069,6 +1112,29 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
           </div>
           {freshStartSmtpError && <p className="database-error" role="alert">{freshStartSmtpError}</p>}
           {freshStartSmtpMessage && <p className="user-success-message" role="status">{freshStartSmtpMessage}</p>}
+          <div className="fresh-start-verification-panel">
+            <strong>Administrator verification</strong>
+            <p>This step only verifies the administrator and email address. It does not clear the database.</p>
+            <label>Current administrator password
+              <input type="password" value={freshStartAdminPassword} onChange={(event) => setFreshStartAdminPassword(event.target.value)} autoComplete="current-password" />
+            </label>
+            <div className="backup-actions">
+              <button className="profile-save-button" type="button" onClick={() => void handleRequestFreshStartCode()} disabled={freshStartVerificationBusy || !freshStartSmtpConfigured || !freshStartAdminPassword}>
+                {freshStartVerificationBusy ? 'Please wait…' : 'Send Verification Code'}
+              </button>
+            </div>
+            {freshStartCodeSent && (
+              <>
+                <label>Six-digit email verification code
+                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={freshStartVerificationCode} onChange={(event) => setFreshStartVerificationCode(event.target.value.replace(/\\D/g, '').slice(0, 6))} />
+                </label>
+                <button className="profile-save-button" type="button" onClick={() => void handleVerifyFreshStartCode()} disabled={freshStartVerificationBusy || freshStartVerificationCode.length !== 6}>
+                  Verify Email Code
+                </button>
+              </>
+            )}
+            {freshStartVerificationMessage && <p className={freshStartCodeVerified ? 'user-success-message' : 'database-error'} role="status">{freshStartVerificationMessage}</p>}
+          </div>
         </section>
       )}
     </div>
