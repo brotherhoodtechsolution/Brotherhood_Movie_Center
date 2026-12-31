@@ -9,7 +9,7 @@ import {
   getDatabase,
   getDatabasePath
 } from './connection'
-import { registerAuthHandlers, requireRole } from '../auth'
+import { registerAuthHandlers, requireRole, getCurrentAuthSessionChallengeId } from '../auth'
 import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 import { runMigrations } from './migrations'
@@ -17,7 +17,6 @@ import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdent
 import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig, sendFreshStartVerificationEmail } from '../fresh-start-email'
 import { verifyPassword } from '../auth-security'
 import { FreshStartEmailVerification, fingerprintFreshStartDatabase, type FreshStartChallengeScope } from '../fresh-start-email-verification'
-import { getCurrentAuthSessionChallengeId } from '../auth'
 
 const freshStartEmailVerification = new FreshStartEmailVerification()
 
