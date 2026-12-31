@@ -1,97 +1,105 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FreshStartEmailVerification } from '../src/main/fresh-start-email-verification.ts'
+import { FreshStartEmailVerification, type FreshStartChallengeScope } from '../src/main/fresh-start-email-verification.ts'
 
-test('issues a six-digit code and accepts it only once for its session and email', async () => {
+const scope: FreshStartChallengeScope = {
+  operation: 'clear-local-database',
+  databaseFingerprint: 'a'.repeat(64)
+}
+
+test('issues a six-digit code and accepts it only once for its session, email and database', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   let delivered = ''
-  await verification.issue('admin-session', 'admin@example.com', async (recipient, code) => {
+  await verification.issue('admin-session', 'admin@example.com', scope, async (recipient, code) => {
     assert.equal(recipient, 'admin@example.com')
     delivered = code
   })
 
   assert.match(delivered, /^\d{6}$/)
-  assert.equal(verification.verify('other-session', 'admin@example.com', delivered), false)
-  assert.equal(verification.verify('admin-session', 'other@example.com', delivered), false)
-  assert.equal(verification.verify('admin-session', 'admin@example.com', delivered), true)
-  assert.equal(verification.verify('admin-session', 'admin@example.com', delivered), false)
+  assert.equal(verification.verify('other-session', 'admin@example.com', scope, delivered), false)
+  assert.equal(verification.verify('admin-session', 'other@example.com', scope, delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', { ...scope, databaseFingerprint: 'b'.repeat(64) }, delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', { ...scope, operation: 'other' as never }, delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, delivered), true)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, delivered), false)
 })
 
 test('expires codes after ten minutes', async () => {
   let now = 10_000
   const verification = new FreshStartEmailVerification(() => now)
   let delivered = ''
-  await verification.issue('admin-session', 'admin@example.com', async (_recipient, code) => {
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
     delivered = code
   })
   now += 10 * 60 * 1000
-  assert.equal(verification.verify('admin-session', 'admin@example.com', delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, delivered), false)
 })
 
 test('limits verification attempts and invalidates the challenge after five failures', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   let delivered = ''
-  await verification.issue('admin-session', 'admin@example.com', async (_recipient, code) => {
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
     delivered = code
   })
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    assert.equal(verification.verify('admin-session', 'admin@example.com', 'not-a-code'), false)
+    assert.equal(verification.verify('admin-session', 'admin@example.com', scope, 'not-a-code'), false)
   }
-  assert.equal(verification.verify('admin-session', 'admin@example.com', delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, delivered), false)
 })
 
 test('limits email sends per administrator session', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   const deliver = async (): Promise<void> => undefined
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    await verification.issue('admin-session', 'admin@example.com', deliver)
+    await verification.issue('admin-session', 'admin@example.com', scope, deliver)
   }
   await assert.rejects(
-    verification.issue('admin-session', 'admin@example.com', deliver),
+    verification.issue('admin-session', 'admin@example.com', scope, deliver),
     /Too many verification emails/
   )
-  await assert.doesNotReject(verification.issue('another-session', 'admin@example.com', deliver))
+  await assert.doesNotReject(verification.issue('another-session', 'admin@example.com', scope, deliver))
 })
 
 test('does not install a new challenge when email delivery fails', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   await assert.rejects(
-    verification.issue('admin-session', 'admin@example.com', async () => {
+    verification.issue('admin-session', 'admin@example.com', scope, async () => {
       throw new Error('SMTP unavailable')
     }),
     /SMTP unavailable/
   )
-  assert.equal(verification.verify('admin-session', 'admin@example.com', '123456'), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, '123456'), false)
 })
 
 test('a failed resend invalidates the previously delivered code', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   let firstCode = ''
-  await verification.issue('admin-session', 'admin@example.com', async (_recipient, code) => {
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
     firstCode = code
   })
   await assert.rejects(
-    verification.issue('admin-session', 'admin@example.com', async () => {
+    verification.issue('admin-session', 'admin@example.com', scope, async () => {
       throw new Error('SMTP unavailable')
     }),
     /SMTP unavailable/
   )
-  assert.equal(verification.verify('admin-session', 'admin@example.com', firstCode), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, firstCode), false)
 })
 
 test('invalidates outstanding challenges on request', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   let delivered = ''
-  await verification.issue('admin-session', 'admin@example.com', async (_recipient, code) => {
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
     delivered = code
   })
   verification.invalidate('admin-session')
-  assert.equal(verification.verify('admin-session', 'admin@example.com', delivered), false)
+  assert.equal(verification.verify('admin-session', 'admin@example.com', scope, delivered), false)
 })
 
-test('rejects invalid email addresses and missing administrator sessions', async () => {
+test('rejects invalid email addresses, missing sessions and invalid database fingerprints', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   const deliver = async (): Promise<void> => undefined
-  await assert.rejects(verification.issue('', 'admin@example.com', deliver), /authenticated administrator/)
-  await assert.rejects(verification.issue('admin-session', 'not-an-email', deliver), /valid administrator email/)
+  await assert.rejects(verification.issue('', 'admin@example.com', scope, deliver), /authenticated administrator/)
+  await assert.rejects(verification.issue('admin-session', 'not-an-email', scope, deliver), /valid administrator email/)
+  await assert.rejects(verification.issue('admin-session', 'admin@example.com', { ...scope, databaseFingerprint: 'bad' }, deliver), /verification scope/)
 })
