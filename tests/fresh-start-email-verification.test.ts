@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FreshStartEmailVerification, type FreshStartChallengeScope } from '../src/main/fresh-start-email-verification.ts'
+import { fingerprintFreshStartDatabase, FreshStartEmailVerification, type FreshStartChallengeScope } from '../src/main/fresh-start-email-verification.ts'
 
 const scope: FreshStartChallengeScope = {
   operation: 'clear-local-database',
   databaseFingerprint: 'a'.repeat(64)
 }
+
+test('fingerprints the serialized database snapshot deterministically', () => {
+  const first = { serialize: () => Buffer.from('database snapshot A') }
+  const same = { serialize: () => Buffer.from('database snapshot A') }
+  const changed = { serialize: () => Buffer.from('database snapshot B') }
+
+  assert.equal(fingerprintFreshStartDatabase(first), fingerprintFreshStartDatabase(same))
+  assert.notEqual(fingerprintFreshStartDatabase(first), fingerprintFreshStartDatabase(changed))
+  assert.match(fingerprintFreshStartDatabase(first), /^[a-f0-9]{64}$/)
+})
 
 test('issues a six-digit code and accepts it only once for its session, email and database', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
