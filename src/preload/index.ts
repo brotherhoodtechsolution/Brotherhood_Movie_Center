@@ -110,7 +110,11 @@ saveDocumentSettings: (data: unknown) =>
   ipcRenderer.invoke('backup:create'),
 
 restoreDatabaseBackup: () =>
-  ipcRenderer.invoke('backup:restore')
+  ipcRenderer.invoke('backup:restore'),
+
+  getFreshStartEmailStatus: () => ipcRenderer.invoke('fresh-start-email:get-status'),
+  saveFreshStartEmailConfig: (data: { senderEmail: string; appPassword: string }) =>
+    ipcRenderer.invoke('fresh-start-email:save-config', data)
 }
 
 contextBridge.exposeInMainWorld('api', api)
