@@ -6,9 +6,16 @@ const MAX_SENDS = 3
 const SEND_WINDOW_MS = 15 * 60 * 1000
 const MAX_VERIFY_ATTEMPTS = 5
 
+export interface FreshStartChallengeScope {
+  operation: 'clear-local-database'
+  databaseFingerprint: string
+}
+
 interface Challenge {
   sessionId: string
   email: string
+  operation: FreshStartChallengeScope['operation']
+  databaseFingerprint: string
   digest: Buffer
   expiresAt: number
   attemptsRemaining: number
@@ -22,9 +29,9 @@ interface SendWindow {
  * Process-local, single-use email challenges for destructive administrator
  * operations. A restart invalidates every outstanding code by design.
  *
- * The caller must authenticate the administrator before issue(), send the
- * code only to a verified destination, and independently re-check the admin
- * session and password before performing the destructive operation.
+ * Challenges are bound to the authenticated session, destination, operation,
+ * and exact database fingerprint. The caller must still independently verify
+ * the current administrator password and session before changing any data.
  */
 export class FreshStartEmailVerification {
   private readonly key = randomBytes(32)
@@ -36,12 +43,18 @@ export class FreshStartEmailVerification {
   async issue(
     sessionId: string,
     email: string,
+    scope: FreshStartChallengeScope,
     sendCode: (recipient: string, code: string) => Promise<void>
   ): Promise<void> {
     if (!sessionId.trim()) throw new Error('An authenticated administrator session is required.')
     const recipient = email.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
       throw new Error('A valid administrator email address is required.')
+    }
+    if (scope?.operation !== 'clear-local-database' ||
+        typeof scope.databaseFingerprint !== 'string' ||
+        !/^[a-f0-9]{64}$/i.test(scope.databaseFingerprint)) {
+      throw new Error('The database reset verification scope is invalid.')
     }
 
     const currentTime = this.now()
@@ -63,13 +76,20 @@ export class FreshStartEmailVerification {
     this.challenges.set(sessionId, {
       sessionId,
       email: recipient,
-      digest: this.digest(sessionId, recipient, code),
+      operation: scope.operation,
+      databaseFingerprint: scope.databaseFingerprint.toLowerCase(),
+      digest: this.digest(sessionId, recipient, scope, code),
       expiresAt: currentTime + CODE_TTL_MS,
       attemptsRemaining: MAX_VERIFY_ATTEMPTS
     })
   }
 
-  verify(sessionId: string, email: string, code: string): boolean {
+  verify(
+    sessionId: string,
+    email: string,
+    scope: FreshStartChallengeScope,
+    code: string
+  ): boolean {
     const challenge = this.challenges.get(sessionId)
     if (!challenge) return false
     if (this.now() >= challenge.expiresAt) {
@@ -78,12 +98,18 @@ export class FreshStartEmailVerification {
     }
 
     challenge.attemptsRemaining -= 1
-    const candidate = typeof code === 'string' && /^\d{6}$/.test(code)
-      ? this.digest(sessionId, email.trim().toLowerCase(), code)
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
+    const validScope = scope?.operation === 'clear-local-database' &&
+      typeof scope.databaseFingerprint === 'string' &&
+      /^[a-f0-9]{64}$/i.test(scope.databaseFingerprint)
+    const candidate = typeof code === 'string' && /^\d{6}$/.test(code) && validScope
+      ? this.digest(sessionId, normalizedEmail, scope, code)
       : Buffer.alloc(32)
     const matches = candidate.length === challenge.digest.length &&
       timingSafeEqual(candidate, challenge.digest) &&
-      challenge.email === email.trim().toLowerCase()
+      challenge.email === normalizedEmail &&
+      challenge.operation === scope?.operation &&
+      challenge.databaseFingerprint === scope?.databaseFingerprint?.toLowerCase()
 
     if (matches) {
       this.challenges.delete(sessionId)
@@ -97,11 +123,20 @@ export class FreshStartEmailVerification {
     this.challenges.delete(sessionId)
   }
 
-  private digest(sessionId: string, email: string, code: string): Buffer {
+  private digest(
+    sessionId: string,
+    email: string,
+    scope: FreshStartChallengeScope,
+    code: string
+  ): Buffer {
     return createHmac('sha256', this.key)
       .update(sessionId)
       .update('\0')
       .update(email)
+      .update('\0')
+      .update(scope.operation)
+      .update('\0')
+      .update(scope.databaseFingerprint.toLowerCase())
       .update('\0')
       .update(code)
       .digest()
