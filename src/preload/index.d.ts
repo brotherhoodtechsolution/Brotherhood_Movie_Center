@@ -174,6 +174,10 @@ saveDocumentSettings: (data: {
   message?: string
 }>
 
+  getFreshStartEmailStatus: () => Promise<{ configured: boolean; senderEmail: string }>
+  saveFreshStartEmailConfig: (data: { senderEmail: string; appPassword: string }) =>
+    Promise<{ success: boolean; senderEmail: string; configured: boolean }>
+
 }
 
 declare global {
