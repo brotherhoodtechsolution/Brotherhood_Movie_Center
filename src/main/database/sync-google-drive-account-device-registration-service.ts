@@ -67,5 +67,6 @@ export async function registerGoogleDriveAccountDevice(input: {
     ...(input.platform ? { platform: input.platform } : {}),
     ...(input.fetcher ? { fetcher: input.fetcher } : {})
   })
+
   return { registration, ...published }
 }

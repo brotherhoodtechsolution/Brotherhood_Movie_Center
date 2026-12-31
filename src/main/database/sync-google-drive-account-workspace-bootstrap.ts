@@ -102,6 +102,28 @@ function recordPublishedSnapshotBaseline(
     if (!stored || stored.snapshot_id !== snapshotId || stored.last_sequence !== lastSequence) {
       throw new Error('The local cloud snapshot baseline conflicts with an earlier publication. Automatic sync is paused.')
     }
+    const owner = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_owner_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!owner) {
+      db.prepare(`
+        INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+        VALUES ('google_drive_auto_workspace_owner_device_id', ?)
+      `).run(sourceDeviceId)
+    }
+    const local = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    const linked = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'"
+    ).get() as { setting_value: string } | undefined
+    if (local?.setting_value && local.setting_value !== (owner?.setting_value ?? sourceDeviceId) && linked?.setting_value !== 'true') {
+      db.prepare(`
+        INSERT INTO app_settings (setting_key, setting_value)
+        VALUES ('google_drive_auto_admin_account_link_pending', 'true')
+        ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
+      `).run()
+    }
   })
   save()
 }

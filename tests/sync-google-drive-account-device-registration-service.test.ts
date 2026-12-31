@@ -72,7 +72,7 @@ test('retries partial account device registration without changing immutable rec
     },
     publishCredentialBinding: async ({ registration }) => {
       credentialAttempts.push(registration.deviceId)
-    }
+    },
   }
 
   try {
@@ -165,7 +165,7 @@ test('retries credential-binding publication after registration and registry eve
         failFirstCredential = false
         throw new Error('simulated credential binding publication interruption')
       }
-    }
+    },
   }
 
   try {

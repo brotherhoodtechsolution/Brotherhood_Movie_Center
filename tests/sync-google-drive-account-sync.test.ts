@@ -171,6 +171,7 @@ test('publishes a signed retirement acknowledgement only after the clean journal
       dependencies: {
         getAccessToken: async () => 'access-token',
         publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
+        publishLocalEncryptionKeyBinding: async () => { order.push('encryption-key-binding'); return {} as never },
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => ({
           registrations: [registration],
@@ -199,7 +200,7 @@ test('publishes a signed retirement acknowledgement only after the clean journal
     })
     assert.equal(result.receivedCount, 3)
     assert.deepEqual(order, [
-      'credential-binding', 'receive', 'build-retirement-ack',
+      'credential-binding', 'encryption-key-binding', 'receive', 'build-retirement-ack',
       'publish-retirement-ack', 'publish-checkpoint'
     ])
   } finally {
@@ -230,6 +231,7 @@ test('does not acknowledge a retirement while the Drive journal scan is incomple
       dependencies: {
         getAccessToken: async () => 'valid-test-access-token-123456',
         publishLocalCredentialBinding: async () => ({}) as never,
+        publishLocalEncryptionKeyBinding: async () => ({}) as never,
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => ({
           registrations: [registration],
@@ -288,6 +290,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
       dependencies: {
         getAccessToken: async () => 'access-token',
         publishLocalCredentialBinding: async () => { order.push('credential-binding'); return {} as never },
+        publishLocalEncryptionKeyBinding: async () => ({}) as never,
         publishChange: async () => ({ status: 'idle' as const }),
         reconcileDeviceRegistry: async () => {
           registryCalls += 1
@@ -1052,6 +1055,7 @@ test('publishes this computer signed credential before registry reconciliation a
           assert.equal(input.registration.deviceId, localId)
           order.push('credential')
         },
+        publishLocalEncryptionKeyBinding: async () => ({}) as never,
         reconcileDeviceRegistry: async () => {
           order.push('registry')
           return {
@@ -1094,6 +1098,7 @@ test('a failed local credential publication blocks registry and journal synchron
         publishLocalCredentialBinding: async () => {
           throw new Error('local credential publication failed')
         },
+        publishLocalEncryptionKeyBinding: async () => ({}) as never,
         reconcileDeviceRegistry: async () => {
           registryCalls += 1
           return {

@@ -640,10 +640,25 @@ export async function reconcileGoogleDriveAccountDeviceRegistry(input: {
           INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence)
           VALUES (?, ?, 0)
         `).run(input.workspaceId, registration.deviceId)
-      } else if (!device || device.status !== 'cloud' || !cursor || !state ||
-          !Number.isSafeInteger(cursor.last_applied_sequence) || cursor.last_applied_sequence < 0 ||
-          state.last_server_sequence !== cursor.last_applied_sequence || state.sync_status !== 'idle') {
-        throw new Error('A registered remote computer has incomplete or contradictory local origin state. Sync is paused for recovery.')
+      } else {
+        // The receive cursor is the durable applied-history checkpoint. If it
+        // exists and is valid, it can safely reconstruct only the two mirror
+        // records; it never advances or rewinds the cursor. Missing cursor
+        // state, a non-cloud identity, or contradictory/non-idle state remains
+        // fail-closed because there is no safe basis for guessing a sequence.
+        if (!cursor || !Number.isSafeInteger(cursor.last_applied_sequence) || cursor.last_applied_sequence < 0 ||
+            (device && device.status !== 'cloud') ||
+            (state && (state.last_server_sequence !== cursor.last_applied_sequence || state.sync_status !== 'idle'))) {
+          throw new Error('A registered remote computer has incomplete or contradictory local origin state. Sync is paused for recovery.')
+        }
+        if (!device) {
+          input.db.prepare("INSERT INTO devices(id, device_name, status) VALUES (?, 'Google Drive account device', 'cloud')")
+            .run(registration.deviceId)
+        }
+        if (!state) {
+          input.db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, ?, 'idle')")
+            .run(registration.deviceId, cursor.last_applied_sequence)
+        }
       }
     }
   })

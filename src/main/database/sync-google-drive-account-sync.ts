@@ -18,6 +18,9 @@ import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
 import { publishLocalGoogleDriveAccountDeviceCredentialBinding } from './sync-google-drive-account-device-credential-binding-service.ts'
+import { publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding } from './sync-google-drive-account-device-encryption-key-binding-service.ts'
+import { publishPendingGoogleDriveAccountUserChanges } from './sync-google-drive-account-user-outbox.ts'
+import { receiveGoogleDriveAccountUserEvents } from './sync-google-drive-account-user-receiver.ts'
 import { createAccountCloudCheckpointV2, type AccountCloudCheckpointV2 } from './sync-google-drive-account-checkpoint-v2.ts'
 import { selectDominantAccountCloudCheckpointV2, type AccountCloudCheckpointSelectionCandidate } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { discoverGoogleDriveAccountCheckpointV2Candidates, downloadGoogleDriveAccountCheckpointV2Candidate, publishGoogleDriveAccountCheckpointV2Candidate, type GoogleDriveAccountCheckpointV2Reference } from './sync-google-drive-account-checkpoint-v2-transport.ts'
@@ -33,6 +36,10 @@ export interface GoogleDriveAccountSyncResult {
   acknowledgementCount: number
   verifiedAcknowledgementCount: number
   checkpointPublished: boolean
+  accountUserEventsReceived?: number
+  accountUserEventsPublished?: number
+  accountUserEventsPending?: number
+  accountUserSyncError?: string
 }
 
 type SyncDependencies = {
@@ -54,6 +61,9 @@ type SyncDependencies = {
   verifyRetirementAcknowledgementCoverage?: typeof verifyGoogleDriveAccountDeviceRetirementAcknowledgementCoverage
   publishRetirementEvent?: typeof publishGoogleDriveAccountDeviceRetirementEventV2
   publishLocalCredentialBinding?: typeof publishLocalGoogleDriveAccountDeviceCredentialBinding
+  publishLocalEncryptionKeyBinding?: typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding
+  publishAccountUserChanges?: typeof publishPendingGoogleDriveAccountUserChanges
+  receiveAccountUserChanges?: typeof receiveGoogleDriveAccountUserEvents
   discoverCheckpoints?: typeof discoverGoogleDriveAccountCheckpointV2Candidates
   downloadCheckpoint?: typeof downloadGoogleDriveAccountCheckpointV2Candidate
   createCheckpoint?: typeof createAccountCloudCheckpointV2
@@ -86,6 +96,51 @@ const verifiedCheckpointCache = new WeakMap<Database.Database, VerifiedCheckpoin
 const VERIFIED_CHECKPOINT_CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
 const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
+
+function ensureWorkspaceAdminIdentityLinkPending(db: Database.Database, workspaceId: string): void {
+  const storedOwner = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_owner_device_id'"
+  ).get() as { setting_value: string } | undefined
+  let ownerDeviceId = storedOwner?.setting_value
+  if (!ownerDeviceId) {
+    const baselineTable = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_cloud_snapshot_source_baselines'"
+    ).get()
+    if (baselineTable) {
+      const baseline = db.prepare(`
+        SELECT origin_device_id FROM sync_cloud_snapshot_source_baselines
+        WHERE workspace_id = ? ORDER BY rowid LIMIT 1
+      `).get(workspaceId) as { origin_device_id: string } | undefined
+      ownerDeviceId = baseline?.origin_device_id
+      if (ownerDeviceId) {
+        db.prepare(`
+          INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+          VALUES ('google_drive_auto_workspace_owner_device_id', ?)
+        `).run(ownerDeviceId)
+      }
+    }
+  }
+  const local = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+  ).get() as { setting_value: string } | undefined
+  const linked = db.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_complete'"
+  ).get() as { setting_value: string } | undefined
+  if (ownerDeviceId && local?.setting_value === ownerDeviceId) {
+    db.prepare("DELETE FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'").run()
+    db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value)
+      VALUES ('google_drive_auto_admin_account_link_complete', 'true')
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
+    `).run()
+  } else if (ownerDeviceId && local?.setting_value && linked?.setting_value !== 'true') {
+    db.prepare(`
+      INSERT INTO app_settings (setting_key, setting_value)
+      VALUES ('google_drive_auto_admin_account_link_pending', 'true')
+      ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'
+    `).run()
+  }
+}
 
 function checkpointCacheMatches(
   cached: VerifiedCheckpointCacheEntry | undefined,
@@ -276,7 +331,9 @@ export function runGoogleDriveAccountSync(input: {
       google_drive_auto_sync_state: 'syncing',
       google_drive_auto_last_error: ''
     })
+    let accountUserSyncError = ''
     try {
+      ensureWorkspaceAdminIdentityLinkPending(input.db, input.workspaceId)
       const accessToken = await (input.dependencies?.getAccessToken ?? getGoogleDriveAutomaticAccessToken)(
         input.db, input.safeStorage, input.platform
       )
@@ -286,6 +343,7 @@ export function runGoogleDriveAccountSync(input: {
       if (!input.storageDirectory && !usesInjectedRegistry) {
         throw new Error('The secure device signing-key storage location is required before account synchronization can run.')
       }
+      let localEncryptionSecurity: Awaited<ReturnType<typeof publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding>> | undefined
       if (input.storageDirectory) {
         const localRegistration = buildGoogleDriveAccountDeviceRegistration({
           db: input.db,
@@ -300,6 +358,21 @@ export function runGoogleDriveAccountSync(input: {
           registration: localRegistration,
           ...(input.platform ? { platform: input.platform } : {})
         })
+        try {
+          localEncryptionSecurity = await (input.dependencies?.publishLocalEncryptionKeyBinding ?? publishLocalGoogleDriveAccountDeviceEncryptionKeyBinding)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory,
+            ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
+            accessToken,
+            registration: localRegistration,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+        } catch (error) {
+          accountUserSyncError = error instanceof Error
+            ? error.message
+            : 'This computer could not publish its secure account-encryption identity.'
+        }
       }
       const registry = input.dependencies?.reconcileDeviceRegistry
         ? await input.dependencies.reconcileDeviceRegistry({
@@ -334,6 +407,64 @@ export function runGoogleDriveAccountSync(input: {
       })
       const pendingReceiveCount = received.pendingCount ?? 0
       const pendingPublishCount = countUnpublishedLocalCloudChanges(input.db, input.workspaceId)
+      let accountUserEventsReceived = 0
+      let accountUserEventsPublished = 0
+      let accountUserEventsPending = 0
+      const accountUserOutboxExists = Boolean(input.db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_account_user_changes'"
+      ).get())
+      const accountUserSecurityReady = Boolean(
+        localEncryptionSecurity?.registration?.deviceId &&
+        localEncryptionSecurity?.signingBinding?.bindingId &&
+        localEncryptionSecurity?.encryptionBinding?.bindingId
+      )
+      if (accountUserSecurityReady && localEncryptionSecurity && input.storageDirectory && accountUserOutboxExists) {
+        try {
+          const accountUserReceive = await (input.dependencies?.receiveAccountUserChanges ?? receiveGoogleDriveAccountUserEvents)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory,
+            accessToken,
+            workspaceId: input.workspaceId,
+            localSecurity: localEncryptionSecurity,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+          accountUserEventsReceived = accountUserReceive.applied
+          accountUserEventsPending += accountUserReceive.waiting + accountUserReceive.conflicts
+          if (accountUserReceive.conflicts > 0 || accountUserReceive.waiting > 0) {
+            accountUserSyncError = 'Account user synchronization has unresolved revisions or account conflicts.'
+          }
+          const accountUserResult = await (input.dependencies?.publishAccountUserChanges ?? publishPendingGoogleDriveAccountUserChanges)({
+            db: input.db,
+            safeStorage: input.safeStorage,
+            storageDirectory: input.storageDirectory,
+            ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
+            accessToken,
+            workspaceId: input.workspaceId,
+            localSecurity: localEncryptionSecurity,
+            ...(input.platform ? { platform: input.platform } : {})
+          })
+          accountUserEventsPublished = accountUserResult.eventsPublished
+          accountUserEventsPending += accountUserResult.eventsPending
+          const adminLinkPending = input.db.prepare(
+            "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_admin_account_link_pending'"
+          ).get() as { setting_value: string } | undefined
+          if (adminLinkPending?.setting_value === 'true') {
+            accountUserEventsPending += 1
+            accountUserSyncError = accountUserSyncError ||
+              'Waiting for the workspace owner computer to link the administrator account.'
+          }
+        } catch (error) {
+          accountUserSyncError = error instanceof Error
+            ? error.message
+            : 'Account user synchronization could not complete safely.'
+          const pending = input.db.prepare(
+            "SELECT COUNT(*) AS count FROM sync_account_user_event_deliveries WHERE status = 'pending'"
+          ).get() as { count: number }
+          const changes = input.db.prepare('SELECT COUNT(*) AS count FROM sync_account_user_changes').get() as { count: number }
+          accountUserEventsPending = Math.max(accountUserEventsPending, pending.count + (pending.count === 0 ? changes.count : 0))
+        }
+      }
       const feedScanPending = received.feedScanPending === true
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 &&
         !feedScanPending && pendingReceiveCount === 0 && pendingPublishCount === 0
@@ -589,18 +720,28 @@ export function runGoogleDriveAccountSync(input: {
         waitingForSequence: received.waitingForSequence,
         acknowledgementCount,
         verifiedAcknowledgementCount: verifiedAcknowledgements.length,
-        checkpointPublished
+        checkpointPublished,
+        ...(accountUserOutboxExists && accountUserSecurityReady ? {
+          accountUserEventsReceived,
+          accountUserEventsPublished,
+          accountUserEventsPending,
+          ...(accountUserSyncError ? { accountUserSyncError } : {})
+        } : {})
       }
       saveSyncStatus(input.db, {
-        google_drive_auto_sync_state: received.conflicts > 0 || received.waitingForSequence > 0
+        google_drive_auto_sync_state: accountUserSyncError || received.conflicts > 0 || received.waitingForSequence > 0
           ? 'attention'
-          : feedScanPending || pendingReceiveCount > 0 || pendingPublishCount > 0 ? 'syncing' : 'idle',
-        ...(syncCompletedCleanly ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
-        google_drive_auto_last_error: '',
+          : feedScanPending || pendingReceiveCount > 0 || pendingPublishCount > 0 || accountUserEventsPending > 0 ? 'syncing' : 'idle',
+        ...(syncCompletedCleanly && !accountUserSyncError ? { google_drive_auto_last_success_at: new Date().toISOString() } : {}),
+        google_drive_auto_last_error: accountUserSyncError,
         google_drive_auto_last_published_count: String(publishedCount),
         google_drive_auto_last_received_count: String(received.applied),
         google_drive_auto_last_pending_receive_count: String(pendingReceiveCount),
         google_drive_auto_last_pending_publish_count: String(pendingPublishCount),
+        google_drive_auto_account_user_events_received: String(accountUserEventsReceived),
+        google_drive_auto_account_user_events_published: String(accountUserEventsPublished),
+        google_drive_auto_account_user_events_pending: String(accountUserEventsPending),
+        google_drive_auto_account_user_sync_error: accountUserSyncError,
         google_drive_auto_last_conflict_count: String(received.conflicts),
         google_drive_auto_last_waiting_count: String(received.waitingForSequence),
         ...(verifiedCheckpointRecordCounts ? {
