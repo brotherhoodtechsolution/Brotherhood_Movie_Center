@@ -64,6 +64,21 @@ test('does not install a new challenge when email delivery fails', async () => {
   assert.equal(verification.verify('admin-session', 'admin@example.com', '123456'), false)
 })
 
+test('a failed resend invalidates the previously delivered code', async () => {
+  const verification = new FreshStartEmailVerification(() => 1_000)
+  let firstCode = ''
+  await verification.issue('admin-session', 'admin@example.com', async (_recipient, code) => {
+    firstCode = code
+  })
+  await assert.rejects(
+    verification.issue('admin-session', 'admin@example.com', async () => {
+      throw new Error('SMTP unavailable')
+    }),
+    /SMTP unavailable/
+  )
+  assert.equal(verification.verify('admin-session', 'admin@example.com', firstCode), false)
+})
+
 test('invalidates outstanding challenges on request', async () => {
   const verification = new FreshStartEmailVerification(() => 1_000)
   let delivered = ''
