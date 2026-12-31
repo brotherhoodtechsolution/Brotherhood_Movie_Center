@@ -113,3 +113,52 @@ test('rejects invalid email addresses, missing sessions and invalid database fin
   await assert.rejects(verification.issue('admin-session', 'not-an-email', scope, deliver), /valid administrator email/)
   await assert.rejects(verification.issue('admin-session', 'admin@example.com', { ...scope, databaseFingerprint: 'bad' }, deliver), /verification scope/)
 })
+
+
+test('email verification grants a short-lived single-use authorization bound to the same session and database', async () => {
+  let now = 50_000
+  const verification = new FreshStartEmailVerification(() => now)
+  let delivered = ''
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
+    delivered = code
+  })
+
+  assert.equal(verification.verifyAndAuthorize('other-session', 'admin@example.com', scope, delivered), false)
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', { ...scope, databaseFingerprint: 'b'.repeat(64) }, delivered), false)
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
+  assert.equal(verification.consumeAuthorization('other-session', scope), false)
+  assert.equal(verification.consumeAuthorization('admin-session', { ...scope, databaseFingerprint: 'b'.repeat(64) }), false)
+  assert.equal(verification.consumeAuthorization('admin-session', scope), false, 'a mismatched attempt consumes the authorization')
+})
+
+test('reset authorization expires after three minutes and can be consumed only once', async () => {
+  let now = 70_000
+  const verification = new FreshStartEmailVerification(() => now)
+  let delivered = ''
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
+    delivered = code
+  })
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
+  assert.equal(verification.consumeAuthorization('admin-session', scope), true)
+  assert.equal(verification.consumeAuthorization('admin-session', scope), false)
+
+  await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
+    delivered = code
+  })
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
+  now += 3 * 60 * 1000
+  assert.equal(verification.consumeAuthorization('admin-session', scope), false)
+})
+
+test('a new verification email and explicit invalidation revoke prior reset authorization', async () => {
+  const verification = new FreshStartEmailVerification(() => 90_000)
+  let delivered = ''
+  const deliver = async (_recipient: string, code: string): Promise<void> => { delivered = code }
+  await verification.issue('admin-session', 'admin@example.com', scope, deliver)
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
+  await verification.issue('admin-session', 'admin@example.com', scope, deliver)
+  assert.equal(verification.consumeAuthorization('admin-session', scope), false)
+  assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
+  verification.invalidate('admin-session')
+  assert.equal(verification.consumeAuthorization('admin-session', scope), false)
+})
