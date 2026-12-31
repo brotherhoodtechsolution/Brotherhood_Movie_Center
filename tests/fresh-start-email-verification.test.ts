@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fingerprintFreshStartDatabase, FreshStartEmailVerification, type FreshStartChallengeScope } from '../src/main/fresh-start-email-verification.ts'
+import { freshStartEmailVerification, invalidateFreshStartSession } from '../src/main/fresh-start-email-verification-state.ts'
 
 const scope: FreshStartChallengeScope = {
   operation: 'clear-local-database',
@@ -161,4 +162,16 @@ test('a new verification email and explicit invalidation revoke prior reset auth
   assert.equal(verification.verifyAndAuthorize('admin-session', 'admin@example.com', scope, delivered), true)
   verification.invalidate('admin-session')
   assert.equal(verification.consumeAuthorization('admin-session', scope), false)
+})
+
+
+test('ending an administrator session revokes its pending fresh-start authorization', async () => {
+  const sessionId = 'fresh-start-session-revocation-test'
+  let delivered = ''
+  await freshStartEmailVerification.issue(sessionId, 'admin@example.com', scope, async (_recipient, code) => {
+    delivered = code
+  })
+  assert.equal(freshStartEmailVerification.verifyAndAuthorize(sessionId, 'admin@example.com', scope, delivered), true)
+  invalidateFreshStartSession(sessionId)
+  assert.equal(freshStartEmailVerification.consumeAuthorization(sessionId, scope), false)
 })
