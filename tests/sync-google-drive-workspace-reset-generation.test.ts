@@ -80,3 +80,57 @@ test('accepts only a contiguous immutable reset-generation history', () => {
   assert.throws(() => getLatestGoogleDriveWorkspaceResetGeneration([second], workspaceId), /gap/)
   assert.throws(() => getLatestGoogleDriveWorkspaceResetGeneration([first, first], workspaceId), /duplicate/)
 })
+
+import { generateKeyPairSync } from 'node:crypto'
+import {
+  createGoogleDriveWorkspaceResetRegistryDigest,
+  signGoogleDriveWorkspaceResetRecord,
+  verifyGoogleDriveWorkspaceResetRecordSignature
+} from '../src/main/database/sync-google-drive-workspace-reset-signature.ts'
+
+test('signs and verifies a reset record with the registered Ed25519 identity', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const active = [deviceB, deviceA]
+  const unsigned = {
+    protocolVersion: 1 as const,
+    workspaceId,
+    resetId,
+    generation: 1,
+    previousGeneration: 0,
+    registryDigest: createGoogleDriveWorkspaceResetRegistryDigest(active),
+    initiatorDeviceId: deviceA,
+    requiredDeviceIds: active,
+    createdAt: '2026-12-31T12:00:00.000Z'
+  }
+  const signed = signGoogleDriveWorkspaceResetRecord(unsigned, privateKey)
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordSignature(signed, publicKey), true)
+  assert.deepEqual(signed.requiredDeviceIds, [deviceA, deviceB])
+  assert.equal(createGoogleDriveWorkspaceResetRegistryDigest(active),
+    createGoogleDriveWorkspaceResetRegistryDigest([...active].reverse()))
+})
+
+test('rejects tampered reset payloads and signatures from another device', () => {
+  const pair = generateKeyPairSync('ed25519')
+  const otherPair = generateKeyPairSync('ed25519')
+  const unsigned = {
+    protocolVersion: 1 as const,
+    workspaceId,
+    resetId,
+    generation: 1,
+    previousGeneration: 0,
+    registryDigest: 'a'.repeat(64),
+    initiatorDeviceId: deviceA,
+    requiredDeviceIds: [deviceA, deviceB],
+    createdAt: '2026-12-31T12:00:00.000Z'
+  }
+  const signed = signGoogleDriveWorkspaceResetRecord(unsigned, pair.privateKey)
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordSignature(signed, pair.publicKey), true)
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordSignature(signed, otherPair.publicKey), false)
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordSignature(
+    { ...signed, generation: 2 }, pair.publicKey), false)
+})
+
+test('rejects invalid reset registry membership when calculating its digest', () => {
+  assert.throws(() => createGoogleDriveWorkspaceResetRegistryDigest([]), /invalid/)
+  assert.throws(() => createGoogleDriveWorkspaceResetRegistryDigest([deviceA, deviceA]), /invalid/)
+})
