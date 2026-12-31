@@ -79,7 +79,6 @@ function Settings({ theme, locked, onThemeChange, initialSection, onSectionChang
   const [freshStartSmtpError, setFreshStartSmtpError] = useState('')
   const [freshStartAdminPassword, setFreshStartAdminPassword] = useState('')
   const [freshStartVerificationCode, setFreshStartVerificationCode] = useState('')
-  const [freshStartMaskedRecipient, setFreshStartMaskedRecipient] = useState('')
   const [freshStartCodeSent, setFreshStartCodeSent] = useState(false)
   const [freshStartCodeVerified, setFreshStartCodeVerified] = useState(false)
   const [freshStartVerificationBusy, setFreshStartVerificationBusy] = useState(false)
@@ -521,7 +520,6 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
     setFreshStartVerificationBusy(true)
     try {
       const result = await window.api.sendFreshStartVerification(freshStartAdminPassword)
-      setFreshStartMaskedRecipient(result.maskedRecipient)
       setFreshStartCodeSent(true)
       setFreshStartCodeVerified(false)
       setFreshStartVerificationCode('')
