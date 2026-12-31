@@ -5,6 +5,7 @@ const CODE_TTL_MS = 10 * 60 * 1000
 const MAX_SENDS = 3
 const SEND_WINDOW_MS = 15 * 60 * 1000
 const MAX_VERIFY_ATTEMPTS = 5
+const RESET_AUTHORIZATION_TTL_MS = 3 * 60 * 1000
 
 export function fingerprintFreshStartDatabase(database: { serialize: () => Uint8Array }): string {
   return createHash('sha256').update(database.serialize()).digest('hex')
@@ -29,6 +30,13 @@ interface SendWindow {
   timestamps: number[]
 }
 
+interface ResetAuthorization {
+  sessionId: string
+  operation: FreshStartChallengeScope['operation']
+  databaseFingerprint: string
+  expiresAt: number
+}
+
 /**
  * Process-local, single-use email challenges for destructive administrator
  * operations. A restart invalidates every outstanding code by design.
@@ -41,6 +49,7 @@ export class FreshStartEmailVerification {
   private readonly key = randomBytes(32)
   private readonly challenges = new Map<string, Challenge>()
   private readonly sendWindows = new Map<string, SendWindow>()
+  private readonly authorizations = new Map<string, ResetAuthorization>()
 
   private readonly now: () => number
 
@@ -81,6 +90,7 @@ export class FreshStartEmailVerification {
     const code = randomInt(0, 10 ** CODE_DIGITS).toString().padStart(CODE_DIGITS, '0')
     await sendCode(recipient, code)
 
+    this.authorizations.delete(sessionId)
     this.challenges.set(sessionId, {
       sessionId,
       email: recipient,
@@ -127,8 +137,31 @@ export class FreshStartEmailVerification {
     return false
   }
 
+  verifyAndAuthorize(sessionId: string, email: string, scope: FreshStartChallengeScope, code: string): boolean {
+    this.authorizations.delete(sessionId)
+    if (!this.verify(sessionId, email, scope, code)) return false
+    this.authorizations.set(sessionId, {
+      sessionId,
+      operation: scope.operation,
+      databaseFingerprint: scope.databaseFingerprint.toLowerCase(),
+      expiresAt: this.now() + RESET_AUTHORIZATION_TTL_MS
+    })
+    return true
+  }
+
+  consumeAuthorization(sessionId: string, scope: FreshStartChallengeScope): boolean {
+    const authorization = this.authorizations.get(sessionId)
+    if (!authorization) return false
+    this.authorizations.delete(sessionId)
+    return authorization.sessionId === sessionId &&
+      this.now() < authorization.expiresAt &&
+      authorization.operation === scope?.operation &&
+      authorization.databaseFingerprint === scope?.databaseFingerprint?.toLowerCase()
+  }
+
   invalidate(sessionId: string): void {
     this.challenges.delete(sessionId)
+    this.authorizations.delete(sessionId)
   }
 
   private digest(
