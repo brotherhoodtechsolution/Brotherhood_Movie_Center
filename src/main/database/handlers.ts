@@ -14,6 +14,8 @@ import { is } from '@electron-toolkit/utils'
 import { registerSecureIpcHandler } from '../ipc-security'
 import { runMigrations } from './migrations'
 import { captureLocalSyncIdentity, restoreLocalSyncIdentity, type LocalSyncIdentitySnapshot } from './sync-device-identity'
+import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig } from '../fresh-start-email'
+import { verifyPassword } from '../auth-security'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -176,6 +178,58 @@ function getNextEntryOrder(
 
 export function registerDatabaseHandlers(): void {
   const db = getDatabase()
+
+  registerSecureIpcHandler('fresh-start-email:get-status', () => {
+    requireRole('admin')
+    const rows = db.prepare(`
+      SELECT setting_key AS key, setting_value AS value
+      FROM app_settings
+      WHERE setting_key IN ('fresh_start_smtp_sender_email', 'fresh_start_smtp_app_password_encrypted')
+    `).all() as { key: string; value: string }[]
+    const values = new Map(rows.map((row) => [row.key, row.value]))
+    return {
+      configured: Boolean(values.get('fresh_start_smtp_sender_email') && values.get('fresh_start_smtp_app_password_encrypted')),
+      senderEmail: values.get('fresh_start_smtp_sender_email') ?? ''
+    }
+  })
+
+  registerSecureIpcHandler('fresh-start-email:save-config', async (_event, raw: unknown) => {
+    const actor = requireRole('admin')
+    const data = getObject(raw)
+    const config = normalizeFreshStartSmtpConfig({
+      senderEmail: typeof data.senderEmail === 'string' ? data.senderEmail : '',
+      appPassword: typeof data.appPassword === 'string' ? data.appPassword : ''
+    })
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows secure credential storage is unavailable. SMTP credentials were not saved.')
+    }
+
+    // Verify the Gmail App Password before replacing the currently saved configuration.
+    await verifyFreshStartSmtpConfig(config)
+    const encryptedPassword = safeStorage.encryptString(config.appPassword).toString('base64')
+    const save = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO app_settings (setting_key, setting_value, updated_at)
+        VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(setting_key) DO UPDATE SET
+          setting_value = excluded.setting_value,
+          updated_at = CURRENT_TIMESTAMP
+      `).run('fresh_start_smtp_sender_email', config.senderEmail)
+      db.prepare(`
+        INSERT INTO app_settings (setting_key, setting_value, updated_at)
+        VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(setting_key) DO UPDATE SET
+          setting_value = excluded.setting_value,
+          updated_at = CURRENT_TIMESTAMP
+      `).run('fresh_start_smtp_app_password_encrypted', encryptedPassword)
+      db.prepare(`
+        INSERT INTO audit_logs (user_id, action, entity, details)
+        VALUES (?, 'configure', 'fresh-start-email', 'Administrator verified Gmail SMTP credentials')
+      `).run(actor.id)
+    })
+    save()
+    return { success: true, senderEmail: config.senderEmail, configured: true }
+  })
 
   registerSecureIpcHandler('orders:list', () => {
     requireRole('admin', 'manager', 'cashier')
