@@ -1,4 +1,5 @@
 import { registerSecureIpcHandler } from './ipc-security'
+import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, shell } from 'electron'
 import { assertCanUpdateUser, assertRecoveryLoginAllowed, hashPassword, LoginAttemptLimiter, normalizeUsername, validatePassword, validateRole, verifyPassword } from './auth-security'
 import { getDatabase } from './database/connection'
@@ -27,7 +28,15 @@ export interface AuthSession {
 }
 
 let currentSession: AuthSession | null = null
+let currentSessionChallengeId: string | null = null
 let sessionLocked = false
+
+export function getCurrentAuthSessionChallengeId(): string {
+  if (!currentSession || sessionLocked || !currentSessionChallengeId) {
+    throw new Error('Sign in as an administrator before requesting a fresh-start verification code.')
+  }
+  return currentSessionChallengeId
+}
 let inactivityTimer: ReturnType<typeof setTimeout> | null = null
 const AUTO_LOCK_MINUTES = [1, 5, 10, 15, 30] as const
 const loginAttemptLimiter = new LoginAttemptLimiter()
@@ -74,6 +83,7 @@ function refreshCurrentSession(): AuthSession | null {
   if (!account || account.isActive !== 1) {
     clearInactivityTimer()
     currentSession = null
+    currentSessionChallengeId = null
     sessionLocked = false
     return null
   }
@@ -563,6 +573,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
     })
     save()
     currentSession = { id: userId, username: originalUsername, role: 'admin' }
+    currentSessionChallengeId = randomUUID()
     loginAttemptLimiter.reset(originalUsername)
     clearInactivityTimer()
     resetInactivityTimer()
@@ -590,6 +601,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
       return createdId
     })()
     currentSession = { id: userId, username, role: 'admin' }
+    currentSessionChallengeId = randomUUID()
     sessionLocked = false
     resetInactivityTimer()
     return { success: true, session: currentSession }
@@ -670,6 +682,7 @@ export function registerAuthHandlers(options: { safeStorage: SecureStorageAdapte
 
     loginAttemptLimiter.reset(username)
     currentSession = { id: user.id, username: user.username, role: user.role }
+    currentSessionChallengeId = randomUUID()
     sessionLocked = false
     resetInactivityTimer()
     db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'login', 'users', ?)").run(user.id, user.id)
@@ -798,6 +811,7 @@ registerSecureIpcHandler('auth:logout', () => {
       db.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id) VALUES (?, 'logout', 'users', ?)").run(currentSession.id, currentSession.id)
     }
     currentSession = null
+    currentSessionChallengeId = null
     return { success: true }
   })
 }
