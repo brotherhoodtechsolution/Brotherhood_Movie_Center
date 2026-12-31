@@ -117,7 +117,7 @@ test('rejects invalid email addresses, missing sessions and invalid database fin
 
 
 test('email verification grants a short-lived single-use authorization bound to the same session and database', async () => {
-  let now = 50_000
+  const now = 50_000
   const verification = new FreshStartEmailVerification(() => now)
   let delivered = ''
   await verification.issue('admin-session', 'admin@example.com', scope, async (_recipient, code) => {
