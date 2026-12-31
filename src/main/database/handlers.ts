@@ -306,10 +306,6 @@ export function registerDatabaseHandlers(): void {
     const profile = db.prepare('SELECT email FROM business_profile WHERE id = 1').get() as { email: string } | undefined
     const recipient = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
     if (!recipient) throw new Error('The administrator email address is no longer available.')
-    db.prepare(`
-      INSERT INTO audit_logs (user_id, action, entity, details)
-      VALUES (?, 'verification-attempt', 'fresh-start', 'Administrator submitted local database reset email code')
-    `).run(actor.id)
     const scope: FreshStartChallengeScope = {
       operation: 'clear-local-database',
       databaseFingerprint: fingerprintFreshStartDatabase(db)
