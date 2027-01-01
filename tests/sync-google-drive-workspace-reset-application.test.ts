@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
+import test from 'node:test'
+import Database from 'better-sqlite3'
+import { initializeDatabase } from '../src/main/database/schema.ts'
+import { runMigrations } from '../src/main/database/migrations/index.ts'
+import { signGoogleDriveWorkspaceResetRecord, createGoogleDriveWorkspaceResetRegistryDigest } from '../src/main/database/sync-google-drive-workspace-reset-signature.ts'
+import { signGoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
+import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending } from '../src/main/database/sync-google-drive-workspace-reset-local-state.ts'
+import { applyGoogleDriveWorkspaceResetLocally } from '../src/main/database/sync-google-drive-workspace-reset-application.ts'
+import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
+import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
+
+const localId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const remoteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const workspaceId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const resetId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+
+function setup(): {
+  db: Database.Database
+  reset: GoogleDriveWorkspaceResetRecord
+  acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[]
+} {
+  const db = new Database(':memory:')
+  initializeDatabase(db)
+  runMigrations(db)
+  const devices = [localId, remoteId]
+  const privateKeys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>()
+  for (const deviceId of devices) {
+    const pair = generateKeyPairSync('ed25519')
+    privateKeys.set(deviceId, pair.privateKey)
+    const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }) as Buffer
+    db.prepare('INSERT OR IGNORE INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(deviceId, deviceId, 'active')
+    db.prepare(`
+      INSERT INTO device_credentials(
+        credential_id, device_id, algorithm, public_key_der_base64,
+        key_fingerprint_sha256, status, activated_at
+      ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+    `).run(randomUUID(), deviceId, publicKey.toString('base64'), createHash('sha256').update(publicKey).digest('hex'))
+  }
+  db.prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?)").run(localId)
+  db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 5)').run(localId)
+  db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11')
+  db.prepare('UPDATE sync_device_counters SET next_sequence = 5 WHERE device_id = ?').run(localId)
+  const reset = signGoogleDriveWorkspaceResetRecord({
+    protocolVersion: 1, workspaceId, resetId, generation: 1, previousGeneration: 0,
+    registryDigest: createGoogleDriveWorkspaceResetRegistryDigest(devices),
+    initiatorDeviceId: localId, requiredDeviceIds: devices,
+    createdAt: '2027-01-01T12:00:00.000Z'
+  }, privateKeys.get(localId)!)
+  markLocalGoogleDriveWorkspaceResetPending(db, { resetId, generation: 1 })
+  const acknowledgements = devices.map((deviceId, index) => signGoogleDriveWorkspaceResetAcknowledgement({
+    protocolVersion: 1, workspaceId, resetId, generation: 1,
+    finalSequence: index === 0 ? 5 : 8, deviceId,
+    createdAt: '2027-01-01T12:01:00.000Z'
+  }, privateKeys.get(deviceId)!))
+  return { db, reset, acknowledgements }
+}
+
+test('applies a fully signed reset atomically and advances every origin cursor', () => {
+  const { db, reset, acknowledgements } = setup()
+  try {
+    const result = applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
+    })
+    assert.deepEqual(result, { status: 'applied', generation: 1, resetId })
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as {count:number}).count, 0)
+    assert.deepEqual(readLocalGoogleDriveWorkspaceResetState(db, workspaceId), { generation: 1, resetId })
+    assert.equal(readLocalGoogleDriveWorkspaceResetPending(db), null)
+    assert.deepEqual(db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors ORDER BY origin_device_id').all(), [
+      { origin_device_id: localId, last_applied_sequence: 5 },
+      { origin_device_id: remoteId, last_applied_sequence: 8 }
+    ])
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_source_baselines').get() as {count:number}).count, 2)
+    assert.deepEqual(applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
+    }), { status: 'already-applied', generation: 1, resetId })
+  } finally {
+    db.close()
+  }
+})
+
+test('refuses an incomplete acknowledgement set without deleting business records', () => {
+  const { db, reset, acknowledgements } = setup()
+  try {
+    assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements: acknowledgements.slice(0, 1), activeDeviceIds: [localId, remoteId]
+    }), /Every registered computer must sign its final sequence/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
+    assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
+  } finally {
+    db.close()
+  }
+})
