@@ -10,6 +10,7 @@ import {
   verifyGoogleDriveWorkspaceResetAcknowledgementSignature
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
+import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
 
 const workspaceId = '11111111-1111-4111-8111-111111111111'
 const resetId = '22222222-2222-4222-8222-222222222222'
@@ -25,7 +26,7 @@ function reset(): GoogleDriveWorkspaceResetRecord {
   }
 }
 
-function unsigned(deviceId: string) {
+function unsigned(deviceId: string): Omit<GoogleDriveWorkspaceResetAcknowledgement, 'signature'> {
   return {
     protocolVersion: 1 as const, workspaceId, resetId, generation: 3, deviceId,
     createdAt: '2027-01-01T09:01:00.000Z'
