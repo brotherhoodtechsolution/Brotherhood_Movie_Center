@@ -402,9 +402,9 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         }
       }
     }
-  }
-  if (resetState.status === 'ready' && workspaceResetGeneration > 0) {
-    throw new Error('The verified reset has no checkpoint for its current generation yet. Restore is paused rather than falling back to pre-reset business data.')
+    if (resetState.status === 'ready' && workspaceResetGeneration > 0) {
+      throw new Error('The verified reset has no checkpoint for its current generation yet. Restore is paused rather than falling back to pre-reset business data.')
+    }
   }
   const existing = await discoverGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, fetcher
@@ -483,6 +483,14 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         requireLocalDevice: false,
         persist: false
       })
+      const resetState = await inspectGoogleDriveWorkspaceReset({
+        db: input.db, accessToken, workspaceId: input.workspaceId,
+        activeDeviceIds: [...(registry.activeDeviceIds ?? [])], fetcher
+      })
+      if (resetState.status !== 'no-reset' ||
+          readLocalGoogleDriveWorkspaceResetState(input.db, input.workspaceId).generation !== 0) {
+        throw new Error('A shared-workspace reset exists. Legacy single-computer snapshots cannot be restored after a reset.')
+      }
       assertLegacyAccountSnapshotRegistryCompatibility(registry.registrations, snapshot.sourceDeviceId)
     }
 
