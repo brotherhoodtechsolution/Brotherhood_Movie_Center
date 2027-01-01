@@ -7,7 +7,8 @@ import {
   publishGoogleDriveWorkspaceResetAcknowledgement
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-transport.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
-import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'\nimport { signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
+import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
+import { signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
 const reset: GoogleDriveWorkspaceResetRecord = {
@@ -128,9 +129,16 @@ test('accepts only signatures from the exact active registered device credential
   const publicDer = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
   const fingerprint = createHash('sha256').update(Buffer.from(publicDer, 'base64')).digest('hex')
   const signed = signGoogleDriveWorkspaceResetAcknowledgement(
-    { ...acknowledgement, signature: undefined } as never, pair.privateKey
+    {
+      protocolVersion: acknowledgement.protocolVersion,
+      workspaceId: acknowledgement.workspaceId,
+      resetId: acknowledgement.resetId,
+      generation: acknowledgement.generation,
+      deviceId: acknowledgement.deviceId,
+      createdAt: acknowledgement.createdAt
+    },
+    pair.privateKey
   )
-  let writes = 0
   const db = {
     prepare: (sql: string) => {
       assert.match(sql, /device_credentials/)
@@ -141,7 +149,6 @@ test('accepts only signatures from the exact active registered device credential
     }
   } as unknown as import('better-sqlite3').Database
   assert.equal(verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(db, signed), true)
-  assert.equal(writes, 0)
   assert.equal(verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(db, {
     ...signed, deviceId: reset.requiredDeviceIds[0]!
   }), false)
@@ -150,7 +157,15 @@ test('accepts only signatures from the exact active registered device credential
 test('rejects reset acknowledgement signatures from revoked or unknown devices', () => {
   const pair = generateKeyPairSync('ed25519')
   const signed = signGoogleDriveWorkspaceResetAcknowledgement(
-    { ...acknowledgement, signature: undefined } as never, pair.privateKey
+    {
+      protocolVersion: acknowledgement.protocolVersion,
+      workspaceId: acknowledgement.workspaceId,
+      resetId: acknowledgement.resetId,
+      generation: acknowledgement.generation,
+      deviceId: acknowledgement.deviceId,
+      createdAt: acknowledgement.createdAt
+    },
+    pair.privateKey
   )
   const db = { prepare: () => ({ get: () => undefined }) } as unknown as import('better-sqlite3').Database
   assert.equal(verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(db, signed), false)
