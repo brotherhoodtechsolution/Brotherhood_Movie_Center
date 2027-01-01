@@ -28,7 +28,6 @@ import { getVerifiedGoogleDriveWorkspaceResetAppliedDeviceIds } from './sync-goo
 export type GoogleDriveWorkspaceResetCoordinationResult =
   | { status: 'no-reset'; generation: number }
   | { status: 'pending'; generation: number; resetId: string; missingDeviceIds: string[]; acknowledgements?: GoogleDriveWorkspaceResetAcknowledgement[]; record?: GoogleDriveWorkspaceResetRecord }
-  | { status: 'ready'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; acknowledgements?: GoogleDriveWorkspaceResetAcknowledgement[]; record?: GoogleDriveWorkspaceResetRecord }
   | { status: 'applying'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; appliedDeviceIds: string[]; missingAppliedDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[]; appliedAcknowledgements: GoogleDriveWorkspaceResetAppliedAcknowledgement[]; record: GoogleDriveWorkspaceResetRecord }
   | { status: 'applied'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; appliedDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[]; appliedAcknowledgements: GoogleDriveWorkspaceResetAppliedAcknowledgement[]; record: GoogleDriveWorkspaceResetRecord }
 
