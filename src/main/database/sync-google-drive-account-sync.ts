@@ -414,7 +414,7 @@ export function runGoogleDriveAccountSync(input: {
         if (workspaceReset.status === 'no-reset' && localResetState.generation !== 0) {
           throw new Error('The local computer has a reset generation missing from verified Drive history. Business synchronization is paused.')
         }
-        if (workspaceReset.status === 'pending' || workspaceReset.status === 'ready' || workspaceReset.status === 'applying' || workspaceReset.status === 'applied') {
+        if (workspaceReset.status === 'pending' || workspaceReset.status === 'applying' || workspaceReset.status === 'applied') {
           if (!workspaceReset.record && input.dependencies?.inspectWorkspaceReset) {
             throw new Error(workspaceReset.status === 'pending'
               ? 'A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.'
@@ -546,7 +546,7 @@ export function runGoogleDriveAccountSync(input: {
         }
         throw new Error('The shared-workspace reset is waiting for every registered computer to acknowledge its final journal sequence.')
       }
-      if (workspaceReset?.status === 'ready' || workspaceReset?.status === 'applying') {
+      if (workspaceReset?.status === 'applying') {
         const resetRecord = workspaceReset.record
         if (!resetRecord) throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
         if (!syncCompletedCleanly) {
