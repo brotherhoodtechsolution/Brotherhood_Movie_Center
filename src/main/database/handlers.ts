@@ -22,7 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry'
 import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator'
-import { signLocalGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature'
+import { createGoogleDriveWorkspaceResetRegistryDigest, signLocalGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature'
 import { assertValidGoogleDriveWorkspaceResetRecord, type GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation'
 import { publishGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-transport'
 import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, beginLocalGoogleDriveBusinessWrite } from './sync-google-drive-workspace-reset-local-state'
@@ -402,7 +402,7 @@ export function registerDatabaseHandlers(): void {
         resetId: randomUUID(),
         generation: localReset.generation + 1,
         previousGeneration: localReset.generation,
-        registryDigest: registry.registryDigest,
+        registryDigest: createGoogleDriveWorkspaceResetRegistryDigest(requiredDeviceIds),
         initiatorDeviceId: local.setting_value,
         requiredDeviceIds,
         createdAt: new Date().toISOString()
