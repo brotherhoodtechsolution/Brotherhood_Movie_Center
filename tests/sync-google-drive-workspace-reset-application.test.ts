@@ -141,3 +141,28 @@ test('refuses a changed active registry instead of excluding a newly registered 
     db.close()
   }
 })
+
+test('rolls back the entire reset if any business-table deletion fails', () => {
+  const { db, reset, acknowledgements } = setup()
+  try {
+    db.exec(`
+      CREATE TRIGGER fail_reset_transaction_delete
+      BEFORE DELETE ON daily_transactions
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated storage failure')
+      END;
+    `)
+    assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
+    }), /simulated storage failure/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM daily_transactions').get() as {count:number}).count, 1)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM bill_payments').get() as {count:number}).count, 1)
+    assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
+    assert.deepEqual(readLocalGoogleDriveWorkspaceResetPending(db), { resetId, generation: 1 })
+    assert.equal((db.prepare('SELECT active FROM sync_workspace_reset_context WHERE id=1').get() as {active:number}).active, 0)
+    assert.equal((db.prepare('SELECT active FROM sync_apply_context WHERE id=1').get() as {active:number}).active, 0)
+  } finally {
+    db.close()
+  }
+})
