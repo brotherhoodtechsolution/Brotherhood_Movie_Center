@@ -9,8 +9,10 @@ const workspaceId = '22222222-2222-4222-8222-222222222222'
 const localId = '11111111-1111-4111-8111-111111111111'
 
 const testSafeStorage = {
-  isEncryptionAvailable: () => true,
-  encryptString: (value: string) => Buffer.from(value, 'utf8'),
+  isAsyncEncryptionAvailable: async () => true,
+  getSelectedStorageBackend: () => 'test',
+  encryptStringAsync: async (value: string) => Buffer.from(value, 'utf8'),
+  decryptStringAsync: async (value: Buffer) => ({ result: value.toString('utf8'), shouldReEncrypt: false }),
   decryptString: (value: Buffer) => value.toString('utf8')
 } as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage']
 
@@ -65,7 +67,7 @@ function checkpointFor(
 function fixture(): Database.Database {
   const db = new Database(':memory:')
   db.exec(`
-    CREATE TABLE app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+    CREATE TABLE app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     INSERT INTO app_settings VALUES ('sync_device_id', '${localId}');
     INSERT INTO app_settings VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
     INSERT INTO app_settings VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
