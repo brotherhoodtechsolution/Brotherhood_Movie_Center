@@ -428,6 +428,13 @@ export function runGoogleDriveAccountSync(input: {
                localResetState.resetId !== workspaceReset.record.resetId)) {
             throw new Error('The local reset generation conflicts with the verified Drive reset record.')
           }
+          if (workspaceReset.status === 'applied') {
+            if (localResetState.generation !== workspaceReset.generation ||
+                localResetState.resetId !== workspaceReset.resetId) {
+              throw new Error('Every computer has reported reset application, but this computer local generation does not match. Business synchronization is paused.')
+            }
+            clearLocalGoogleDriveWorkspaceResetPending(input.db)
+          }
           if (workspaceReset.status === 'pending' || workspaceReset.status === 'applying') {
             // Keep writes frozen across crashes and while any peer is still
             // applying the same reset. Local application alone is not completion.
