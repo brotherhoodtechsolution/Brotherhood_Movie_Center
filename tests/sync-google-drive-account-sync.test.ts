@@ -6,15 +6,6 @@ import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdo
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
-const testSafeStorage = {
-  isAsyncEncryptionAvailable: () => false,
-  isEncryptionAvailable: () => false,
-  encryptString: () => Buffer.from(''),
-  decryptString: () => '',
-  encryptStringAsync: async () => Buffer.from(''),
-  decryptStringAsync: async () => ''
-} as unknown as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage']
-
 const localId = '11111111-1111-4111-8111-111111111111'
 
 function canonical(value: unknown): unknown {
@@ -111,7 +102,7 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
   let receiveCalls = 0
   const input = {
     db,
-    safeStorage: testSafeStorage,
+    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
     workspaceId,
     dependencies: {
       getAccessToken: async () => {
@@ -1542,7 +1533,6 @@ test('publishes a reset acknowledgement only after final journal publication and
       db,
       safeStorage: testSafeStorage,
       workspaceId,
-      storageDirectory: 'test-device-key',
       dependencies: {
         getAccessToken: async () => 'valid-test-access-token-123456',
         reconcileDeviceRegistry: async () => ({
