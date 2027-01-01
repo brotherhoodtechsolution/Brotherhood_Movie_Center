@@ -1,4 +1,4 @@
-import { createHash, sign, verify, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { signLocalDeviceMessage, verifyDeviceMessage } from './sync-device-key-storage.ts'
@@ -112,6 +112,42 @@ export function verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistry(
     } finally {
       payload.fill(0)
     }
+  } catch {
+    return false
+  }
+}
+
+
+/**
+ * Read-only verification against the active registered initiator credential.
+ * Unlike the legacy verifier above, this does not update last_authenticated_at,
+ * so reset authorization fingerprints remain stable while records are checked.
+ */
+export function verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(
+  db: Database.Database,
+  record: GoogleDriveWorkspaceResetRecord
+): boolean {
+  if (!record || typeof record.initiatorDeviceId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(record.initiatorDeviceId) ||
+      typeof record.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(record.signature)) {
+    return false
+  }
+  try {
+    const row = db.prepare(`
+      SELECT c.public_key_der_base64, c.key_fingerprint_sha256
+      FROM device_credentials c
+      INNER JOIN devices d ON d.id = c.device_id
+      WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+      LIMIT 1
+    `).get(record.initiatorDeviceId) as
+      { public_key_der_base64: string; key_fingerprint_sha256: string } | undefined
+    if (!row || typeof row.public_key_der_base64 !== 'string' ||
+        typeof row.key_fingerprint_sha256 !== 'string') return false
+    const der = Buffer.from(row.public_key_der_base64, 'base64')
+    if (!der.length || der.toString('base64') !== row.public_key_der_base64 ||
+        createHash('sha256').update(der).digest('hex') !== row.key_fingerprint_sha256) return false
+    const publicKey = createPublicKey({ key: der, format: 'der', type: 'spki' })
+    return verifyGoogleDriveWorkspaceResetRecordSignature(record, publicKey)
   } catch {
     return false
   }
