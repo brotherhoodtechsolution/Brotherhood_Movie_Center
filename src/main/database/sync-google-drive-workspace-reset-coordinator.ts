@@ -21,11 +21,16 @@ import {
   getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds
 } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 import { createGoogleDriveWorkspaceResetRegistryDigest } from './sync-google-drive-workspace-reset-signature.ts'
+import type { GoogleDriveWorkspaceResetAppliedAcknowledgement } from './sync-google-drive-workspace-reset-applied-acknowledgement.ts'
+import { listGoogleDriveWorkspaceResetAppliedAcknowledgements, downloadGoogleDriveWorkspaceResetAppliedAcknowledgement } from './sync-google-drive-workspace-reset-applied-acknowledgement-transport.ts'
+import { getVerifiedGoogleDriveWorkspaceResetAppliedDeviceIds } from './sync-google-drive-workspace-reset-applied-acknowledgement-signature.ts'
 
 export type GoogleDriveWorkspaceResetCoordinationResult =
   | { status: 'no-reset'; generation: number }
   | { status: 'pending'; generation: number; resetId: string; missingDeviceIds: string[]; acknowledgements?: GoogleDriveWorkspaceResetAcknowledgement[]; record?: GoogleDriveWorkspaceResetRecord }
   | { status: 'ready'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; acknowledgements?: GoogleDriveWorkspaceResetAcknowledgement[]; record?: GoogleDriveWorkspaceResetRecord }
+  | { status: 'applying'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; appliedDeviceIds: string[]; missingAppliedDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[]; appliedAcknowledgements: GoogleDriveWorkspaceResetAppliedAcknowledgement[]; record: GoogleDriveWorkspaceResetRecord }
+  | { status: 'applied'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; appliedDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[]; appliedAcknowledgements: GoogleDriveWorkspaceResetAppliedAcknowledgement[]; record: GoogleDriveWorkspaceResetRecord }
 
 /**
  * Read-only coordinator. It never clears data or changes Drive records; it
@@ -91,5 +96,29 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
     }
     return { status: 'pending', generation, resetId: latest.resetId, missingDeviceIds, acknowledgements, record: latest }
   }
-  return { status: 'ready', generation, resetId: latest.resetId, acknowledgedDeviceIds, acknowledgements, record: latest }
+  const appliedReferences = await listGoogleDriveWorkspaceResetAppliedAcknowledgements({
+    accessToken: input.accessToken, reset: latest, fetcher
+  })
+  const appliedAcknowledgements: GoogleDriveWorkspaceResetAppliedAcknowledgement[] = []
+  for (const reference of appliedReferences) {
+    appliedAcknowledgements.push(await downloadGoogleDriveWorkspaceResetAppliedAcknowledgement({
+      accessToken: input.accessToken, reset: latest, reference, fetcher
+    }))
+  }
+  const appliedDeviceIds = getVerifiedGoogleDriveWorkspaceResetAppliedDeviceIds(
+    input.db, latest, appliedAcknowledgements
+  )
+  const missingAppliedDeviceIds = getGoogleDriveWorkspaceResetMissingAcknowledgements(latest, appliedDeviceIds)
+  if (missingAppliedDeviceIds.length > 0) {
+    return {
+      status: 'applying', generation, resetId: latest.resetId,
+      acknowledgedDeviceIds, appliedDeviceIds, missingAppliedDeviceIds,
+      acknowledgements, appliedAcknowledgements, record: latest
+    }
+  }
+  return {
+    status: 'applied', generation, resetId: latest.resetId,
+    acknowledgedDeviceIds, appliedDeviceIds,
+    acknowledgements, appliedAcknowledgements, record: latest
+  }
 }
