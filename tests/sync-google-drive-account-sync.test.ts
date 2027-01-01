@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdown, pauseGoogleDriveAccountSync, runGoogleDriveAccountSync, waitForGoogleDriveAccountChanges } from '../src/main/database/sync-google-drive-account-sync.ts'
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
+import { readLocalGoogleDriveWorkspaceResetPending } from '../src/main/database/sync-google-drive-workspace-reset-local-state.ts'
+import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
+import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
+import type { GoogleDriveWorkspaceResetAppliedAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-applied-acknowledgement.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
 const localId = '11111111-1111-4111-8111-111111111111'
@@ -1632,6 +1636,85 @@ test('does not publish a reset acknowledgement while the final peer receive scan
       }
     }), /finish receiving the final peer journal events/)
     assert.equal(createAcknowledgementCalls, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('keeps business writes frozen after local reset until every peer confirms application', async () => {
+  const db = fixture()
+  const remoteId = '99999999-9999-4999-8999-999999999999'
+  const resetRecord: GoogleDriveWorkspaceResetRecord = {
+    protocolVersion: 1,
+    workspaceId,
+    resetId: '33333333-3333-4333-8333-333333333333',
+    generation: 1,
+    previousGeneration: 0,
+    registryDigest: 'a'.repeat(64),
+    initiatorDeviceId: localId,
+    requiredDeviceIds: [localId, remoteId],
+    createdAt: '2027-01-01T12:00:00.000Z',
+    signature: 'b'.repeat(86)
+  }
+  let applyCalls = 0
+  let createAppliedCalls = 0
+  let publishAppliedCalls = 0
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: testSafeStorage,
+      workspaceId,
+      dependencies: {
+        getAccessToken: async () => 'valid-test-access-token-123456',
+        reconcileDeviceRegistry: async () => ({
+          registrations: [], credentialBindings: [],
+          registeredDeviceIds: new Set([localId, remoteId]),
+          activeDeviceIds: new Set([localId, remoteId]),
+          pendingRetirements: [], registryDigest: 'a'.repeat(64)
+        }) as never,
+        inspectWorkspaceReset: async () => ({
+          status: 'applying' as const,
+          generation: 1,
+          resetId: resetRecord.resetId,
+          acknowledgedDeviceIds: [localId, remoteId],
+          appliedDeviceIds: [],
+          missingAppliedDeviceIds: [localId, remoteId],
+          acknowledgements: [] as GoogleDriveWorkspaceResetAcknowledgement[],
+          appliedAcknowledgements: [] as GoogleDriveWorkspaceResetAppliedAcknowledgement[],
+          record: resetRecord
+        }),
+        publishChangesBatch: async () => ({ publishedCount: 0 }) as never,
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0,
+          skippedOwnChanges: 0, pendingCount: 0, feedScanPending: false
+        }) as never,
+        applyWorkspaceReset: async () => {
+          applyCalls += 1
+          return { status: 'applied' as const, generation: 1, resetId: resetRecord.resetId }
+        },
+        createResetAppliedAcknowledgement: async ({ acknowledgement }) => {
+          createAppliedCalls += 1
+          return { ...acknowledgement, signature: 'c'.repeat(86) }
+        },
+        publishResetAppliedAcknowledgement: async ({ acknowledgement }) => {
+          publishAppliedCalls += 1
+          return {
+            fileId: 'drive_reset_applied_123456789',
+            workspaceId: acknowledgement.workspaceId,
+            resetId: acknowledgement.resetId,
+            generation: acknowledgement.generation,
+            deviceId: acknowledgement.deviceId,
+            digest: 'd'.repeat(64)
+          }
+        }
+      }
+    }), /Waiting for every other registered computer to apply it/)
+    assert.equal(applyCalls, 1)
+    assert.equal(createAppliedCalls, 1)
+    assert.equal(publishAppliedCalls, 1)
+    assert.deepEqual(readLocalGoogleDriveWorkspaceResetPending(db), {
+      resetId: resetRecord.resetId, generation: 1
+    })
   } finally {
     db.close()
   }
