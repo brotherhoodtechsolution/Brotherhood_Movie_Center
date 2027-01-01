@@ -141,6 +141,7 @@ export async function downloadGoogleDriveWorkspaceResetAcknowledgement(input: {
   assertToken(input.accessToken)
   const ref = input.reference
   if (!UUID.test(ref.workspaceId) || !UUID.test(ref.resetId) || !UUID.test(ref.deviceId) ||
+      !input.reset.requiredDeviceIds.includes(ref.deviceId) ||
       ref.workspaceId !== input.reset.workspaceId || ref.resetId !== input.reset.resetId ||
       !Number.isSafeInteger(ref.generation) || ref.generation !== input.reset.generation ||
       !Number.isSafeInteger(ref.finalSequence) || ref.finalSequence < 0 ||
