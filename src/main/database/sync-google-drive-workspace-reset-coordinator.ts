@@ -63,7 +63,7 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
     workspaceId: input.workspaceId,
     currentGeneration: latest.previousGeneration,
     activeDeviceIds,
-    allowAdditionalActiveDeviceIds: true
+    allowAdditionalActiveDeviceIds: false
   })
   const frozenRegistryDigest = createGoogleDriveWorkspaceResetRegistryDigest(latest.requiredDeviceIds)
   if (latest.registryDigest !== frozenRegistryDigest) {
