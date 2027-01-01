@@ -47,7 +47,9 @@ function setup(): {
       ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
     `).run(randomUUID(), deviceId, publicKey.toString('base64'), createHash('sha256').update(publicKey).digest('hex'))
   }
-  db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(localId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 0, 'idle')").run(localId)
+  db.prepare("INSERT INTO sync_state(device_id, last_server_sequence, sync_status) VALUES (?, 9, 'idle')").run(remoteId)
+  db.prepare('INSERT INTO sync_cloud_receive_cursors(workspace_id, origin_device_id, last_applied_sequence) VALUES (?, ?, ?)').run(workspaceId, remoteId, 9)
   db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 5)').run(localId)
   const dayId = Number(db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11').lastInsertRowid)
   const transactionId = Number(db.prepare(`
@@ -104,6 +106,21 @@ test('refuses an incomplete acknowledgement set without deleting business record
     assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
       db, reset, acknowledgements: acknowledgements.slice(0, 1), activeDeviceIds: [localId, remoteId]
     }), /Every registered computer must sign its final sequence/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
+    assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('refuses to reset while a signed peer final sequence has not been received', () => {
+  const { db, reset, acknowledgements } = setup()
+  try {
+    db.prepare('UPDATE sync_cloud_receive_cursors SET last_applied_sequence = 8 WHERE workspace_id = ? AND origin_device_id = ?').run(workspaceId, remoteId)
+    db.prepare('UPDATE sync_state SET last_server_sequence = 8 WHERE device_id = ?').run(remoteId)
+    assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
+    }), /has not applied every peer journal event/)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
     assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
   } finally {
