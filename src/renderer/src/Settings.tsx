@@ -83,6 +83,8 @@ function Settings({ theme, locked, onThemeChange, initialSection, onSectionChang
   const [freshStartCodeVerified, setFreshStartCodeVerified] = useState(false)
   const [freshStartVerificationBusy, setFreshStartVerificationBusy] = useState(false)
   const [freshStartVerificationMessage, setFreshStartVerificationMessage] = useState('')
+  const [freshStartResetStarting, setFreshStartResetStarting] = useState(false)
+  const [freshStartResetRequested, setFreshStartResetRequested] = useState(false)
 
   const [restoreLoading, setRestoreLoading] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState('')
@@ -543,6 +545,24 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
       setFreshStartVerificationMessage(error instanceof Error ? error.message : 'Email verification failed.')
     } finally {
       setFreshStartVerificationBusy(false)
+    }
+  }
+
+  const handleBeginFreshStartReset = async (): Promise<void> => {
+    if (!window.confirm('Start a shared workspace reset? All registered computers will pause business changes. Once every computer acknowledges, shared transactions, expenses, payments, orders, and sync journals will be cleared. User accounts, device identities, business profile, and audit history will be preserved.')) return
+    setFreshStartResetStarting(true)
+    setFreshStartVerificationMessage('')
+    try {
+      const result = await window.api.beginFreshStartReset()
+      setFreshStartResetRequested(true)
+      setFreshStartCodeVerified(false)
+      setFreshStartAdminPassword('')
+      setFreshStartVerificationCode('')
+      setFreshStartVerificationMessage(`Reset request published for ${result.requiredDeviceCount} registered computer(s). Business changes are paused here while the other computers acknowledge. No records are cleared until all acknowledgements are verified.`)
+    } catch (error) {
+      setFreshStartVerificationMessage(error instanceof Error ? error.message : 'Could not start the shared workspace reset.')
+    } finally {
+      setFreshStartResetStarting(false)
     }
   }
 
@@ -1131,7 +1151,14 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
                 </button>
               </>
             )}
-            {freshStartVerificationMessage && <p className={freshStartCodeVerified ? 'user-success-message' : 'database-error'} role="status">{freshStartVerificationMessage}</p>}
+            {freshStartCodeVerified && !freshStartResetRequested && (
+              <div className="backup-actions">
+                <button className="profile-save-button" type="button" onClick={() => void handleBeginFreshStartReset()} disabled={freshStartResetStarting}>
+                  {freshStartResetStarting ? 'Publishing reset request…' : 'Start Shared Workspace Reset'}
+                </button>
+              </div>
+            )}
+            {freshStartVerificationMessage && <p className={freshStartCodeVerified || freshStartResetRequested ? 'user-success-message' : 'database-error'} role="status">{freshStartVerificationMessage}</p>}
           </div>
         </section>
       )}

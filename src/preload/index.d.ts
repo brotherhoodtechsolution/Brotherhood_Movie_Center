@@ -180,6 +180,7 @@ saveDocumentSettings: (data: {
   sendFreshStartVerification: (currentPassword: string) =>
     Promise<{ success: boolean; maskedRecipient: string; expiresInSeconds: number }>
   verifyFreshStartCode: (code: string) => Promise<{ success: boolean; authorizationExpiresInSeconds: number }>
+  beginFreshStartReset: () => Promise<{ success: boolean; resetId: string; generation: number; requiredDeviceCount: number }>
 
 }
 

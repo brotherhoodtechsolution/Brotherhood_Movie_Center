@@ -1,4 +1,4 @@
-import { dialog, app, safeStorage } from 'electron'
+import { dialog, app, safeStorage, type IpcMainInvokeEvent } from 'electron'
 import Database from 'better-sqlite3'
 import { readFile, copyFile, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -18,6 +18,13 @@ import { normalizeFreshStartSmtpConfig, verifyFreshStartSmtpConfig, sendFreshSta
 import { verifyPassword } from '../auth-security'
 import { fingerprintFreshStartDatabase, type FreshStartChallengeScope } from '../fresh-start-email-verification'
 import { freshStartEmailVerification } from '../fresh-start-email-verification-state'
+import { randomUUID } from 'node:crypto'
+import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider'
+import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry'
+import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator'
+import { signLocalGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-signature'
+import { publishGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-transport'
+import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -181,6 +188,18 @@ function getNextEntryOrder(
 export function registerDatabaseHandlers(): void {
   const db = getDatabase()
 
+  const registerBusinessWriteHandler = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+  ): void => {
+    registerSecureIpcHandler(channel, (event, ...args) => {
+      if (readLocalGoogleDriveWorkspaceResetPending(db)) {
+        throw new Error('A shared-workspace reset is pending. Business changes are temporarily disabled until every registered computer has acknowledged and the reset is applied.')
+      }
+      return listener(event, ...args)
+    })
+  }
+
   registerSecureIpcHandler('fresh-start-email:get-status', () => {
     requireRole('admin')
     const rows = db.prepare(`
@@ -282,7 +301,7 @@ export function registerDatabaseHandlers(): void {
     `).run(actor.id)
 
     const scope: FreshStartChallengeScope = {
-      operation: 'clear-local-database',
+      operation: 'start-shared-workspace-reset',
       databaseFingerprint: fingerprintFreshStartDatabase(db)
     }
     const sessionId = getCurrentAuthSessionChallengeId()
@@ -306,13 +325,75 @@ export function registerDatabaseHandlers(): void {
     const recipient = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
     if (!recipient) throw new Error('The administrator email address is no longer available.')
     const scope: FreshStartChallengeScope = {
-      operation: 'clear-local-database',
+      operation: 'start-shared-workspace-reset',
       databaseFingerprint: fingerprintFreshStartDatabase(db)
     }
     const sessionId = getCurrentAuthSessionChallengeId()
     const verified = freshStartEmailVerification.verifyAndAuthorize(sessionId, recipient, scope, code)
     if (!verified) throw new Error('The verification code is invalid, expired, or no longer matches this database. Request a new code.')
     return { success: true, authorizationExpiresInSeconds: 180 }
+  })
+
+  registerSecureIpcHandler('fresh-start:begin-shared-reset', async () => {
+    requireRole('admin')
+    const scope: FreshStartChallengeScope = {
+      operation: 'start-shared-workspace-reset',
+      databaseFingerprint: fingerprintFreshStartDatabase(db)
+    }
+    const sessionId = getCurrentAuthSessionChallengeId()
+    if (!freshStartEmailVerification.consumeAuthorization(sessionId, scope)) {
+      throw new Error('Fresh Start authorization is missing, expired, or no longer matches this database. Verify the administrator email again.')
+    }
+    const workspace = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+    ).get() as { setting_value: string } | undefined
+    const local = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+    ).get() as { setting_value: string } | undefined
+    if (!workspace?.setting_value || !local?.setting_value) {
+      throw new Error('This computer is not connected to an automatic Google Drive workspace.')
+    }
+    const localReset = readLocalGoogleDriveWorkspaceResetState(db, workspace.setting_value)
+    const accessToken = await getGoogleDriveAutomaticAccessToken(db, safeStorage)
+    const registry = await reconcileGoogleDriveAccountDeviceRegistry({
+      db, accessToken, workspaceId: workspace.setting_value
+    })
+    const currentReset = await inspectGoogleDriveWorkspaceReset({
+      db, accessToken, workspaceId: workspace.setting_value,
+      activeDeviceIds: [...(registry.activeDeviceIds ?? [])]
+    })
+    if (currentReset.status !== 'no-reset' || localReset.generation !== 0) {
+      throw new Error('A previous shared-workspace reset exists. A new reset cannot start until the prior reset lifecycle is fully finalized.')
+    }
+    const requiredDeviceIds = [...(registry.activeDeviceIds ?? [])].sort()
+    if (requiredDeviceIds.length < 1 || !requiredDeviceIds.includes(local.setting_value)) {
+      throw new Error('The verified active computer registry is incomplete. Shared reset was not started.')
+    }
+    const unsignedRecord = {
+      protocolVersion: 1 as const,
+      workspaceId: workspace.setting_value,
+      resetId: randomUUID(),
+      generation: localReset.generation + 1,
+      previousGeneration: localReset.generation,
+      registryDigest: registry.registryDigest,
+      initiatorDeviceId: local.setting_value,
+      requiredDeviceIds,
+      createdAt: new Date().toISOString()
+    }
+    const record = await signLocalGoogleDriveWorkspaceResetRecord({
+      db, safeStorage, storageDirectory: join(app.getPath('userData'), 'secure-sync'),
+      record: unsignedRecord
+    })
+    await publishGoogleDriveWorkspaceResetRecord({ accessToken, record })
+    markLocalGoogleDriveWorkspaceResetPending(db, {
+      resetId: record.resetId, generation: record.generation
+    })
+    return {
+      success: true,
+      resetId: record.resetId,
+      generation: record.generation,
+      requiredDeviceCount: requiredDeviceIds.length
+    }
   })
 
   registerSecureIpcHandler('orders:list', () => {
@@ -330,7 +411,7 @@ export function registerDatabaseHandlers(): void {
     `).all()
   })
 
-  registerSecureIpcHandler('orders:create', (_event, value: unknown) => {
+  registerBusinessWriteHandler('orders:create', (_event, value: unknown) => {
     const session = requireRole('admin', 'manager')
     const data = getObject(value)
     const customerName = typeof data.customerName === 'string' ? data.customerName.trim() : ''
@@ -357,7 +438,7 @@ export function registerDatabaseHandlers(): void {
     return create()
   })
 
-  registerSecureIpcHandler('orders:accept', (_event, value: unknown) => {
+  registerBusinessWriteHandler('orders:accept', (_event, value: unknown) => {
     const session = requireRole('admin', 'manager', 'cashier')
     const orderId = Number(value)
     if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
@@ -390,7 +471,7 @@ export function registerDatabaseHandlers(): void {
     return accept()
   })
 
-    registerSecureIpcHandler('orders:delete', (_event, value: unknown) => {
+    registerBusinessWriteHandler('orders:delete', (_event, value: unknown) => {
     const session = requireRole('admin', 'manager')
     const orderId = Number(value)
     if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Select a valid order')
@@ -625,7 +706,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
     // Restore database from a backup
-  registerSecureIpcHandler('backup:restore', async (event) => {
+  registerBusinessWriteHandler('backup:restore', async (event) => {
     requireRole('admin')
     const result = await dialog.showOpenDialog({
       title: 'Select Database Backup',
@@ -772,7 +853,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
     // Select business logo
-    registerSecureIpcHandler('business:select-logo', async () => {
+    registerBusinessWriteHandler('business:select-logo', async () => {
     requireRole('admin')
       const result = await dialog.showOpenDialog({
         title: 'Select Business Logo',
@@ -849,7 +930,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Save business profile
-  registerSecureIpcHandler('business:save-profile', (_event, rawData: unknown) => {
+  registerBusinessWriteHandler('business:save-profile', (_event, rawData: unknown) => {
     requireRole('admin')
     const data = getObject(rawData)
 
@@ -1528,7 +1609,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
 
 
   // Save a transaction
-  registerSecureIpcHandler('transactions:save', (_event, rawData: unknown) => {
+  registerBusinessWriteHandler('transactions:save', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
@@ -1591,7 +1672,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Record a payment and keep its history.
-  registerSecureIpcHandler('unpaid-bills:record-payment', (_event, rawData: unknown) => {
+  registerBusinessWriteHandler('unpaid-bills:record-payment', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const id = Number(data.id)
@@ -1611,7 +1692,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Delete an individual income transaction
-  registerSecureIpcHandler('transactions:delete', (_event, rawId: unknown) => {
+  registerBusinessWriteHandler('transactions:delete', (_event, rawId: unknown) => {
     requireRole('admin', 'manager')
     const id = Number(rawId)
 
@@ -1638,7 +1719,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Delete an individual expense
-  registerSecureIpcHandler('expenses:delete', (_event, rawId: unknown) => {
+  registerBusinessWriteHandler('expenses:delete', (_event, rawId: unknown) => {
     requireRole('admin', 'manager')
     const id = Number(rawId)
 
@@ -1686,7 +1767,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Save an expense
-  registerSecureIpcHandler('expenses:save', (_event, rawData: unknown) => {
+  registerBusinessWriteHandler('expenses:save', (_event, rawData: unknown) => {
     requireRole('admin', 'manager', 'cashier')
     const data = getObject(rawData)
     const date = validateDate(data)
@@ -1722,7 +1803,7 @@ registerSecureIpcHandler('settings:save-documents', (_event, value: unknown) => 
   })
 
   // Save complete daily accounting record
-  registerSecureIpcHandler('accounting:save-daily', (_event, rawData: unknown) => {
+  registerBusinessWriteHandler('accounting:save-daily', (_event, rawData: unknown) => {
     requireRole('admin', 'manager')
     const data = getObject(rawData)
     const date = validateDate(data)
