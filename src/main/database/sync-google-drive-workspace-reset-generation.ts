@@ -22,7 +22,7 @@ export interface GoogleDriveWorkspaceResetRecord {
 /** Validates the shape and exact next-generation relationship of a reset record. */
 export function assertValidGoogleDriveWorkspaceResetRecord(
   record: GoogleDriveWorkspaceResetRecord,
-  expected: { workspaceId: string; currentGeneration: number; activeDeviceIds: readonly string[] }
+  expected: { workspaceId: string; currentGeneration: number; activeDeviceIds: readonly string[]; allowAdditionalActiveDeviceIds?: boolean }
 ): void {
   if (!record || record.protocolVersion !== 1 ||
       !UUID.test(record.workspaceId) || record.workspaceId !== expected.workspaceId ||
@@ -47,10 +47,11 @@ export function assertValidGoogleDriveWorkspaceResetRecord(
     required.add(deviceId)
   }
   const active = new Set(expected.activeDeviceIds)
+  const membershipMatches = expected.allowAdditionalActiveDeviceIds
+    ? [...required].every(deviceId => active.has(deviceId))
+    : required.size === active.size && [...active].every(deviceId => required.has(deviceId))
   if (active.size !== expected.activeDeviceIds.length ||
-      [...active].some(deviceId => !UUID.test(deviceId)) ||
-      required.size !== active.size ||
-      [...active].some(deviceId => !required.has(deviceId))) {
+      [...active].some(deviceId => !UUID.test(deviceId)) || !membershipMatches) {
     throw new Error('Shared-workspace reset membership does not match the verified active-device registry.')
   }
   if (!required.has(record.initiatorDeviceId)) {

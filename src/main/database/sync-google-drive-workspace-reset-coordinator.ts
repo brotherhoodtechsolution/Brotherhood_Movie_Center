@@ -40,7 +40,7 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
 }): Promise<GoogleDriveWorkspaceResetCoordinationResult> {
   const fetcher = input.fetcher ?? fetch
   const activeDeviceIds = [...input.activeDeviceIds].sort()
-  const expectedDigest = createGoogleDriveWorkspaceResetRegistryDigest(activeDeviceIds)
+  createGoogleDriveWorkspaceResetRegistryDigest(activeDeviceIds)
   const references = await listGoogleDriveWorkspaceResetRecords({
     accessToken: input.accessToken, workspaceId: input.workspaceId, fetcher
   })
@@ -62,9 +62,11 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
   assertValidGoogleDriveWorkspaceResetRecord(latest, {
     workspaceId: input.workspaceId,
     currentGeneration: latest.previousGeneration,
-    activeDeviceIds
+    activeDeviceIds,
+    allowAdditionalActiveDeviceIds: true
   })
-  if (latest.registryDigest !== expectedDigest) {
+  const frozenRegistryDigest = createGoogleDriveWorkspaceResetRegistryDigest(latest.requiredDeviceIds)
+  if (latest.registryDigest !== frozenRegistryDigest) {
     throw new Error('Shared-workspace reset registry digest does not match the active device registry. Reset is paused.')
   }
 
