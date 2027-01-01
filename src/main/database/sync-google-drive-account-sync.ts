@@ -418,9 +418,16 @@ export function runGoogleDriveAccountSync(input: {
           if (!workspaceReset.record) {
             throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
           }
-          markLocalGoogleDriveWorkspaceResetPending(input.db, {
-            resetId: workspaceReset.record.resetId, generation: workspaceReset.record.generation
-          })
+          if (localResetState.generation > workspaceReset.record.generation ||
+              (localResetState.generation === workspaceReset.record.generation &&
+               localResetState.resetId !== workspaceReset.record.resetId)) {
+            throw new Error('The local reset generation conflicts with the verified Drive reset record.')
+          }
+          if (localResetState.generation < workspaceReset.record.generation) {
+            markLocalGoogleDriveWorkspaceResetPending(input.db, {
+              resetId: workspaceReset.record.resetId, generation: workspaceReset.record.generation
+            })
+          }
         }
       } else if (!input.dependencies?.receiveChanges) {
         throw new Error('The verified active device registry is unavailable; shared-workspace reset safety cannot be established.')
@@ -518,7 +525,7 @@ export function runGoogleDriveAccountSync(input: {
         if (!localDevice?.setting_value) throw new Error('Local synchronization device identity is unavailable for reset acknowledgement.')
         if (workspaceReset.status === 'pending') {
           const alreadyAcknowledged = workspaceReset.acknowledgements?.some(item => item.deviceId === localDevice.setting_value)
-          if (!alreadyAcknowledged) {
+          if (!alreadyAcknowledged && syncCompletedCleanly) {
             if (!input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
             const acknowledgement = await (input.dependencies?.createResetAcknowledgement ?? createLocalGoogleDriveWorkspaceResetAcknowledgement)({
               db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
@@ -528,9 +535,12 @@ export function runGoogleDriveAccountSync(input: {
               accessToken, reset: resetRecord, acknowledgement
             })
           }
-          throw new Error(pendingPublishCount > 0
-            ? 'This computer has frozen new business writes and is publishing its final journal events before it can acknowledge the shared reset.'
-            : 'The shared-workspace reset is waiting for every registered computer to acknowledge its final journal sequence.')
+          if (!syncCompletedCleanly) {
+            throw new Error(pendingPublishCount > 0
+              ? 'This computer has frozen new business writes and is publishing its final journal events before it can acknowledge the shared reset.'
+              : 'This computer must finish receiving the final peer journal events before it can acknowledge the shared reset.')
+          }
+          throw new Error('The shared-workspace reset is waiting for every registered computer to acknowledge its final journal sequence.')
         }
         if (!syncCompletedCleanly) {
           throw new Error('The shared-workspace reset is fully acknowledged, but this computer must finish receiving the final peer journal events before applying it.')
