@@ -114,6 +114,19 @@ test('downloads and checks acknowledgement content digest', async () => {
   }), /listing reference or digest/)
 })
 
+test('rejects a downloaded reference for a device outside frozen membership before Drive access', async () => {
+  let calls = 0
+  await assert.rejects(downloadGoogleDriveWorkspaceResetAcknowledgement({
+    accessToken: token, reset,
+    reference: {
+      fileId, workspaceId: reset.workspaceId, resetId: reset.resetId, generation: 1,
+      finalSequence: 17, deviceId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', digest
+    },
+    fetcher: async () => { calls += 1; return response(acknowledgement) }
+  }), /reference is invalid/)
+  assert.equal(calls, 0)
+})
+
 test('rejects acknowledgements from devices outside frozen membership before Drive access', async () => {
   let calls = 0
   await assert.rejects(publishGoogleDriveWorkspaceResetAcknowledgement({
