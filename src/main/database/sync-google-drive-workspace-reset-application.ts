@@ -24,8 +24,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
   assertValidGoogleDriveWorkspaceResetRecord(input.reset, {
     workspaceId: input.reset.workspaceId,
     currentGeneration: current.generation === input.reset.generation ? input.reset.previousGeneration : current.generation,
-    activeDeviceIds: active,
-    allowAdditionalActiveDeviceIds: true
+    activeDeviceIds: active
   })
   if (!verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(input.db, input.reset)) {
     throw new Error('The shared-workspace reset record signature is invalid. No local records were changed.')
