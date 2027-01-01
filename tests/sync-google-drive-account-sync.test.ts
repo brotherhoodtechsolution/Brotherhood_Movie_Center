@@ -68,10 +68,10 @@ function fixture(): Database.Database {
   const db = new Database(':memory:')
   db.exec(`
     CREATE TABLE app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-    INSERT INTO app_settings VALUES ('sync_device_id', '${localId}');
-    INSERT INTO app_settings VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
-    INSERT INTO app_settings VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
-    INSERT INTO app_settings VALUES ('google_drive_auto_sync_ready', 'true');
+    INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', '${localId}');
+    INSERT INTO app_settings(setting_key, setting_value) VALUES ('google_drive_auto_refresh_token_encrypted', 'encrypted-token');
+    INSERT INTO app_settings(setting_key, setting_value) VALUES ('google_drive_auto_workspace_id', '${workspaceId}');
+    INSERT INTO app_settings(setting_key, setting_value) VALUES ('google_drive_auto_sync_ready', 'true');
     CREATE TABLE devices (id TEXT PRIMARY KEY, device_name TEXT NOT NULL, status TEXT NOT NULL);
     INSERT INTO devices(id, device_name, status) VALUES ('${localId}', 'Test computer', 'active');
     CREATE TABLE sync_cloud_account_device_registrations (
