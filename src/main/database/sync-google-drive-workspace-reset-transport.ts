@@ -56,13 +56,13 @@ function validateRecord(value: unknown, workspaceId?: string): GoogleDriveWorksp
   return row as unknown as GoogleDriveWorkspaceResetRecord
 }
 function assertToken(token: string): void {
-  if (typeof token !== 'string' || token.length < 20 || token.length > 8192 || /[\\r\\n]/.test(token)) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 8192 || /[\r\n]/.test(token)) {
     throw new Error('Google Drive access token is invalid.')
   }
 }
 async function readJson<T>(response: Response): Promise<T> {
   const length = response.headers.get('content-length')
-  if (length && (!/^\\d+$/.test(length) || Number(length) > MAX_BYTES)) {
+  if (length && (!/^\d+$/.test(length) || Number(length) > MAX_BYTES)) {
     throw new Error('Google Drive workspace reset response exceeds the size limit.')
   }
   const reader = response.body?.getReader()
@@ -111,7 +111,7 @@ function parseReference(value: unknown, workspaceId: string): GoogleDriveWorkspa
   if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id) ||
       file.mimeType !== 'application/json' ||
       typeof app.resetId !== 'string' || !UUID.test(app.resetId) ||
-      !/^\\d{1,10}$/.test(String(app.generation)) || !Number.isSafeInteger(generation) || generation < 1 ||
+      !/^\d{1,10}$/.test(String(app.generation)) || !Number.isSafeInteger(generation) || generation < 1 ||
       file.name !== PREFIX + app.resetId + '.json' ||
       app.productId !== PRODUCT || app.workspaceId !== workspaceId ||
       app.recordType !== 'workspace-reset' ||
@@ -194,10 +194,10 @@ export async function publishGoogleDriveWorkspaceResetRecord(input: {
       resetId: record.resetId, generation: String(record.generation), digest: recordDigest
     }
   }
-  const head = Buffer.from('--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n' +
-    JSON.stringify(metadata) + '\\r\\n--' + boundary + '\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n')
+  const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n')
   const body = Buffer.from(canonical(record), 'utf8')
-  const tail = Buffer.from('\\r\\n--' + boundary + '--')
+  const tail = Buffer.from('\r\n--' + boundary + '--')
   if (head.byteLength + body.byteLength + tail.byteLength > MAX_BYTES) {
     head.fill(0); body.fill(0); tail.fill(0)
     throw new Error('Workspace reset record exceeds the size limit.')
