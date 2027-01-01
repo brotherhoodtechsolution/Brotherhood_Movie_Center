@@ -5,7 +5,7 @@ import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-dri
 import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 import { createGoogleDriveWorkspaceResetRegistryDigest, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature.ts'
 import {
-  advanceLocalGoogleDriveWorkspaceResetState, clearLocalGoogleDriveWorkspaceResetPending,
+  advanceLocalGoogleDriveWorkspaceResetState,
   getActiveLocalGoogleDriveBusinessWriteCount, readLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState
 } from './sync-google-drive-workspace-reset-local-state.ts'
 
@@ -45,7 +45,6 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
     throw new Error('Every registered computer must sign its final sequence before the workspace can reset.')
   }
   if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
-    clearLocalGoogleDriveWorkspaceResetPending(input.db)
     return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
   }
   if (current.generation !== input.reset.previousGeneration) {
@@ -145,7 +144,9 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
         generation: input.reset.generation,
         resetId: input.reset.resetId
       })
-      clearLocalGoogleDriveWorkspaceResetPending(input.db)
+      // Keep the pending marker until the coordinator verifies signed applied
+      // acknowledgements from every frozen computer. This survives a crash
+      // between local deletion and publication of this computer's confirmation.
     } finally {
       input.db.prepare('UPDATE sync_workspace_reset_context SET active = 0 WHERE id = 1').run()
       input.db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
