@@ -149,7 +149,7 @@ test('rolls back the entire reset if any business-table deletion fails', () => {
       CREATE TRIGGER fail_reset_transaction_delete
       BEFORE DELETE ON daily_transactions
       BEGIN
-        SELECT RAISE(ABORT, 'simulated storage failure')
+        SELECT RAISE(ABORT, 'simulated storage failure');
       END;
     `)
     assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
