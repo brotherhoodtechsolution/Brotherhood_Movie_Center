@@ -70,7 +70,7 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
   const acknowledgementReferences = await listGoogleDriveWorkspaceResetAcknowledgements({
     accessToken: input.accessToken, reset: latest, fetcher
   })
-  const acknowledgements = []
+  const acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[] = []
   for (const reference of acknowledgementReferences) {
     acknowledgements.push(await downloadGoogleDriveWorkspaceResetAcknowledgement({
       accessToken: input.accessToken, reset: latest, reference, fetcher
