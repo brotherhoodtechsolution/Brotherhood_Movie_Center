@@ -4,6 +4,8 @@ import type { GoogleDriveWorkspaceResetRecord } from './sync-google-drive-worksp
 import { signLocalGoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 import { readLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state.ts'
+import { assertValidGoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
+import { verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 
 /** Signs this device's final journal sequence after business writes have been frozen. */
 export async function createLocalGoogleDriveWorkspaceResetAcknowledgement(input: {
@@ -31,7 +33,25 @@ export async function createLocalGoogleDriveWorkspaceResetAcknowledgement(input:
       !Number.isSafeInteger(counter.next_sequence) || counter.next_sequence < 0) {
     throw new Error('This computer has incomplete device sequence state and cannot acknowledge the reset.')
   }
-  return signLocalGoogleDriveWorkspaceResetAcknowledgement({
+  const settingKey = 'google_drive_workspace_reset_ack:' + input.reset.resetId
+  const readStored = (): GoogleDriveWorkspaceResetAcknowledgement | null => {
+    const row = input.db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?')
+      .get(settingKey) as { setting_value: string } | undefined
+    if (!row) return null
+    let stored: GoogleDriveWorkspaceResetAcknowledgement
+    try { stored = JSON.parse(row.setting_value) as GoogleDriveWorkspaceResetAcknowledgement } catch {
+      throw new Error('The locally saved reset acknowledgement is malformed. Reset is paused.')
+    }
+    assertValidGoogleDriveWorkspaceResetAcknowledgement(stored, input.reset)
+    if (stored.deviceId !== local.setting_value || stored.finalSequence !== counter.next_sequence ||
+        !verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(input.db, stored)) {
+      throw new Error('The locally saved reset acknowledgement no longer matches this device state.')
+    }
+    return stored
+  }
+  const existing = readStored()
+  if (existing) return existing
+  const signed = await signLocalGoogleDriveWorkspaceResetAcknowledgement({
     db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
     ...(input.platform ? { platform: input.platform } : {}),
     acknowledgement: {
@@ -40,4 +60,11 @@ export async function createLocalGoogleDriveWorkspaceResetAcknowledgement(input:
       deviceId: local.setting_value, createdAt: new Date().toISOString()
     }
   })
+  input.db.prepare(`
+    INSERT OR IGNORE INTO app_settings(setting_key, setting_value, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+  `).run(settingKey, JSON.stringify(signed))
+  const persisted = readStored()
+  if (!persisted) throw new Error('The signed reset acknowledgement could not be persisted for safe retry.')
+  return persisted
 }

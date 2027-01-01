@@ -22,7 +22,8 @@ import { randomUUID } from 'node:crypto'
 import { getGoogleDriveAutomaticAccessToken } from './sync-google-drive-token-provider'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry'
 import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator'
-import { signLocalGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-signature'
+import { signLocalGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature'
+import { assertValidGoogleDriveWorkspaceResetRecord, type GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation'
 import { publishGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-transport'
 import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state'
 
@@ -354,6 +355,9 @@ export function registerDatabaseHandlers(): void {
       throw new Error('This computer is not connected to an automatic Google Drive workspace.')
     }
     const localReset = readLocalGoogleDriveWorkspaceResetState(db, workspace.setting_value)
+    if (localReset.generation !== 0) {
+      throw new Error('A previous shared-workspace reset has already been applied. A second reset is not enabled until every computer has confirmed application.')
+    }
     const accessToken = await getGoogleDriveAutomaticAccessToken(db, safeStorage)
     const registry = await reconcileGoogleDriveAccountDeviceRegistry({
       db, accessToken, workspaceId: workspace.setting_value
@@ -362,28 +366,54 @@ export function registerDatabaseHandlers(): void {
       db, accessToken, workspaceId: workspace.setting_value,
       activeDeviceIds: [...(registry.activeDeviceIds ?? [])]
     })
-    if (currentReset.status !== 'no-reset' || localReset.generation !== 0) {
-      throw new Error('A previous shared-workspace reset exists. A new reset cannot start until the prior reset lifecycle is fully finalized.')
-    }
     const requiredDeviceIds = [...(registry.activeDeviceIds ?? [])].sort()
     if (requiredDeviceIds.length < 1 || !requiredDeviceIds.includes(local.setting_value)) {
       throw new Error('The verified active computer registry is incomplete. Shared reset was not started.')
     }
-    const unsignedRecord = {
-      protocolVersion: 1 as const,
-      workspaceId: workspace.setting_value,
-      resetId: randomUUID(),
-      generation: localReset.generation + 1,
-      previousGeneration: localReset.generation,
-      registryDigest: registry.registryDigest,
-      initiatorDeviceId: local.setting_value,
-      requiredDeviceIds,
-      createdAt: new Date().toISOString()
+    const savedRecord = db.prepare(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_workspace_reset_initiated_record'"
+    ).get() as { setting_value: string } | undefined
+    let record: GoogleDriveWorkspaceResetRecord
+    if (savedRecord) {
+      try { record = JSON.parse(savedRecord.setting_value) as GoogleDriveWorkspaceResetRecord } catch {
+        throw new Error('The saved shared-workspace reset request is malformed. Reset is paused.')
+      }
+      if (currentReset.status !== 'no-reset' &&
+          (currentReset.status !== 'pending' || currentReset.record?.resetId !== record.resetId)) {
+        throw new Error('The saved reset request conflicts with the immutable Drive reset history.')
+      }
+      assertValidGoogleDriveWorkspaceResetRecord(record, {
+        workspaceId: workspace.setting_value,
+        currentGeneration: localReset.generation,
+        activeDeviceIds: requiredDeviceIds
+      })
+      if (!verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(db, record)) {
+        throw new Error('The saved reset request signature is invalid.')
+      }
+    } else {
+      if (currentReset.status !== 'no-reset') {
+        throw new Error('A shared-workspace reset already exists and this computer is not its verified initiator.')
+      }
+      const unsignedRecord = {
+        protocolVersion: 1 as const,
+        workspaceId: workspace.setting_value,
+        resetId: randomUUID(),
+        generation: localReset.generation + 1,
+        previousGeneration: localReset.generation,
+        registryDigest: registry.registryDigest,
+        initiatorDeviceId: local.setting_value,
+        requiredDeviceIds,
+        createdAt: new Date().toISOString()
+      }
+      record = await signLocalGoogleDriveWorkspaceResetRecord({
+        db, safeStorage, storageDirectory: join(app.getPath('userData'), 'secure-sync'),
+        record: unsignedRecord
+      })
+      db.prepare(`
+        INSERT INTO app_settings(setting_key, setting_value, updated_at)
+        VALUES ('google_drive_workspace_reset_initiated_record', ?, CURRENT_TIMESTAMP)
+      `).run(JSON.stringify(record))
     }
-    const record = await signLocalGoogleDriveWorkspaceResetRecord({
-      db, safeStorage, storageDirectory: join(app.getPath('userData'), 'secure-sync'),
-      record: unsignedRecord
-    })
     await publishGoogleDriveWorkspaceResetRecord({ accessToken, record })
     markLocalGoogleDriveWorkspaceResetPending(db, {
       resetId: record.resetId, generation: record.generation
