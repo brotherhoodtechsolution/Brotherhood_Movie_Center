@@ -68,6 +68,18 @@ test('rejects duplicate, unknown and malformed acknowledgements', () => {
   assert.throws(() => getGoogleDriveWorkspaceResetMissingAcknowledgements(reset, ['bad']), /unverified/)
 })
 
+test('allows post-reset computers to join only as additions to the frozen member set', () => {
+  const reset = record()
+  assert.throws(() => assertValidGoogleDriveWorkspaceResetRecord(reset, {
+    workspaceId, currentGeneration: 0, activeDeviceIds: [deviceA, deviceB, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc']
+  }), /membership/)
+  assert.doesNotThrow(() => assertValidGoogleDriveWorkspaceResetRecord(reset, {
+    workspaceId, currentGeneration: 0,
+    activeDeviceIds: [deviceA, deviceB, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'],
+    allowAdditionalActiveDeviceIds: true
+  }))
+})
+
 test('accepts only a contiguous immutable reset-generation history', () => {
   const first = record()
   const second = record({

@@ -62,7 +62,8 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
   assertValidGoogleDriveWorkspaceResetRecord(latest, {
     workspaceId: input.workspaceId,
     currentGeneration: latest.previousGeneration,
-    activeDeviceIds
+    activeDeviceIds,
+    allowAdditionalActiveDeviceIds: true
   })
   const frozenRegistryDigest = createGoogleDriveWorkspaceResetRegistryDigest(latest.requiredDeviceIds)
   if (latest.registryDigest !== frozenRegistryDigest) {
@@ -83,6 +84,11 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
   )
   const missingDeviceIds = getGoogleDriveWorkspaceResetMissingAcknowledgements(latest, acknowledgedDeviceIds)
   if (missingDeviceIds.length > 0) {
+    const frozenMembershipMatches = activeDeviceIds.length === latest.requiredDeviceIds.length &&
+      latest.requiredDeviceIds.every(deviceId => activeDeviceIds.includes(deviceId))
+    if (!frozenMembershipMatches) {
+      throw new Error('The active computer registry changed before every frozen member acknowledged the reset. Reset is paused.')
+    }
     return { status: 'pending', generation, resetId: latest.resetId, missingDeviceIds, acknowledgements, record: latest }
   }
   return { status: 'ready', generation, resetId: latest.resetId, acknowledgedDeviceIds, acknowledgements, record: latest }
