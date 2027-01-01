@@ -12,7 +12,7 @@ export function fingerprintFreshStartDatabase(database: { serialize: () => Uint8
 }
 
 export interface FreshStartChallengeScope {
-  operation: 'clear-local-database'
+  operation: 'clear-local-database' | 'start-shared-workspace-reset'
   databaseFingerprint: string
 }
 

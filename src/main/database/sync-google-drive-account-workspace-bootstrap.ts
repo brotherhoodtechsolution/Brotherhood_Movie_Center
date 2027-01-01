@@ -268,17 +268,31 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
       db: input.db, accessToken, workspaceId: input.workspaceId,
       activeDeviceIds: [...(registry.activeDeviceIds ?? [])], fetcher
     })
-    if (resetState.status !== 'no-reset' || localResetState.generation !== 0) {
-      throw new Error('A shared-workspace reset exists or its local generation is inconsistent. Restore is paused until the reset is safely applied and a new-generation checkpoint is available.')
+    if (resetState.status === 'pending') {
+      throw new Error('A shared-workspace reset is still waiting for computer acknowledgements. Restore is paused.')
     }
+    if (resetState.status === 'no-reset' && localResetState.generation !== 0) {
+      throw new Error('The local computer has reset history missing from the verified Drive reset registry. Restore is paused.')
+    }
+    if (resetState.status === 'ready' && localResetState.generation !== 0 &&
+        (localResetState.generation !== resetState.generation || localResetState.resetId !== resetState.resetId)) {
+      throw new Error('The local computer reset generation conflicts with the verified Drive reset registry. Restore is paused.')
+    }
+    const workspaceResetGeneration = resetState.status === 'no-reset' ? 0 : resetState.generation
+    const workspaceResetId = resetState.status === 'no-reset' ? null : resetState.resetId
     // Older candidates may describe a prior registry generation. They remain
     // immutable history but cannot be selected against today's complete registry.
     const compatibleReferences = checkpointReferences.filter(reference => {
       if (reference.registryDigest !== registry.registryDigest) return false
-      if ((reference.resetGeneration ?? 0) > 0) {
-        throw new Error('A checkpoint belongs to a reset generation missing from the verified reset registry. Restore is paused.')
+      if ((reference.resetGeneration ?? 0) > workspaceResetGeneration) {
+        throw new Error('A checkpoint belongs to a future reset generation. Restore is paused.')
       }
-      return (reference.resetGeneration ?? 0) === 0 && (reference.resetId ?? null) === null
+      if ((reference.resetGeneration ?? 0) === workspaceResetGeneration &&
+          (reference.resetId ?? null) !== workspaceResetId) {
+        throw new Error('A checkpoint reset identity does not match the verified reset record. Restore is paused.')
+      }
+      return (reference.resetGeneration ?? 0) === workspaceResetGeneration &&
+        (reference.resetId ?? null) === workspaceResetId
     })
     const totalCandidateBytes = compatibleReferences.reduce((total, reference) => total + reference.size, 0)
     if (compatibleReferences.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
@@ -305,8 +319,8 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           registrationGeneration: registration.registrationGeneration
         })),
         candidates,
-        workspaceResetGeneration: 0,
-        workspaceResetId: null
+        workspaceResetGeneration,
+        workspaceResetId
       })
       if (selection.status === 'conflict') {
         throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
@@ -362,8 +376,8 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           checkpoint,
           workspaceId: input.workspaceId,
           registryDigest: registry.registryDigest,
-          workspaceResetGeneration: 0,
-          workspaceResetId: null,
+          workspaceResetGeneration,
+          workspaceResetId,
           registryOrigins: registry.registrations.map(registration => ({
             deviceId: registration.deviceId,
             registrationGeneration: registration.registrationGeneration
@@ -388,6 +402,9 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         }
       }
     }
+  }
+  if (resetState.status === 'ready' && workspaceResetGeneration > 0) {
+    throw new Error('The verified reset has no checkpoint for its current generation yet. Restore is paused rather than falling back to pre-reset business data.')
   }
   const existing = await discoverGoogleDriveCloudSnapshot({
     accessToken, workspaceId: input.workspaceId, fetcher
