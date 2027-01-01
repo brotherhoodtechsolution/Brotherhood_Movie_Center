@@ -9,6 +9,7 @@ import {
   listGoogleDriveWorkspaceResetRecords,
   downloadGoogleDriveWorkspaceResetRecord
 } from './sync-google-drive-workspace-reset-transport.ts'
+import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 import {
   listGoogleDriveWorkspaceResetAcknowledgements,
   downloadGoogleDriveWorkspaceResetAcknowledgement
