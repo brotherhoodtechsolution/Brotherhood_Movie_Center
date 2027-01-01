@@ -1601,7 +1601,6 @@ test('does not publish a reset acknowledgement while the final peer receive scan
       db,
       safeStorage: testSafeStorage,
       workspaceId,
-      storageDirectory: 'test-device-key',
       dependencies: {
         getAccessToken: async () => 'valid-test-access-token-123456',
         reconcileDeviceRegistry: async () => ({
