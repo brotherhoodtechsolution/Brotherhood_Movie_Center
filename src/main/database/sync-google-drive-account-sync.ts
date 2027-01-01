@@ -526,7 +526,7 @@ export function runGoogleDriveAccountSync(input: {
         if (workspaceReset.status === 'pending') {
           const alreadyAcknowledged = workspaceReset.acknowledgements?.some(item => item.deviceId === localDevice.setting_value)
           if (!alreadyAcknowledged && syncCompletedCleanly) {
-            if (!input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
+            if (!input.dependencies?.createResetAcknowledgement && !input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
             const acknowledgement = await (input.dependencies?.createResetAcknowledgement ?? createLocalGoogleDriveWorkspaceResetAcknowledgement)({
               db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
               reset: resetRecord, ...(input.platform ? { platform: input.platform } : {})
