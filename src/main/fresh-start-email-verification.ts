@@ -7,8 +7,26 @@ const SEND_WINDOW_MS = 15 * 60 * 1000
 const MAX_VERIFY_ATTEMPTS = 5
 const RESET_AUTHORIZATION_TTL_MS = 3 * 60 * 1000
 
-export function fingerprintFreshStartDatabase(database: { serialize: () => Uint8Array }): string {
-  return createHash('sha256').update(database.serialize()).digest('hex')
+export function fingerprintFreshStartDatabase(database: {
+  serialize: () => Uint8Array
+  prepare?: (sql: string) => { all: (...parameters: unknown[]) => unknown[] }
+}): string {
+  if (!database.prepare) return createHash('sha256').update(database.serialize()).digest('hex')
+  // Ignore volatile sync cursors and timestamps; authorization remains bound to actual business/account state.
+  const tables = ['users', 'business_profile', 'business_days', 'daily_transactions', 'daily_expenses', 'bill_payments', 'orders']
+  const businessState: Record<string, unknown[]> = {}
+  for (const table of tables) {
+    try { businessState[table] = database.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all() }
+    catch { businessState[table] = [] }
+  }
+  let resetSettings: unknown[] = []
+  try {
+    resetSettings = database.prepare('SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN (?, ?, ?, ?, ?) ORDER BY setting_key').all(
+      'sync_device_id', 'google_drive_auto_workspace_id', 'fresh_start_smtp_sender_email',
+      'fresh_start_smtp_app_password_encrypted', 'google_drive_workspace_reset_initiated_record'
+    )
+  } catch { resetSettings = [] }
+  return createHash('sha256').update(JSON.stringify({ businessState, resetSettings })).digest('hex')
 }
 
 export interface FreshStartChallengeScope {
@@ -68,7 +86,7 @@ export class FreshStartEmailVerification {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
       throw new Error('A valid administrator email address is required.')
     }
-    if (scope?.operation !== 'clear-local-database' ||
+    if (!scope || !['clear-local-database', 'start-shared-workspace-reset'].includes(scope.operation) ||
         typeof scope.databaseFingerprint !== 'string' ||
         !/^[a-f0-9]{64}$/i.test(scope.databaseFingerprint)) {
       throw new Error('The database reset verification scope is invalid.')
