@@ -662,7 +662,7 @@ export function runGoogleDriveAccountSync(input: {
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
         })
-        const matchingCandidates=candidates.filter(candidate=>{if(candidate.registryDigest!==registry.registryDigest)return false;if(candidate.resetGeneration>workspaceResetGeneration)throw new Error('Google Drive contains a checkpoint from a future reset generation. Automatic restore is paused.');return candidate.resetGeneration===workspaceResetGeneration&&candidate.resetId===workspaceResetId})
+        const matchingCandidates=candidates.filter(candidate=>{if(candidate.registryDigest!==registry.registryDigest)return false;if(candidate.resetGeneration>workspaceResetGeneration)throw new Error('Google Drive contains a checkpoint from a future reset generation. Automatic restore is paused.');return (candidate.resetGeneration??0)===workspaceResetGeneration&&(candidate.resetId??null)===workspaceResetId})
         const totalCandidateBytes = matchingCandidates.reduce((total, candidate) => total + candidate.size, 0)
         if (matchingCandidates.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
             !Number.isSafeInteger(totalCandidateBytes) || totalCandidateBytes > MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES) {
