@@ -26,17 +26,11 @@ function setup(): {
   runMigrations(db)
   const devices = [localId, remoteId]
   const privateKeys = new Map<string, ReturnType<typeof generateKeyPairSync>['privateKey']>()
+  const publicKeys = new Map<string, Buffer>()
   for (const deviceId of devices) {
     const pair = generateKeyPairSync('ed25519')
     privateKeys.set(deviceId, pair.privateKey)
-    const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }) as Buffer
-    db.prepare('INSERT OR IGNORE INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(deviceId, deviceId, 'active')
-    db.prepare(`
-      INSERT INTO device_credentials(
-        credential_id, device_id, algorithm, public_key_der_base64,
-        key_fingerprint_sha256, status, activated_at
-      ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
-    `).run(randomUUID(), deviceId, publicKey.toString('base64'), createHash('sha256').update(publicKey).digest('hex'))
+    publicKeys.set(deviceId, pair.publicKey.export({ type: 'spki', format: 'der' }) as Buffer)
   }
   db.prepare('DELETE FROM devices').run()
   db.prepare('DELETE FROM sync_state').run()
@@ -44,6 +38,15 @@ function setup(): {
   db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(localId)
   db.prepare('INSERT INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(localId, localId, 'active')
   db.prepare('INSERT INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(remoteId, remoteId, 'active')
+  for (const deviceId of devices) {
+    const publicKey = publicKeys.get(deviceId)!
+    db.prepare(`
+      INSERT INTO device_credentials(
+        credential_id, device_id, algorithm, public_key_der_base64,
+        key_fingerprint_sha256, status, activated_at
+      ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
+    `).run(randomUUID(), deviceId, publicKey.toString('base64'), createHash('sha256').update(publicKey).digest('hex'))
+  }
   db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(localId)
   db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 5)').run(localId)
   db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11')
