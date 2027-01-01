@@ -396,47 +396,26 @@ export function runGoogleDriveAccountSync(input: {
       const localResetState=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
       let workspaceResetGeneration=localResetState.generation
       let workspaceResetId=localResetState.resetId
-      // A reset record is a hard sync fence. Until the coordinated reset has
-      // been durably applied and acknowledged by every registered computer,
-      // never publish or receive business records that could resurrect data.
+      let workspaceReset: Awaited<ReturnType<typeof inspectGoogleDriveWorkspaceReset>> | undefined
+      // A reset freezes new business writes immediately, but devices must still
+      // exchange their already-queued final journal events before acknowledging
+      // or applying it. The old records remain authoritative until all peers
+      // have applied the signed final sequences.
       if (registry?.activeDeviceIds && (!input.dependencies?.receiveChanges || input.dependencies.inspectWorkspaceReset)) {
-        const reset = await (input.dependencies?.inspectWorkspaceReset ?? inspectGoogleDriveWorkspaceReset)({
-          db: input.db,
-          accessToken,
-          workspaceId: input.workspaceId,
+        workspaceReset = await (input.dependencies?.inspectWorkspaceReset ?? inspectGoogleDriveWorkspaceReset)({
+          db: input.db, accessToken, workspaceId: input.workspaceId,
           activeDeviceIds: [...registry.activeDeviceIds]
         })
-        if(reset.status==='no-reset'&&localResetState.generation!==0)throw new Error('The local computer has a reset generation missing from verified Drive history. Business synchronization is paused.')
-        if (reset.status === 'pending' || reset.status === 'ready') {
-          if (!reset.record && input.dependencies?.inspectWorkspaceReset) {
-            throw new Error(reset.status === 'pending'
-              ? 'A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.'
-              : 'A shared-workspace reset is fully acknowledged but has not yet been applied safely on this computer.')
+        if (workspaceReset.status === 'no-reset' && localResetState.generation !== 0) {
+          throw new Error('The local computer has a reset generation missing from verified Drive history. Business synchronization is paused.')
+        }
+        if (workspaceReset.status === 'pending' || workspaceReset.status === 'ready') {
+          if (!workspaceReset.record) {
+            throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
           }
-          if (!reset.record) throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
-          if (reset.status === 'pending') {
-            markLocalGoogleDriveWorkspaceResetPending(input.db, { resetId: reset.record.resetId, generation: reset.record.generation })
-            const localDevice = input.db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string } | undefined
-            if (!localDevice?.setting_value) throw new Error('Local synchronization device identity is unavailable for reset acknowledgement.')
-            const alreadyAcknowledged = reset.acknowledgements?.some(item => item.deviceId === localDevice.setting_value)
-            if (!alreadyAcknowledged) {
-              if (!input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
-              const acknowledgement = await (input.dependencies?.createResetAcknowledgement ?? createLocalGoogleDriveWorkspaceResetAcknowledgement)({
-                db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
-                reset: reset.record, ...(input.platform ? { platform: input.platform } : {})
-              })
-              await (input.dependencies?.publishResetAcknowledgement ?? publishGoogleDriveWorkspaceResetAcknowledgement)({
-                accessToken, reset: reset.record, acknowledgement
-              })
-            }
-            throw new Error('A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.')
-          }
-          const applied = await (input.dependencies?.applyWorkspaceReset ?? applyGoogleDriveWorkspaceResetLocally)({
-            db: input.db, reset: reset.record, acknowledgements: reset.acknowledgements ?? [],
-            activeDeviceIds: [...registry.activeDeviceIds]
+          markLocalGoogleDriveWorkspaceResetPending(input.db, {
+            resetId: workspaceReset.record.resetId, generation: workspaceReset.record.generation
           })
-          workspaceResetGeneration = applied.generation
-          workspaceResetId = applied.resetId
         }
       } else if (!input.dependencies?.receiveChanges) {
         throw new Error('The verified active device registry is unavailable; shared-workspace reset safety cannot be established.')
@@ -525,6 +504,39 @@ export function runGoogleDriveAccountSync(input: {
       const feedScanPending = received.feedScanPending === true
       const syncCompletedCleanly = received.conflicts === 0 && received.waitingForSequence === 0 &&
         !feedScanPending && pendingReceiveCount === 0 && pendingPublishCount === 0
+      if (workspaceReset?.status === 'pending' || workspaceReset?.status === 'ready') {
+        const resetRecord = workspaceReset.record
+        if (!resetRecord) throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
+        const localDevice = input.db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'"
+        ).get() as { setting_value: string } | undefined
+        if (!localDevice?.setting_value) throw new Error('Local synchronization device identity is unavailable for reset acknowledgement.')
+        if (workspaceReset.status === 'pending') {
+          const alreadyAcknowledged = workspaceReset.acknowledgements?.some(item => item.deviceId === localDevice.setting_value)
+          if (!alreadyAcknowledged) {
+            if (!input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
+            const acknowledgement = await (input.dependencies?.createResetAcknowledgement ?? createLocalGoogleDriveWorkspaceResetAcknowledgement)({
+              db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
+              reset: resetRecord, ...(input.platform ? { platform: input.platform } : {})
+            })
+            await (input.dependencies?.publishResetAcknowledgement ?? publishGoogleDriveWorkspaceResetAcknowledgement)({
+              accessToken, reset: resetRecord, acknowledgement
+            })
+          }
+          throw new Error(pendingPublishCount > 0
+            ? 'This computer has frozen new business writes and is publishing its final journal events before it can acknowledge the shared reset.'
+            : 'The shared-workspace reset is waiting for every registered computer to acknowledge its final journal sequence.')
+        }
+        if (!syncCompletedCleanly) {
+          throw new Error('The shared-workspace reset is fully acknowledged, but this computer must finish receiving the final peer journal events before applying it.')
+        }
+        const applied = await (input.dependencies?.applyWorkspaceReset ?? applyGoogleDriveWorkspaceResetLocally)({
+          db: input.db, reset: resetRecord, acknowledgements: workspaceReset.acknowledgements ?? [],
+          activeDeviceIds: [...(registry?.activeDeviceIds ?? [])]
+        })
+        workspaceResetGeneration = applied.generation
+        workspaceResetId = applied.resetId
+      }
       const credentialBindings = registry?.credentialBindings
       let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
       if (syncCompletedCleanly && registry && credentialBindings && input.storageDirectory) {
