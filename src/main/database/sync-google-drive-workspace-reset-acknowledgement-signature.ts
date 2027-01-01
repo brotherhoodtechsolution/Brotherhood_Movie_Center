@@ -1,4 +1,4 @@
-import { sign, verify, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
@@ -77,5 +77,40 @@ export async function signLocalGoogleDriveWorkspaceResetAcknowledgement(input: {
     return { ...input.acknowledgement, signature }
   } finally {
     payload.fill(0)
+  }
+}
+
+
+/**
+ * Verifies against the exact active credential registered for the acknowledgement's
+ * device. This is deliberately read-only: accepting a reset acknowledgement must
+ * not mutate the database fingerprint used by the email authorization challenge.
+ */
+export function verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(
+  db: Database.Database,
+  acknowledgement: GoogleDriveWorkspaceResetAcknowledgement
+): boolean {
+  if (typeof acknowledgement.deviceId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(acknowledgement.deviceId)) {
+    return false
+  }
+  let row: { public_key_der_base64: string; key_fingerprint_sha256: string } | undefined
+  try {
+    row = db.prepare(`
+      SELECT c.public_key_der_base64, c.key_fingerprint_sha256
+      FROM device_credentials c
+      INNER JOIN devices d ON d.id = c.device_id
+      WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
+      LIMIT 1
+    `).get(acknowledgement.deviceId) as typeof row
+    if (!row || typeof row.public_key_der_base64 !== 'string' ||
+        typeof row.key_fingerprint_sha256 !== 'string') return false
+    const der = Buffer.from(row.public_key_der_base64, 'base64')
+    if (!der.length || der.toString('base64') !== row.public_key_der_base64 ||
+        createHash('sha256').update(der).digest('hex') !== row.key_fingerprint_sha256) return false
+    const publicKey = createPublicKey({ key: der, format: 'der', type: 'spki' })
+    return verifyGoogleDriveWorkspaceResetAcknowledgementSignature(acknowledgement, publicKey)
+  } catch {
+    return false
   }
 }
