@@ -389,7 +389,7 @@ export function runGoogleDriveAccountSync(input: {
       // A reset record is a hard sync fence. Until the coordinated reset has
       // been durably applied and acknowledged by every registered computer,
       // never publish or receive business records that could resurrect data.
-      if (registry?.activeDeviceIds) {
+      if (registry?.activeDeviceIds && (!input.dependencies?.receiveChanges || input.dependencies.inspectWorkspaceReset)) {
         const reset = await (input.dependencies?.inspectWorkspaceReset ?? inspectGoogleDriveWorkspaceReset)({
           db: input.db,
           accessToken,
