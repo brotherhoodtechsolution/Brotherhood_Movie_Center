@@ -15,7 +15,10 @@ import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-dr
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator.ts'
-import {readLocalGoogleDriveWorkspaceResetState} from './sync-google-drive-workspace-reset-local-state.ts'
+import {readLocalGoogleDriveWorkspaceResetState, markLocalGoogleDriveWorkspaceResetPending} from './sync-google-drive-workspace-reset-local-state.ts'
+import {createLocalGoogleDriveWorkspaceResetAcknowledgement} from './sync-google-drive-workspace-reset-acknowledgement-service.ts'
+import {publishGoogleDriveWorkspaceResetAcknowledgement} from './sync-google-drive-workspace-reset-acknowledgement-transport.ts'
+import {applyGoogleDriveWorkspaceResetLocally} from './sync-google-drive-workspace-reset-application.ts'
 import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-service.ts'
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
@@ -58,6 +61,9 @@ type SyncDependencies = {
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
   inspectWorkspaceReset?: typeof inspectGoogleDriveWorkspaceReset
+  createResetAcknowledgement?: typeof createLocalGoogleDriveWorkspaceResetAcknowledgement
+  publishResetAcknowledgement?: typeof publishGoogleDriveWorkspaceResetAcknowledgement
+  applyWorkspaceReset?: typeof applyGoogleDriveWorkspaceResetLocally
   buildRetirementAcknowledgement?: typeof createLocalGoogleDriveAccountDeviceRetirementAcknowledgement
   publishRetirementAcknowledgement?: typeof publishGoogleDriveAccountDeviceRetirementAcknowledgement
   createRetirementEvent?: typeof createGoogleDriveAccountDeviceRetirementEventV2
@@ -388,7 +394,8 @@ export function runGoogleDriveAccountSync(input: {
             })
       const registeredDeviceIds=registry?.registeredDeviceIds
       const localResetState=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
-      const workspaceResetGeneration=localResetState.generation,workspaceResetId=localResetState.resetId
+      let workspaceResetGeneration=localResetState.generation
+      let workspaceResetId=localResetState.resetId
       // A reset record is a hard sync fence. Until the coordinated reset has
       // been durably applied and acknowledged by every registered computer,
       // never publish or receive business records that could resurrect data.
@@ -400,12 +407,36 @@ export function runGoogleDriveAccountSync(input: {
           activeDeviceIds: [...registry.activeDeviceIds]
         })
         if(reset.status==='no-reset'&&localResetState.generation!==0)throw new Error('The local computer has a reset generation missing from verified Drive history. Business synchronization is paused.')
-        if (reset.status !== 'no-reset') {
-          throw new Error(
-            reset.status === 'pending'
+        if (reset.status === 'pending' || reset.status === 'ready') {
+          if (!reset.record && input.dependencies?.inspectWorkspaceReset) {
+            throw new Error(reset.status === 'pending'
               ? 'A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.'
-              : 'A shared-workspace reset is fully acknowledged but has not yet been applied safely on this computer. Business synchronization is paused.'
-          )
+              : 'A shared-workspace reset is fully acknowledged but has not yet been applied safely on this computer.')
+          }
+          if (!reset.record) throw new Error('The verified workspace reset record is unavailable. Business synchronization is paused.')
+          if (reset.status === 'pending') {
+            markLocalGoogleDriveWorkspaceResetPending(input.db, { resetId: reset.record.resetId, generation: reset.record.generation })
+            const localDevice = input.db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'sync_device_id'").get() as { setting_value: string } | undefined
+            if (!localDevice?.setting_value) throw new Error('Local synchronization device identity is unavailable for reset acknowledgement.')
+            const alreadyAcknowledged = reset.acknowledgements?.some(item => item.deviceId === localDevice.setting_value)
+            if (!alreadyAcknowledged) {
+              if (!input.storageDirectory) throw new Error('Protected device-key storage is unavailable; reset acknowledgement is paused.')
+              const acknowledgement = await (input.dependencies?.createResetAcknowledgement ?? createLocalGoogleDriveWorkspaceResetAcknowledgement)({
+                db: input.db, safeStorage: input.safeStorage, storageDirectory: input.storageDirectory,
+                reset: reset.record, ...(input.platform ? { platform: input.platform } : {})
+              })
+              await (input.dependencies?.publishResetAcknowledgement ?? publishGoogleDriveWorkspaceResetAcknowledgement)({
+                accessToken, reset: reset.record, acknowledgement
+              })
+            }
+            throw new Error('A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.')
+          }
+          const applied = await (input.dependencies?.applyWorkspaceReset ?? applyGoogleDriveWorkspaceResetLocally)({
+            db: input.db, reset: reset.record, acknowledgements: reset.acknowledgements ?? [],
+            activeDeviceIds: [...registry.activeDeviceIds]
+          })
+          workspaceResetGeneration = applied.generation
+          workspaceResetId = applied.resetId
         }
       } else if (!input.dependencies?.receiveChanges) {
         throw new Error('The verified active device registry is unavailable; shared-workspace reset safety cannot be established.')
