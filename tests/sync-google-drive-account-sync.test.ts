@@ -174,7 +174,7 @@ test('publishes a signed retirement acknowledgement only after the clean journal
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       storageDirectory: 'test-device-key-directory',
       dependencies: {
@@ -234,7 +234,7 @@ test('does not acknowledge a retirement while the Drive journal scan is incomple
   try {
     await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       storageDirectory: 'test-device-key-directory',
       dependencies: {
@@ -293,7 +293,7 @@ test('publishes a retiring computer event only after peer coverage is verified a
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       storageDirectory: 'test-device-key-directory',
       dependencies: {
@@ -364,7 +364,7 @@ test('network failure reports offline while preserving local-first retry behavio
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { throw new TypeError('fetch failed') },
@@ -394,7 +394,7 @@ test('a cycle with conflicts does not update the last successful sync timestamp'
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -419,7 +419,7 @@ test('keeps background status synchronizing while staged incoming changes remain
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -459,7 +459,7 @@ test('scheduler shutdown waits for a manual cloud sync cycle before database clo
   try {
     const manualCycle = runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => tokenGate.promise,
@@ -485,7 +485,7 @@ test('failed account sync records an error and permits a later retry', async () 
   let attempts = 0
   const base = {
     db,
-    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    safeStorage: testSafeStorage,
     workspaceId,
     dependencies: {
       getAccessToken: async () => 'access-token',
@@ -517,7 +517,7 @@ test('shutdown gate blocks new manual/scheduled sync cycles and waits for an act
   let tokenCalls = 0
   const input = {
     db,
-    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    safeStorage: testSafeStorage,
     workspaceId,
     dependencies: {
       getAccessToken: async () => {
@@ -562,7 +562,7 @@ test('cancelling shutdown reopens sync and account-change entry points', async (
     resume()
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -603,7 +603,7 @@ test('scheduled/manual sync waits while Google account settings are being change
   try {
     const cycle = runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { tokenCalls += 1; return 'access-token' },
@@ -646,7 +646,7 @@ test('publishes acknowledgements after receive processing and reports their coun
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -726,7 +726,7 @@ test('does not use legacy unsigned acknowledgements as signed v2 coverage', asyn
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -773,7 +773,7 @@ test('publishes one immutable checkpoint after a clean sync when the verified re
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -836,7 +836,7 @@ test('defers checkpoint capture without failing sync when the bounded local outb
     }
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -910,7 +910,7 @@ test('verifies every checkpoint candidate before accepting a registry checkpoint
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -950,7 +950,7 @@ test('does not trust checkpoint metadata when downloaded checkpoint verification
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -998,7 +998,7 @@ test('does not publish a checkpoint while journal replay has conflicts or sequen
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -1029,7 +1029,7 @@ test('production account sync refuses to run without secure signing-key storage'
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -1054,7 +1054,7 @@ test('publishes this computer signed credential before registry reconciliation a
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       storageDirectory: 'secure-sync-test',
       workspaceId,
       dependencies: {
@@ -1099,7 +1099,7 @@ test('a failed local credential publication blocks registry and journal synchron
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       storageDirectory: 'secure-sync-test',
       workspaceId,
       dependencies: {
@@ -1137,7 +1137,7 @@ test('temporary Google Drive server failures are reported as offline for automat
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { throw new Error('Google Drive is temporarily unavailable (HTTP 503). Retry later.') },
@@ -1161,7 +1161,7 @@ test('authorization failures remain errors rather than being mislabeled as offli
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { throw new Error('Google Drive authorization expired or was revoked. Reconnect the account.') },
@@ -1185,7 +1185,7 @@ test('account sync uses the bounded parallel outbox publisher before receiving r
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -1258,13 +1258,13 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
   try {
     await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies
     })
     await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies
     })
@@ -1274,7 +1274,7 @@ test('reuses a recently verified immutable checkpoint instead of downloading it 
     candidate.fileSha256 = 'd'.repeat(64)
     await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies
     })
@@ -1315,7 +1315,7 @@ test('validates a lone checkpoint against every registered account device before
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -1350,7 +1350,7 @@ test('native request timeouts and aborted network requests are reported as offli
       try {
         await assert.rejects(runGoogleDriveAccountSync({
           db,
-          safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+          safeStorage: testSafeStorage,
           workspaceId,
           dependencies: {
             getAccessToken: async () => { throw failure },
@@ -1378,7 +1378,7 @@ test('nested operating-system network causes are reported as offline', async () 
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { throw requestError },
@@ -1400,7 +1400,7 @@ test('checkpoint integrity failures remain errors rather than being mislabeled a
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => { throw new Error('Downloaded checkpoint failed its SHA-256 integrity check.') },
@@ -1425,7 +1425,7 @@ test('does not publish a checkpoint while an empty initial Drive scan still has 
   try {
     const result = await runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       dependencies: {
         getAccessToken: async () => 'access-token',
@@ -1479,7 +1479,7 @@ test('fails closed when an injected reset inspector omits its signed record', as
     await assert.rejects(
       runGoogleDriveAccountSync({
         db,
-        safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+        safeStorage: testSafeStorage,
         workspaceId,
         dependencies: {
           getAccessToken: async () => 'valid-test-access-token-123456',
@@ -1540,7 +1540,7 @@ test('publishes a reset acknowledgement only after final journal publication and
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       storageDirectory: 'test-device-key',
       dependencies: {
@@ -1601,7 +1601,7 @@ test('does not publish a reset acknowledgement while the final peer receive scan
   try {
     await assert.rejects(runGoogleDriveAccountSync({
       db,
-      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      safeStorage: testSafeStorage,
       workspaceId,
       storageDirectory: 'test-device-key',
       dependencies: {
