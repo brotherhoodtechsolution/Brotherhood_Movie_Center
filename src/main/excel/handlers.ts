@@ -1,12 +1,13 @@
 import { getEthiopianDaysInMonth } from '../../shared/ethiopian-calendar'
 
-import { dialog } from 'electron'
+import { dialog, type IpcMainInvokeEvent } from 'electron'
 import ExcelJS from 'exceljs'
 import { basename, extname } from 'path'
 import { readFile } from 'node:fs/promises'
 import { getDatabase } from '../database/connection'
 import { requireRole } from '../auth'
 import { registerSecureIpcHandler } from '../ipc-security'
+import { beginLocalGoogleDriveBusinessWrite } from '../database/sync-google-drive-workspace-reset-local-state'
 
 const ethiopianMonths = [
   'Meskerem',
@@ -301,6 +302,20 @@ async function readExcelWorkbook(
 }
 
 export function registerExcelHandlers(): void {
+  const registerBusinessWriteHandler = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+  ): void => {
+    registerSecureIpcHandler(channel, async (event, ...args) => {
+      const release = beginLocalGoogleDriveBusinessWrite(getDatabase())
+      try {
+        return await listener(event, ...args)
+      } finally {
+        release()
+      }
+    })
+  }
+
   registerSecureIpcHandler('excel:import-preview', async () => {
     requireRole('admin', 'manager')
     // A canceled or failed new preview must not leave an older workbook confirmable.
@@ -349,7 +364,7 @@ export function registerExcelHandlers(): void {
     }
   })
 
-  registerSecureIpcHandler('excel:import-confirm', () => {
+  registerBusinessWriteHandler('excel:import-confirm', () => {
     requireRole('admin', 'manager')
     if (!pendingImport) {
       throw new Error('Please select and preview an Excel workbook first')
