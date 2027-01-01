@@ -47,3 +47,19 @@ export function readLocalGoogleDriveWorkspaceResetPending(db: Database.Database)
 export function clearLocalGoogleDriveWorkspaceResetPending(db: Database.Database): void {
   db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_workspace_reset_pending_id','google_drive_workspace_reset_pending_generation')").run()
 }
+
+let activeBusinessWriteCount = 0
+/** Tracks in-flight business writes so reset acknowledgements cannot race a handler already in progress. */
+export function beginLocalGoogleDriveBusinessWrite(db: Database.Database): () => void {
+  if (readLocalGoogleDriveWorkspaceResetPending(db)) throw new Error('A shared-workspace reset is pending. Business changes are temporarily disabled.')
+  activeBusinessWriteCount += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeBusinessWriteCount = Math.max(0, activeBusinessWriteCount - 1)
+  }
+}
+export function getActiveLocalGoogleDriveBusinessWriteCount(): number {
+  return activeBusinessWriteCount
+}

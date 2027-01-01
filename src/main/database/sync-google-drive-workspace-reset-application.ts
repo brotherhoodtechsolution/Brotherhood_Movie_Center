@@ -6,7 +6,7 @@ import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds } from './syn
 import { verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature.ts'
 import {
   advanceLocalGoogleDriveWorkspaceResetState, clearLocalGoogleDriveWorkspaceResetPending,
-  readLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState
+  getActiveLocalGoogleDriveBusinessWriteCount, readLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState
 } from './sync-google-drive-workspace-reset-local-state.ts'
 
 export type ApplyGoogleDriveWorkspaceResetResult = { status: 'applied' | 'already-applied'; generation: number; resetId: string }
@@ -20,6 +20,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
 }): ApplyGoogleDriveWorkspaceResetResult {
   const active = [...input.activeDeviceIds].sort()
   const current = readLocalGoogleDriveWorkspaceResetState(input.db, input.reset.workspaceId)
+  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) throw new Error('A business write is still in progress. Reset application is paused until it completes.')
   assertValidGoogleDriveWorkspaceResetRecord(input.reset, {
     workspaceId: input.reset.workspaceId,
     currentGeneration: current.generation === input.reset.generation ? input.reset.previousGeneration : current.generation,

@@ -25,7 +25,7 @@ import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-
 import { signLocalGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature'
 import { assertValidGoogleDriveWorkspaceResetRecord, type GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation'
 import { publishGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-transport'
-import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state'
+import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending, beginLocalGoogleDriveBusinessWrite } from './sync-google-drive-workspace-reset-local-state'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
@@ -193,11 +193,13 @@ export function registerDatabaseHandlers(): void {
     channel: string,
     listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
   ): void => {
-    registerSecureIpcHandler(channel, (event, ...args) => {
-      if (readLocalGoogleDriveWorkspaceResetPending(db)) {
-        throw new Error('A shared-workspace reset is pending. Business changes are temporarily disabled until every registered computer has acknowledged and the reset is applied.')
+    registerSecureIpcHandler(channel, async (event, ...args) => {
+      const release = beginLocalGoogleDriveBusinessWrite(db)
+      try {
+        return await listener(event, ...args)
+      } finally {
+        release()
       }
-      return listener(event, ...args)
     })
   }
 

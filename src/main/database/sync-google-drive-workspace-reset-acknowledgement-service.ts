@@ -3,7 +3,7 @@ import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import type { GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation.ts'
 import { signLocalGoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
-import { readLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state.ts'
+import { readLocalGoogleDriveWorkspaceResetPending, getActiveLocalGoogleDriveBusinessWriteCount } from './sync-google-drive-workspace-reset-local-state.ts'
 import { assertValidGoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 import { verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 
@@ -22,6 +22,7 @@ export async function createLocalGoogleDriveWorkspaceResetAcknowledgement(input:
     throw new Error('This computer is not a member of the frozen workspace reset registry.')
   }
   const pending = readLocalGoogleDriveWorkspaceResetPending(input.db)
+  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) throw new Error('A business write is still finishing on this computer. Reset acknowledgement will retry after it completes.')
   if (!pending || pending.resetId !== input.reset.resetId || pending.generation !== input.reset.generation) {
     throw new Error('Business writes must be frozen for this reset before the device can acknowledge it.')
   }
