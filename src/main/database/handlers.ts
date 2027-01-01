@@ -425,10 +425,13 @@ export function registerDatabaseHandlers(): void {
         VALUES ('google_drive_workspace_reset_initiated_record', ?, CURRENT_TIMESTAMP)
       `).run(JSON.stringify(record))
     }
-    await publishGoogleDriveWorkspaceResetRecord({ accessToken, record })
+    // Freeze local business writes before the immutable Drive publication.
+    // If the upload fails, the durable marker keeps this computer frozen and
+    // the same signed record can be safely retried on the next attempt.
     markLocalGoogleDriveWorkspaceResetPending(db, {
       resetId: record.resetId, generation: record.generation
     })
+    await publishGoogleDriveWorkspaceResetRecord({ accessToken, record })
     return {
       success: true,
       resetId: record.resetId,
