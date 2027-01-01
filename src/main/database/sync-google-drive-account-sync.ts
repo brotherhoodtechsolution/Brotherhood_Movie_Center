@@ -361,7 +361,7 @@ export function runGoogleDriveAccountSync(input: {
         await (input.dependencies?.publishLocalCredentialBinding ?? publishLocalGoogleDriveAccountDeviceCredentialBinding)({
           db: input.db,
           safeStorage: input.safeStorage,
-          storageDirectory: input.storageDirectory,
+          storageDirectory: input.storageDirectory!,
           ...(input.recoveryDirectory ? { recoveryDirectory: input.recoveryDirectory } : {}),
           accessToken,
           registration: localRegistration,
