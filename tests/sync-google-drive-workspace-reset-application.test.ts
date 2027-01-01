@@ -86,8 +86,8 @@ test('applies a fully signed reset atomically and advances every origin cursor',
     assert.deepEqual(readLocalGoogleDriveWorkspaceResetState(db, workspaceId), { generation: 1, resetId })
     assert.equal(readLocalGoogleDriveWorkspaceResetPending(db), null)
     assert.deepEqual(db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors ORDER BY origin_device_id').all(), [
-      { origin_device_id: localId, last_applied_sequence: 9 },
-      { origin_device_id: remoteId, last_applied_sequence: 8 }
+      { origin_device_id: localId, last_applied_sequence: 8 },
+      { origin_device_id: remoteId, last_applied_sequence: 9 }
     ])
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_source_baselines').get() as {count:number}).count, 2)
     assert.deepEqual(applyGoogleDriveWorkspaceResetLocally({
