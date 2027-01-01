@@ -31,7 +31,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
     workspaceId: input.reset.workspaceId,
     currentGeneration: current.generation,
     activeDeviceIds: active,
-    allowAdditionalActiveDeviceIds: true
+    allowAdditionalActiveDeviceIds: false
   })
   if (createGoogleDriveWorkspaceResetRegistryDigest(input.reset.requiredDeviceIds) !== input.reset.registryDigest) {
     throw new Error('The shared-workspace reset registry digest is invalid. No local records were changed.')
