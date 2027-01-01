@@ -42,7 +42,9 @@ function validateCandidate(
   candidate: AccountCloudCheckpointSelectionCandidate,
   workspaceId: string,
   registryDigest: string,
-  registry: Map<string, number>
+  registry: Map<string, number>,
+  workspaceResetGeneration:number,
+  workspaceResetId:string|null
 ): void {
   if (!candidate || typeof candidate !== 'object' || !candidate.checkpoint ||
       !SHA256.test(candidate.registryDigest) || candidate.registryDigest !== registryDigest) {
@@ -53,9 +55,10 @@ function validateCandidate(
   if (checkpoint.registryDigest !== candidate.registryDigest) {
     throw new Error('Checkpoint content and Drive registry metadata disagree.')
   }
-  if (checkpoint.workspaceId !== workspaceId) {
-    throw new Error('Checkpoint candidate belongs to a different account workspace.')
-  }
+  if(checkpoint.workspaceId!==workspaceId)throw new Error('Checkpoint candidate belongs to a different account workspace.')
+  const candidateGeneration=checkpoint.resetGeneration??0,candidateResetId=checkpoint.resetId??null
+  if(candidateGeneration>workspaceResetGeneration)throw new Error('Checkpoint candidate belongs to a future shared-workspace reset generation.')
+  if(candidateGeneration===workspaceResetGeneration&&candidateResetId!==workspaceResetId)throw new Error('Checkpoint candidate reset identity does not match the verified shared-workspace reset.')
   if (checkpoint.originBaselines.length !== registry.size) {
     throw new Error('Checkpoint candidate does not cover the complete account registry.')
   }
@@ -110,8 +113,10 @@ export function selectDominantAccountCloudCheckpointV2(input: {
   registryDigest: string
   registryOrigins: readonly AccountCloudCheckpointRegistryOrigin[]
   candidates: readonly AccountCloudCheckpointSelectionCandidate[]
+  workspaceResetGeneration:number
+  workspaceResetId:string|null
 }): AccountCloudCheckpointSelection {
-  if (!UUID.test(input.workspaceId) || !SHA256.test(input.registryDigest)) {
+  if(!UUID.test(input.workspaceId)||!SHA256.test(input.registryDigest)||!Number.isSafeInteger(input.workspaceResetGeneration)||input.workspaceResetGeneration<0||(input.workspaceResetGeneration===0&&input.workspaceResetId!==null)||(input.workspaceResetGeneration>0&&(typeof input.workspaceResetId!=='string'||!UUID.test(input.workspaceResetId)))) {
     throw new Error('Checkpoint selection workspace or registry digest is invalid.')
   }
   const registry = validateRegistry(input.registryOrigins)
@@ -121,14 +126,11 @@ export function selectDominantAccountCloudCheckpointV2(input: {
   if (input.candidates.length === 0) return { status: 'no-candidates' }
 
   for (const candidate of input.candidates) {
-    validateCandidate(candidate, input.workspaceId, input.registryDigest, registry)
+    validateCandidate(candidate,input.workspaceId,input.registryDigest,registry,input.workspaceResetGeneration,input.workspaceResetId)
   }
-
-  const maximal = input.candidates.filter(candidate =>
-    !input.candidates.some(other =>
-      other !== candidate && dominates(other.checkpoint, candidate.checkpoint)
-    )
-  )
+  const eligible=input.candidates.filter(c=>(c.checkpoint.resetGeneration??0)===input.workspaceResetGeneration)
+  if(eligible.length===0)return{status:'no-candidates'}
+  const maximal=eligible.filter(c=>!eligible.some(o=>o!==c&&dominates(o.checkpoint,c.checkpoint)))
   if (maximal.length === 1) return { status: 'selected', candidate: maximal[0] }
 
   const first = maximal[0].checkpoint

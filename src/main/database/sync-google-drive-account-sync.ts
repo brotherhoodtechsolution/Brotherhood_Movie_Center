@@ -15,6 +15,7 @@ import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-dr
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator.ts'
+import {readLocalGoogleDriveWorkspaceResetState} from './sync-google-drive-workspace-reset-local-state.ts'
 import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-service.ts'
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
@@ -385,7 +386,9 @@ export function runGoogleDriveAccountSync(input: {
           : await reconcileGoogleDriveAccountDeviceRegistry({
               db: input.db, accessToken, workspaceId: input.workspaceId
             })
-      const registeredDeviceIds = registry?.registeredDeviceIds
+      const registeredDeviceIds=registry?.registeredDeviceIds
+      const localResetState=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
+      const workspaceResetGeneration=localResetState.generation,workspaceResetId=localResetState.resetId
       // A reset record is a hard sync fence. Until the coordinated reset has
       // been durably applied and acknowledged by every registered computer,
       // never publish or receive business records that could resurrect data.
@@ -396,6 +399,7 @@ export function runGoogleDriveAccountSync(input: {
           workspaceId: input.workspaceId,
           activeDeviceIds: [...registry.activeDeviceIds]
         })
+        if(reset.status==='no-reset'&&localResetState.generation!==0)throw new Error('The local computer has a reset generation missing from verified Drive history. Business synchronization is paused.')
         if (reset.status !== 'no-reset') {
           throw new Error(
             reset.status === 'pending'
@@ -658,7 +662,7 @@ export function runGoogleDriveAccountSync(input: {
         const candidates: GoogleDriveAccountCheckpointV2Reference[] = await discover({
           accessToken, workspaceId: input.workspaceId
         })
-        const matchingCandidates = candidates.filter(candidate => candidate.registryDigest === registry.registryDigest)
+        const matchingCandidates=candidates.filter(candidate=>{if(candidate.registryDigest!==registry.registryDigest)return false;if(candidate.resetGeneration>workspaceResetGeneration)throw new Error('Google Drive contains a checkpoint from a future reset generation. Automatic restore is paused.');return candidate.resetGeneration===workspaceResetGeneration&&candidate.resetId===workspaceResetId})
         const totalCandidateBytes = matchingCandidates.reduce((total, candidate) => total + candidate.size, 0)
         if (matchingCandidates.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
             !Number.isSafeInteger(totalCandidateBytes) || totalCandidateBytes > MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES) {
@@ -705,7 +709,7 @@ export function runGoogleDriveAccountSync(input: {
               deviceId: registration.deviceId,
               registrationGeneration: registration.registrationGeneration
             })),
-            candidates: selectionCandidates
+            candidates:selectionCandidates,workspaceResetGeneration,workspaceResetId
           })
           if (selection.status === 'conflict') {
             verifiedCheckpointCache.delete(input.db)
@@ -720,7 +724,7 @@ export function runGoogleDriveAccountSync(input: {
           verifiedCheckpointCache.delete(input.db)
           const checkpoint = (input.dependencies?.createCheckpoint ?? createAccountCloudCheckpointV2)({
             db: input.db, workspaceId: input.workspaceId,
-            verifiedRegistryDigest: registry.registryDigest
+            verifiedRegistryDigest:registry.registryDigest,workspaceResetGeneration,workspaceResetId
           })
           if (checkpoint.registryDigest !== registry.registryDigest) {
             throw new Error('The captured checkpoint does not match the complete verified account device registry. Publication is paused.')

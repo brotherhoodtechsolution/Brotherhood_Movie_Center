@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import {readLocalGoogleDriveWorkspaceResetState,recordImportedGoogleDriveWorkspaceResetState} from './sync-google-drive-workspace-reset-local-state.ts'
 import {
   importSyncBootstrapSnapshot,
   type SyncBootstrapImportResult
@@ -25,13 +26,15 @@ export function importGoogleDriveAccountCheckpointV2(input: {
   checkpoint: AccountCloudCheckpointV2
   workspaceId: string
   registryDigest: string
+  workspaceResetGeneration:number
+  workspaceResetId:string|null
   registryOrigins: readonly AccountCheckpointRegistryOrigin[]
   driveFileId: string
   fileSha256: string
   onImported?: () => void
 }): SyncBootstrapImportResult & { checkpointId: string; importedOriginCount: number } {
   assertValidAccountCloudCheckpointV2(input.checkpoint)
-  if (!UUID.test(input.workspaceId) || input.checkpoint.workspaceId !== input.workspaceId ||
+  if(!UUID.test(input.workspaceId)||input.checkpoint.workspaceId!==input.workspaceId||!Number.isSafeInteger(input.workspaceResetGeneration)||input.workspaceResetGeneration<0||(input.workspaceResetGeneration===0&&input.workspaceResetId!==null)||(input.workspaceResetGeneration>0&&(typeof input.workspaceResetId!=='string'||!UUID.test(input.workspaceResetId)))||(input.checkpoint.resetGeneration??0)!==input.workspaceResetGeneration||(input.checkpoint.resetId??null)!==input.workspaceResetId||
       !SHA256.test(input.registryDigest) || input.checkpoint.registryDigest !== input.registryDigest ||
       !/^[A-Za-z0-9_-]{10,256}$/.test(input.driveFileId) || !SHA256.test(input.fileSha256)) {
     throw new Error('Selected account checkpoint does not match the verified workspace or transport metadata.')
@@ -57,13 +60,9 @@ export function importGoogleDriveAccountCheckpointV2(input: {
       throw new Error('Selected account checkpoint has a missing or mismatched computer baseline.')
     }
   }
-  const imported = importSyncBootstrapSnapshot(input.db, input.checkpoint.snapshot, undefined, {
-    workspaceId: input.workspaceId,
-    driveFileId: input.driveFileId,
-    fileSha256: input.fileSha256,
-    originBaselines: input.checkpoint.originBaselines,
-    ...(input.onImported ? { onImported: input.onImported } : {})
-  })
+  const localReset=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
+  if(localReset.generation>input.workspaceResetGeneration||(localReset.generation===input.workspaceResetGeneration&&localReset.resetId!==input.workspaceResetId))throw new Error('Selected account checkpoint would roll back or conflict with the local workspace reset generation.')
+  const imported=importSyncBootstrapSnapshot(input.db,input.checkpoint.snapshot,undefined,{workspaceId:input.workspaceId,driveFileId:input.driveFileId,fileSha256:input.fileSha256,originBaselines:input.checkpoint.originBaselines,onImported:()=>{if(localReset.generation===0&&input.workspaceResetGeneration>0)recordImportedGoogleDriveWorkspaceResetState(input.db,{workspaceId:input.workspaceId,generation:input.workspaceResetGeneration,resetId:input.workspaceResetId});input.onImported?.()}})
   return {
     ...imported,
     checkpointId: input.checkpoint.checkpointId,

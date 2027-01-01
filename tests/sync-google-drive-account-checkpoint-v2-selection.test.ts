@@ -51,6 +51,8 @@ function candidate(localSequence: number, remoteSequence: number, checkpointId: 
     checkpointId,
     workspaceId,
     registryDigest,
+    resetGeneration:0,
+    resetId:null,
     createdAt,
     snapshot,
     originBaselines: [
@@ -69,7 +71,7 @@ test('selects a checkpoint that dominates another across every origin', () => {
   const older = candidate(12, 4, id('1'), '2026-12-26T10:00:00.000Z')
   const latest = candidate(12, 5, id('2'), '2026-12-26T09:00:00.000Z')
   const result = selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: [latest, older]
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: [latest, older]
   })
   assert.equal(result.status, 'selected')
   if (result.status === 'selected') assert.equal(result.candidate, latest)
@@ -79,7 +81,7 @@ test('does not choose between incomparable concurrent checkpoint vectors', () =>
   const fromMain = candidate(13, 4, id('3'), '2026-12-26T12:00:00.000Z')
   const fromSandbox = candidate(12, 5, id('4'), '2026-12-26T08:00:00.000Z')
   const result = selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: [fromMain, fromSandbox]
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: [fromMain, fromSandbox]
   })
   assert.equal(result.status, 'conflict')
   if (result.status === 'conflict') assert.equal(result.maximalCheckpointIds.length, 2)
@@ -89,7 +91,7 @@ test('does not resolve equal vectors with different checkpoint content by timest
   const first = candidate(12, 5, id('5'), '2026-12-26T12:00:00.000Z')
   const second = candidate(12, 5, id('6'), '2026-12-26T08:00:00.000Z')
   const result = selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: [first, second]
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: [first, second]
   })
   assert.equal(result.status, 'conflict')
 })
@@ -98,7 +100,7 @@ test('rejects a candidate whose registry digest does not match', () => {
   const item = candidate(12, 5, id('7'), '2026-12-26T10:00:00.000Z')
   item.registryDigest = 'e'.repeat(64)
   assert.throws(() => selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: [item]
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: [item]
   }), /registry digest/)
 })
 
@@ -109,12 +111,12 @@ test('rejects a checkpoint with an incomplete origin vector', () => {
   delete body.contentSha256
   item.checkpoint.contentSha256 = hash(body)
   assert.throws(() => selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: [item]
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: [item]
   }), /complete account registry/)
 })
 
 test('returns no-candidates for an empty verified listing', () => {
   assert.deepEqual(selectDominantAccountCloudCheckpointV2({
-    workspaceId, registryDigest, registryOrigins, candidates: []
+    workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: []
   }), { status: 'no-candidates' })
 })

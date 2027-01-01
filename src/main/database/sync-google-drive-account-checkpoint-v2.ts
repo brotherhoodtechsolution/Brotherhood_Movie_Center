@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
+import { readLocalGoogleDriveWorkspaceResetState } from './sync-google-drive-workspace-reset-local-state.ts'
 import {
   assertValidSyncBootstrapSnapshot,
   createSyncBootstrapSnapshot,
@@ -22,6 +23,8 @@ export interface AccountCloudCheckpointV2 {
   checkpointId: string
   workspaceId: string
   registryDigest: string
+  resetGeneration?: number
+  resetId?: string | null
   createdAt: string
   snapshot: SyncBootstrapSnapshot
   originBaselines: AccountCloudCheckpointOriginBaseline[]
@@ -305,6 +308,8 @@ export function assertValidAccountCloudCheckpointV2(
   if (typeof checkpoint.registryDigest !== 'string' || !/^[a-f0-9]{64}$/.test(checkpoint.registryDigest)) {
     throw new Error('Account cloud checkpoint registry digest is invalid.')
   }
+  const resetGeneration=checkpoint.resetGeneration??0,resetId=checkpoint.resetId??null
+  if(!Number.isSafeInteger(resetGeneration)||resetGeneration<0||(resetGeneration===0&&resetId!==null)||(resetGeneration>0&&(typeof resetId!=='string'||!UUID.test(resetId))))throw new Error('Account cloud checkpoint reset generation is invalid.')
   if (typeof checkpoint.createdAt !== 'string' || !Number.isFinite(Date.parse(checkpoint.createdAt))) {
     throw new Error('Invalid account cloud checkpoint timestamp.')
   }
@@ -373,12 +378,15 @@ export function createAccountCloudCheckpointV2(input: {
 
   const capture = input.db.transaction(() => {
     const { originBaselines, registryDigest } = readOriginBaselines(input.db, input.workspaceId, input.verifiedRegistryDigest)
+    const resetState=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
     const snapshot = createSyncBootstrapSnapshot(input.db)
     return {
       protocolVersion: 2 as const,
       checkpointId: randomUUID(),
       workspaceId: input.workspaceId,
       registryDigest,
+      resetGeneration:resetState.generation,
+      resetId:resetState.resetId,
       createdAt,
       snapshot,
       originBaselines,

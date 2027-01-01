@@ -77,6 +77,8 @@ test('imports a v2 checkpoint and all origin baselines atomically', () => {
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
@@ -124,6 +126,8 @@ test('rejects a checkpoint whose origin vector does not cover the verified regis
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [{ deviceId: sourceId, registrationGeneration: 1 }],
       driveFileId: 'drive_checkpoint_file_0000000000',
       fileSha256: 'a'.repeat(64)
@@ -146,6 +150,8 @@ test('never overwrites a receiver that already has business data', () => {
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
@@ -180,6 +186,8 @@ test('refuses checkpoint import when stale local account registry history alread
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
@@ -218,6 +226,8 @@ test('refuses account checkpoint import when legacy peer device history remains 
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
@@ -289,6 +299,8 @@ test('refuses account checkpoint import when the local device or sync state is n
           checkpoint,
           workspaceId,
           registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
           registryOrigins: [
             { deviceId: sourceId, registrationGeneration: 1 },
             { deviceId: remoteId, registrationGeneration: 1 }
@@ -330,6 +342,8 @@ test('refuses checkpoint import when interrupted cloud feed staging already exis
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
@@ -357,6 +371,8 @@ test('rolls back the imported checkpoint when the atomic recovery marker cannot 
       checkpoint,
       workspaceId,
       registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration:0,
+      workspaceResetId:null,
       registryOrigins: [
         { deviceId: sourceId, registrationGeneration: 1 },
         { deviceId: remoteId, registrationGeneration: 1 }
