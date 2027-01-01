@@ -15,7 +15,7 @@ import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-dr
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
 import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator.ts'
-import {readLocalGoogleDriveWorkspaceResetState, markLocalGoogleDriveWorkspaceResetPending} from './sync-google-drive-workspace-reset-local-state.ts'
+import { readLocalGoogleDriveWorkspaceResetState, markLocalGoogleDriveWorkspaceResetPending, clearLocalGoogleDriveWorkspaceResetPending } from './sync-google-drive-workspace-reset-local-state.ts'
 import {createLocalGoogleDriveWorkspaceResetAcknowledgement} from './sync-google-drive-workspace-reset-acknowledgement-service.ts'
 import {publishGoogleDriveWorkspaceResetAcknowledgement} from './sync-google-drive-workspace-reset-acknowledgement-transport.ts'
 import {applyGoogleDriveWorkspaceResetLocally} from './sync-google-drive-workspace-reset-application.ts'
@@ -428,7 +428,9 @@ export function runGoogleDriveAccountSync(input: {
                localResetState.resetId !== workspaceReset.record.resetId)) {
             throw new Error('The local reset generation conflicts with the verified Drive reset record.')
           }
-          if (localResetState.generation < workspaceReset.record.generation) {
+          if (workspaceReset.status === 'pending' || workspaceReset.status === 'applying') {
+            // Keep writes frozen across crashes and while any peer is still
+            // applying the same reset. Local application alone is not completion.
             markLocalGoogleDriveWorkspaceResetPending(input.db, {
               resetId: workspaceReset.record.resetId, generation: workspaceReset.record.generation
             })
@@ -591,6 +593,12 @@ export function runGoogleDriveAccountSync(input: {
           deviceId => deviceId !== localDevice.setting_value
         )
         if (missingAfterLocalApply.length > 0) {
+          // applyGoogleDriveWorkspaceResetLocally clears the pre-apply marker
+          // transactionally; re-establish it before yielding so a crash or
+          // another renderer action cannot reopen business writes prematurely.
+          markLocalGoogleDriveWorkspaceResetPending(input.db, {
+            resetId: resetRecord.resetId, generation: resetRecord.generation
+          })
           throw new Error('This computer applied the shared reset and published its signed confirmation. Waiting for every other registered computer to apply it before business synchronization resumes.')
         }
       }
@@ -601,6 +609,7 @@ export function runGoogleDriveAccountSync(input: {
         }
         workspaceResetGeneration = workspaceReset.generation
         workspaceResetId = workspaceReset.resetId
+        clearLocalGoogleDriveWorkspaceResetPending(input.db)
       }
       const credentialBindings = registry?.credentialBindings
       let acknowledgements: Awaited<ReturnType<typeof buildLocalGoogleDriveAccountDeviceAcknowledgementsV2>> = []
