@@ -1,4 +1,7 @@
 import { sign, verify, type KeyObject } from 'node:crypto'
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 
 const CONTEXT = 'BMC-WORKSPACE-RESET-ACK-V1:' as const
@@ -51,5 +54,28 @@ export function verifyGoogleDriveWorkspaceResetAcknowledgementSignature(
   } finally {
     payload.fill(0)
     bytes.fill(0)
+  }
+}
+
+
+/** Signs an acknowledgement using this installation's protected registered device key. */
+export async function signLocalGoogleDriveWorkspaceResetAcknowledgement(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  storageDirectory: string
+  acknowledgement: UnsignedGoogleDriveWorkspaceResetAcknowledgement
+  platform?: NodeJS.Platform
+}): Promise<GoogleDriveWorkspaceResetAcknowledgement> {
+  const payload = Buffer.from(
+    serializeGoogleDriveWorkspaceResetAcknowledgementPayload(input.acknowledgement), 'utf8'
+  )
+  try {
+    const signature = await signLocalDeviceMessage(
+      input.db, input.safeStorage, input.storageDirectory, payload,
+      input.platform ?? process.platform, CONTEXT
+    )
+    return { ...input.acknowledgement, signature }
+  } finally {
+    payload.fill(0)
   }
 }
