@@ -8,7 +8,7 @@ import {
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-transport.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
 import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
-import { signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
+import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds, signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
 const reset: GoogleDriveWorkspaceResetRecord = {
@@ -169,4 +169,35 @@ test('rejects reset acknowledgement signatures from revoked or unknown devices',
   )
   const db = { prepare: () => ({ get: () => undefined }) } as unknown as import('better-sqlite3').Database
   assert.equal(verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(db, signed), false)
+})
+
+
+test('returns only verified acknowledgements for the exact reset and active device registry', () => {
+  const pair = generateKeyPairSync('ed25519')
+  const publicDer = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const fingerprint = createHash('sha256').update(Buffer.from(publicDer, 'base64')).digest('hex')
+  const unsigned = {
+    protocolVersion: acknowledgement.protocolVersion,
+    workspaceId: acknowledgement.workspaceId,
+    resetId: acknowledgement.resetId,
+    generation: acknowledgement.generation,
+    deviceId: acknowledgement.deviceId,
+    createdAt: acknowledgement.createdAt
+  } as const
+  const signed = signGoogleDriveWorkspaceResetAcknowledgement(unsigned, pair.privateKey)
+  const db = {
+    prepare: () => ({
+      get: () => ({ public_key_der_base64: publicDer, key_fingerprint_sha256: fingerprint })
+    })
+  } as unknown as import('better-sqlite3').Database
+  assert.deepEqual(
+    getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds(db, reset, [signed]),
+    [acknowledgement.deviceId]
+  )
+  assert.throws(
+    () => getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds(
+      db, reset, [{ ...signed, createdAt: '2027-01-01T08:02:00.000Z' }]
+    ),
+    /lacks a valid active-device signature/
+  )
 })
