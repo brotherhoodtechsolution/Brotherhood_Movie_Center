@@ -21,7 +21,6 @@ import {publishGoogleDriveWorkspaceResetAcknowledgement} from './sync-google-dri
 import {applyGoogleDriveWorkspaceResetLocally} from './sync-google-drive-workspace-reset-application.ts'
 import { signLocalGoogleDriveWorkspaceResetAppliedAcknowledgement } from './sync-google-drive-workspace-reset-applied-acknowledgement-signature.ts'
 import { publishGoogleDriveWorkspaceResetAppliedAcknowledgement } from './sync-google-drive-workspace-reset-applied-acknowledgement-transport.ts'
-import type { GoogleDriveWorkspaceResetAppliedAcknowledgement } from './sync-google-drive-workspace-reset-applied-acknowledgement.ts'
 import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-service.ts'
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
