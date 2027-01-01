@@ -93,7 +93,7 @@ export function verifyGoogleDriveWorkspaceResetAppliedAcknowledgementWithDeviceR
       INNER JOIN devices d ON d.id = c.device_id
       WHERE c.device_id = ? AND c.status = 'active' AND d.status = 'active'
       LIMIT 1
-    `).get(item.deviceId) as typeof row
+    `).get(item.deviceId) as { public_key_der_base64: string; key_fingerprint_sha256: string } | undefined
     if (!row || typeof row.public_key_der_base64 !== 'string' ||
         typeof row.key_fingerprint_sha256 !== 'string') return false
     const der = Buffer.from(row.public_key_der_base64, 'base64')
