@@ -133,4 +133,5 @@ test('rejects tampered reset payloads and signatures from another device', () =>
 test('rejects invalid reset registry membership when calculating its digest', () => {
   assert.throws(() => createGoogleDriveWorkspaceResetRegistryDigest([]), /invalid/)
   assert.throws(() => createGoogleDriveWorkspaceResetRegistryDigest([deviceA, deviceA]), /invalid/)
+  assert.throws(() => createGoogleDriveWorkspaceResetRegistryDigest(['not-a-device-id']), /invalid/)
 })
