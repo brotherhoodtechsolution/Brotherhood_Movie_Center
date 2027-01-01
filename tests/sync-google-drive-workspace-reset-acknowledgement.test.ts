@@ -4,7 +4,6 @@ import test from 'node:test'
 import {
   assertValidGoogleDriveWorkspaceResetAcknowledgement,
   getGoogleDriveWorkspaceResetAcknowledgedDeviceIds,
-  type GoogleDriveWorkspaceResetAcknowledgement
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
 import {
   signGoogleDriveWorkspaceResetAcknowledgement,
