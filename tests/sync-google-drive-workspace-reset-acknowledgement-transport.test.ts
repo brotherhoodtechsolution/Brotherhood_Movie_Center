@@ -208,7 +208,8 @@ test('verifies reset-record signatures against active device credentials without
   const pair = generateKeyPairSync('ed25519')
   const publicDer = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
   const fingerprint = createHash('sha256').update(Buffer.from(publicDer, 'base64')).digest('hex')
-  const { signature: _signature, ...unsignedRecord } = reset
+  const { signature, ...unsignedRecord } = reset
+  assert.equal(signature, reset.signature)
   const signedRecord = signGoogleDriveWorkspaceResetRecord(unsignedRecord, pair.privateKey)
   let reads = 0
   const db = {
