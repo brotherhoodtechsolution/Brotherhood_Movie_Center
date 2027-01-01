@@ -20,16 +20,16 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
 }): ApplyGoogleDriveWorkspaceResetResult {
   const active = [...input.activeDeviceIds].sort()
   const current = readLocalGoogleDriveWorkspaceResetState(input.db, input.reset.workspaceId)
-  if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
-    clearLocalGoogleDriveWorkspaceResetPending(input.db)
-    return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
+  if (current.generation > input.reset.generation ||
+      (current.generation === input.reset.generation && current.resetId !== input.reset.resetId)) {
+    throw new Error('The local workspace reset generation conflicts with the signed reset record.')
   }
-  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) {
-    throw new Error('A business write is still in progress. Reset application is paused until it completes.')
-  }
+  // Even an idempotent retry must revalidate the signed control record and
+  // every device acknowledgement; local generation state is not a substitute
+  // for cryptographic verification at this boundary.
   assertValidGoogleDriveWorkspaceResetRecord(input.reset, {
     workspaceId: input.reset.workspaceId,
-    currentGeneration: current.generation,
+    currentGeneration: input.reset.previousGeneration,
     activeDeviceIds: active,
     allowAdditionalActiveDeviceIds: false
   })
@@ -44,14 +44,21 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
       input.reset.requiredDeviceIds.some(id => !acknowledged.includes(id))) {
     throw new Error('Every registered computer must sign its final sequence before the workspace can reset.')
   }
+  if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
+    clearLocalGoogleDriveWorkspaceResetPending(input.db)
+    return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
+  }
+  if (current.generation !== input.reset.previousGeneration) {
+    throw new Error('The local workspace reset generation does not match the signed reset predecessor.')
+  }
+  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) {
+    throw new Error('A business write is still in progress. Reset application is paused until it completes.')
+  }
   const sequences = new Map(input.acknowledgements.map(item => [item.deviceId, item.finalSequence]))
   if (input.reset.requiredDeviceIds.some(id => {
     const sequence = sequences.get(id)
     return sequence === undefined || !Number.isSafeInteger(sequence) || sequence < 0
   })) throw new Error('The signed reset acknowledgement set has an invalid final sequence.')
-  if (current.generation !== input.reset.previousGeneration) {
-    throw new Error('The local workspace reset generation does not match the signed reset predecessor.')
-  }
   const pending = readLocalGoogleDriveWorkspaceResetPending(input.db)
   if (!pending || pending.resetId !== input.reset.resetId || pending.generation !== input.reset.generation) {
     throw new Error('This computer has not frozen business writes for the coordinated reset.')
