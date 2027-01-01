@@ -401,7 +401,7 @@ export async function ensureLocalDeviceSigningKey(
 const SIGNATURE_CONTEXT = Buffer.from('BMC-DEVICE-SIGNATURE-V1:', 'utf8')
 const MAX_SIGNED_MESSAGE_BYTES = 1024 * 1024
 
-type DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:' | 'BMC-ACCOUNT-ENCRYPTION-KEY-BINDING-V1:' | 'BMC-ACCOUNT-USER-EVENT-V1:' | 'BMC-ACCOUNT-ACKNOWLEDGEMENT-V2:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-ACKNOWLEDGEMENT-V1:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-EVENT-V2:'
+export type DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:' | 'BMC-WORKSPACE-RESET-RECORD-V1:' | 'BMC-ACCOUNT-ENCRYPTION-KEY-BINDING-V1:' | 'BMC-ACCOUNT-USER-EVENT-V1:' | 'BMC-ACCOUNT-ACKNOWLEDGEMENT-V2:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-FINALIZATION-V1:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-ACKNOWLEDGEMENT-V1:' | 'BMC-ACCOUNT-DEVICE-RETIREMENT-EVENT-V2:'
 
 function signaturePayload(message: Uint8Array, context: DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:'): Buffer {
   if (!(message instanceof Uint8Array) || message.byteLength === 0 ||
@@ -464,7 +464,8 @@ export function verifyDeviceMessage(
   deviceId: string,
   message: Uint8Array,
   signatureBase64Url: string,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  context: DeviceSignatureContext = 'BMC-DEVICE-SIGNATURE-V1:'
 ): boolean {
   if (typeof deviceId !== 'string' || !UUID_PATTERN.test(deviceId)) return false
   if (typeof signatureBase64Url !== 'string' ||
@@ -478,7 +479,7 @@ export function verifyDeviceMessage(
   }
   let payload: Buffer
   try {
-    payload = signaturePayload(message)
+    payload = signaturePayload(message, context)
   } catch {
     return false
   }
