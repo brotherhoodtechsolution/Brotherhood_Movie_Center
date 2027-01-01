@@ -87,8 +87,7 @@ export function verifyGoogleDriveWorkspaceResetAppliedAcknowledgementWithDeviceR
   item: GoogleDriveWorkspaceResetAppliedAcknowledgement
 ): boolean {
   try {
-    let row: { public_key_der_base64: string; key_fingerprint_sha256: string } | undefined
-    row = db.prepare(`
+    const row = db.prepare(`
       SELECT c.public_key_der_base64, c.key_fingerprint_sha256
       FROM device_credentials c
       INNER JOIN devices d ON d.id = c.device_id
