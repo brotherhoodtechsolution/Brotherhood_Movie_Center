@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export interface LocalGoogleDriveWorkspaceResetState{generation:number;resetId:string|null}
-function keys(workspaceId:string){if(!UUID.test(workspaceId))throw new Error('Automatic sync workspace identity is invalid.');const prefix='google_drive_workspace_reset:'+workspaceId+':';return{generation:prefix+'generation',resetId:prefix+'reset_id'}}
+function keys(workspaceId:string):{generation:string;resetId:string}{if(!UUID.test(workspaceId))throw new Error('Automatic sync workspace identity is invalid.');const prefix='google_drive_workspace_reset:'+workspaceId+':';return{generation:prefix+'generation',resetId:prefix+'reset_id'}}
 export function readLocalGoogleDriveWorkspaceResetState(db:Database.Database,workspaceId:string):LocalGoogleDriveWorkspaceResetState{
  const k=keys(workspaceId),rows=db.prepare('SELECT setting_key AS key,setting_value AS value FROM app_settings WHERE setting_key IN (?,?)').all(k.generation,k.resetId) as Array<{key:string;value:string}>,values=new Map(rows.map(r=>[r.key,r.value]))
  const raw=values.get(k.generation),generation=raw===undefined?0:Number(raw),resetId=values.get(k.resetId)??null
