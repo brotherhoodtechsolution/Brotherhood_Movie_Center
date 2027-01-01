@@ -1461,7 +1461,7 @@ test('does not publish a checkpoint while an empty initial Drive scan still has 
 })
 
 
-test('pauses business publication and receive while a shared reset awaits device acknowledgements', async () => {
+test('fails closed when an injected reset inspector omits its signed record', async () => {
   const db = fixture()
   let publishCalls = 0
   let receiveCalls = 0
@@ -1506,6 +1506,126 @@ test('pauses business publication and receive while a shared reset awaits device
     assert.equal(resetInspectionCalls, 1)
     assert.equal(publishCalls, 0)
     assert.equal(receiveCalls, 0)
+  } finally {
+    db.close()
+  }
+})
+
+
+test('publishes a reset acknowledgement only after final journal publication and receive complete cleanly', async () => {
+  const db = fixture()
+  let createAcknowledgementCalls = 0
+  let publishAcknowledgementCalls = 0
+  const resetRecord = {
+    protocolVersion: 1,
+    workspaceId,
+    resetId: '33333333-3333-4333-8333-333333333333',
+    generation: 1,
+    previousGeneration: 0,
+    registryDigest: 'a'.repeat(64),
+    initiatorDeviceId: localId,
+    requiredDeviceIds: [localId],
+    createdAt: '2027-01-01T12:00:00.000Z',
+    signature: 'b'.repeat(86)
+  }
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-device-key',
+      dependencies: {
+        getAccessToken: async () => 'valid-test-access-token-123456',
+        reconcileDeviceRegistry: async () => ({
+          registrations: [],
+          credentialBindings: [],
+          registeredDeviceIds: new Set([localId]),
+          activeDeviceIds: new Set([localId]),
+          pendingRetirements: [],
+          registryDigest: 'a'.repeat(64)
+        }) as never,
+        inspectWorkspaceReset: async () => ({
+          status: 'pending' as const,
+          generation: 1,
+          resetId: resetRecord.resetId,
+          missingDeviceIds: [localId],
+          record: resetRecord,
+          acknowledgements: []
+        }),
+        publishChangesBatch: async () => ({ publishedCount: 0 }) as never,
+        receiveChanges: async () => ({
+          discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0,
+          skippedOwnChanges: 0, pendingCount: 0, feedScanPending: false
+        }) as never,
+        createResetAcknowledgement: async () => {
+          createAcknowledgementCalls += 1
+          return { protocolVersion: 1, workspaceId, resetId: resetRecord.resetId, generation: 1, finalSequence: 0, deviceId: localId, createdAt: '2027-01-01T12:01:00.000Z', signature: 'c'.repeat(86) } as never
+        },
+        publishResetAcknowledgement: async () => {
+          publishAcknowledgementCalls += 1
+          return {} as never
+        }
+      }
+    }), /waiting for every registered computer to acknowledge/)
+    assert.equal(createAcknowledgementCalls, 1)
+    assert.equal(publishAcknowledgementCalls, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('does not publish a reset acknowledgement while the final peer receive scan is incomplete', async () => {
+  const db = fixture()
+  let createAcknowledgementCalls = 0
+  const resetRecord = {
+    protocolVersion: 1,
+    workspaceId,
+    resetId: '33333333-3333-4333-8333-333333333333',
+    generation: 1,
+    previousGeneration: 0,
+    registryDigest: 'a'.repeat(64),
+    initiatorDeviceId: localId,
+    requiredDeviceIds: [localId],
+    createdAt: '2027-01-01T12:00:00.000Z',
+    signature: 'b'.repeat(86)
+  }
+  try {
+    await assert.rejects(runGoogleDriveAccountSync({
+      db,
+      safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+      workspaceId,
+      storageDirectory: 'test-device-key',
+      dependencies: {
+        getAccessToken: async () => 'valid-test-access-token-123456',
+        reconcileDeviceRegistry: async () => ({
+          registrations: [],
+          credentialBindings: [],
+          registeredDeviceIds: new Set([localId]),
+          activeDeviceIds: new Set([localId]),
+          pendingRetirements: [],
+          registryDigest: 'a'.repeat(64)
+        }) as never,
+        inspectWorkspaceReset: async () => ({
+          status: 'pending' as const,
+          generation: 1,
+          resetId: resetRecord.resetId,
+          missingDeviceIds: [localId],
+          record: resetRecord,
+          acknowledgements: []
+        }),
+        publishChangesBatch: async () => ({ publishedCount: 0 }) as never,
+        receiveChanges: async () => ({
+          discovered: 1, applied: 0, conflicts: 0, waitingForSequence: 1,
+          skippedOwnChanges: 0, pendingCount: 1, feedScanPending: true
+        }) as never,
+        createResetAcknowledgement: async () => {
+          createAcknowledgementCalls += 1
+          return {} as never
+        },
+        publishResetAcknowledgement: async () => ({} as never)
+      }
+    }), /finish receiving the final peer journal events/)
+    assert.equal(createAcknowledgementCalls, 0)
   } finally {
     db.close()
   }
