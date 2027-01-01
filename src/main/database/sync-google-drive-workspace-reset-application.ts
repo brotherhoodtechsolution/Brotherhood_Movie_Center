@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3'
 import { assertValidGoogleDriveWorkspaceResetRecord, type GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds } from './sync-google-drive-workspace-reset-acknowledgement-signature.ts'
-import { verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature.ts'
+import { createGoogleDriveWorkspaceResetRegistryDigest, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature.ts'
 import {
   advanceLocalGoogleDriveWorkspaceResetState, clearLocalGoogleDriveWorkspaceResetPending,
   getActiveLocalGoogleDriveBusinessWriteCount, readLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState
@@ -20,12 +20,22 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
 }): ApplyGoogleDriveWorkspaceResetResult {
   const active = [...input.activeDeviceIds].sort()
   const current = readLocalGoogleDriveWorkspaceResetState(input.db, input.reset.workspaceId)
-  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) throw new Error('A business write is still in progress. Reset application is paused until it completes.')
+  if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
+    clearLocalGoogleDriveWorkspaceResetPending(input.db, input.reset.resetId)
+    return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
+  }
+  if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) {
+    throw new Error('A business write is still in progress. Reset application is paused until it completes.')
+  }
   assertValidGoogleDriveWorkspaceResetRecord(input.reset, {
     workspaceId: input.reset.workspaceId,
-    currentGeneration: current.generation === input.reset.generation ? input.reset.previousGeneration : current.generation,
-    activeDeviceIds: active
+    currentGeneration: current.generation,
+    activeDeviceIds: active,
+    allowAdditionalActiveDeviceIds: true
   })
+  if (createGoogleDriveWorkspaceResetRegistryDigest(input.reset.requiredDeviceIds) !== input.reset.registryDigest) {
+    throw new Error('The shared-workspace reset registry digest is invalid. No local records were changed.')
+  }
   if (!verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(input.db, input.reset)) {
     throw new Error('The shared-workspace reset record signature is invalid. No local records were changed.')
   }
@@ -39,9 +49,6 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
     const sequence = sequences.get(id)
     return sequence === undefined || !Number.isSafeInteger(sequence) || sequence < 0
   })) throw new Error('The signed reset acknowledgement set has an invalid final sequence.')
-  if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
-    return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
-  }
   if (current.generation !== input.reset.previousGeneration) {
     throw new Error('The local workspace reset generation does not match the signed reset predecessor.')
   }
