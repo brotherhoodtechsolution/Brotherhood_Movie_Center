@@ -2,7 +2,9 @@ import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:
 import type Database from 'better-sqlite3'
 import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
 import { signLocalDeviceMessage } from './sync-device-key-storage.ts'
+import { assertValidGoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from './sync-google-drive-workspace-reset-acknowledgement.ts'
+import type { GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation.ts'
 
 const CONTEXT = 'BMC-WORKSPACE-RESET-ACK-V1:' as const
 export type UnsignedGoogleDriveWorkspaceResetAcknowledgement =
@@ -113,4 +115,31 @@ export function verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry
   } catch {
     return false
   }
+}
+
+
+/**
+ * Returns only device IDs whose acknowledgements match the reset and verify
+ * against active registered credentials. Any malformed, duplicate, or
+ * unverifiable acknowledgement pauses the entire reset rather than being
+ * silently ignored.
+ */
+export function getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds(
+  db: Database.Database,
+  reset: GoogleDriveWorkspaceResetRecord,
+  acknowledgements: readonly GoogleDriveWorkspaceResetAcknowledgement[]
+): string[] {
+  if (!Array.isArray(acknowledgements)) {
+    throw new Error('Workspace reset acknowledgement collection is invalid.')
+  }
+  const seen = new Set<string>()
+  for (const acknowledgement of acknowledgements) {
+    assertValidGoogleDriveWorkspaceResetAcknowledgement(acknowledgement, reset)
+    if (seen.has(acknowledgement.deviceId) ||
+        !verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry(db, acknowledgement)) {
+      throw new Error('A workspace reset acknowledgement is duplicated or lacks a valid active-device signature. Reset is paused.')
+    }
+    seen.add(acknowledgement.deviceId)
+  }
+  return [...seen].sort()
 }
