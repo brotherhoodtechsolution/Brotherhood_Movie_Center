@@ -1133,6 +1133,7 @@ const handleSaveDocumentSettings = async (): Promise<void> => {
           <div className="fresh-start-verification-panel">
             <strong>Administrator verification</strong>
             <p>This step only verifies the administrator and email address. It does not clear the database.</p>
+            <p className="settings-warning" role="note">Shared reset safety: every registered computer must reconnect and acknowledge its final changes. A computer that is offline or has unresolved sync changes blocks the reset. Each computer applies the reset only after it has safely received the final journal from every peer. Do not disconnect devices while the reset is pending.</p>
             <label>Current administrator password
               <input type="password" value={freshStartAdminPassword} onChange={(event) => setFreshStartAdminPassword(event.target.value)} autoComplete="current-password" />
             </label>
