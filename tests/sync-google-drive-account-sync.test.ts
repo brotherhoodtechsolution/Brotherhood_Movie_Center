@@ -8,6 +8,12 @@ import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google
 const workspaceId = '22222222-2222-4222-8222-222222222222'
 const localId = '11111111-1111-4111-8111-111111111111'
 
+const testSafeStorage = {
+  isEncryptionAvailable: () => true,
+  encryptString: (value: string) => Buffer.from(value, 'utf8'),
+  decryptString: (value: Buffer) => value.toString('utf8')
+} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage']
+
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
   if (value !== null && typeof value === 'object') {
