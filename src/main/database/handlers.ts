@@ -390,7 +390,9 @@ export function registerDatabaseHandlers(): void {
         throw new Error('The saved shared-workspace reset request is malformed. Reset is paused.')
       }
       if (currentReset.status !== 'no-reset' &&
-          (currentReset.status !== 'pending' || currentReset.record?.resetId !== record.resetId)) {
+          (!('record' in currentReset) ||
+           (currentReset.status !== 'pending' && currentReset.status !== 'applying') ||
+           currentReset.record?.resetId !== record.resetId)) {
         throw new Error('The saved reset request conflicts with the immutable Drive reset history.')
       }
       assertValidGoogleDriveWorkspaceResetRecord(record, {
