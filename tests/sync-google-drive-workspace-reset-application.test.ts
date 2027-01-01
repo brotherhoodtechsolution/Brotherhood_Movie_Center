@@ -49,8 +49,13 @@ function setup(): {
   }
   db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(localId)
   db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 5)').run(localId)
-  db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11')
-  db.prepare('UPDATE sync_device_counters SET next_sequence = 6 WHERE device_id = ?').run(localId)
+  const dayId = Number(db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11').lastInsertRowid)
+  const transactionId = Number(db.prepare(`
+    INSERT INTO daily_transactions(business_day_id, entry_order, category, unit, price, customer_name, amount_paid)
+    VALUES (?, 1, 'series_movies', 1, 10, 'Reset test customer', 5)
+  `).run(dayId).lastInsertRowid)
+  db.prepare('INSERT INTO bill_payments(transaction_id, amount, paid_at) VALUES (?, ?, ?)').run(transactionId, 5, '2027-01-01T12:02:00.000Z')
+  db.prepare('UPDATE sync_device_counters SET next_sequence = 8 WHERE device_id = ?').run(localId)
   const reset = signGoogleDriveWorkspaceResetRecord({
     protocolVersion: 1, workspaceId, resetId, generation: 1, previousGeneration: 0,
     registryDigest: createGoogleDriveWorkspaceResetRegistryDigest(devices),
@@ -60,7 +65,7 @@ function setup(): {
   markLocalGoogleDriveWorkspaceResetPending(db, { resetId, generation: 1 })
   const acknowledgements = devices.map((deviceId, index) => signGoogleDriveWorkspaceResetAcknowledgement({
     protocolVersion: 1, workspaceId, resetId, generation: 1,
-    finalSequence: index === 0 ? 6 : 8, deviceId,
+    finalSequence: index === 0 ? 8 : 9, deviceId,
     createdAt: '2027-01-01T12:01:00.000Z'
   }, privateKeys.get(deviceId)!))
   return { db, reset, acknowledgements }
@@ -74,12 +79,14 @@ test('applies a fully signed reset atomically and advances every origin cursor',
     })
     assert.deepEqual(result, { status: 'applied', generation: 1, resetId })
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM daily_transactions').get() as {count:number}).count, 0)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM bill_payments').get() as {count:number}).count, 0)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_queue').get() as {count:number}).count, 0)
     assert.equal((db.prepare('SELECT active FROM sync_workspace_reset_context WHERE id=1').get() as {active:number}).active, 0)
     assert.deepEqual(readLocalGoogleDriveWorkspaceResetState(db, workspaceId), { generation: 1, resetId })
     assert.equal(readLocalGoogleDriveWorkspaceResetPending(db), null)
     assert.deepEqual(db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors ORDER BY origin_device_id').all(), [
-      { origin_device_id: localId, last_applied_sequence: 6 },
+      { origin_device_id: localId, last_applied_sequence: 9 },
       { origin_device_id: remoteId, last_applied_sequence: 8 }
     ])
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_source_baselines').get() as {count:number}).count, 2)
