@@ -1,5 +1,10 @@
 import { createHash, sign, verify, type KeyObject } from 'node:crypto'
+import type Database from 'better-sqlite3'
+import type { SecureStorageAdapter } from './sync-device-key-storage.ts'
+import { signLocalDeviceMessage, verifyDeviceMessage } from './sync-device-key-storage.ts'
 import type { GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation.ts'
+
+const RESET_SIGNATURE_CONTEXT = 'BMC-WORKSPACE-RESET-RECORD-V1:' as const
 
 export type UnsignedGoogleDriveWorkspaceResetRecord =
   Omit<GoogleDriveWorkspaceResetRecord, 'signature'>
@@ -24,7 +29,7 @@ export function serializeGoogleDriveWorkspaceResetPayload(
 /** Digest of the frozen active-device membership used by the reset record. */
 export function createGoogleDriveWorkspaceResetRegistryDigest(activeDeviceIds: readonly string[]): string {
   if (!Array.isArray(activeDeviceIds) || activeDeviceIds.length === 0 ||
-      activeDeviceIds.some(id => typeof id !== 'string' || id.length === 0) ||
+      activeDeviceIds.some(id => typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) ||
       new Set(activeDeviceIds).size !== activeDeviceIds.length) {
     throw new Error('Cannot digest an invalid or duplicate reset device registry.')
   }
@@ -63,6 +68,50 @@ export function verifyGoogleDriveWorkspaceResetRecordSignature(
       publicKey,
       Buffer.from(signature, 'base64url')
     )
+  } catch {
+    return false
+  }
+}
+
+
+/** Signs a workspace reset record with the installation's protected device key. */
+export async function signLocalGoogleDriveWorkspaceResetRecord(input: {
+  db: Database.Database
+  safeStorage: SecureStorageAdapter
+  storageDirectory: string
+  record: UnsignedGoogleDriveWorkspaceResetRecord
+  platform?: NodeJS.Platform
+}): Promise<GoogleDriveWorkspaceResetRecord> {
+  const payload = Buffer.from(serializeGoogleDriveWorkspaceResetPayload(input.record), 'utf8')
+  try {
+    const signature = await signLocalDeviceMessage(
+      input.db, input.safeStorage, input.storageDirectory, payload,
+      input.platform ?? process.platform, RESET_SIGNATURE_CONTEXT
+    )
+    return { ...input.record, requiredDeviceIds: [...input.record.requiredDeviceIds].sort(), signature }
+  } finally {
+    payload.fill(0)
+  }
+}
+
+/** Verifies a reset record using the registered active credential for its initiator. */
+export function verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistry(
+  db: Database.Database,
+  record: GoogleDriveWorkspaceResetRecord,
+  now = new Date().toISOString()
+): boolean {
+  if (!record || typeof record.initiatorDeviceId !== 'string' ||
+      typeof record.signature !== 'string') return false
+  try {
+    const { signature, ...payloadRecord } = record
+    const payload = Buffer.from(serializeGoogleDriveWorkspaceResetPayload(payloadRecord), 'utf8')
+    try {
+      return verifyDeviceMessage(
+        db, record.initiatorDeviceId, payload, signature, now, RESET_SIGNATURE_CONTEXT
+      )
+    } finally {
+      payload.fill(0)
+    }
   } catch {
     return false
   }
