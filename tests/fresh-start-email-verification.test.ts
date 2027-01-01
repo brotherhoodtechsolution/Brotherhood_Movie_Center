@@ -175,3 +175,44 @@ test('ending an administrator session revokes its pending fresh-start authorizat
   invalidateFreshStartSession(sessionId)
   assert.equal(freshStartEmailVerification.consumeAuthorization(sessionId, scope), false)
 })
+
+test('fingerprints shared reset authorization against business state, not volatile sync state', () => {
+  const state: Record<string, unknown[]> = {
+    users: [{ id: 1, username: 'admin', password_hash: 'hash' }],
+    business_profile: [{ id: 1, email: 'admin@example.com' }],
+    business_days: [],
+    daily_transactions: [],
+    daily_expenses: [],
+    bill_payments: [],
+    orders: []
+  }
+  let syncRevision = 1
+  const database = {
+    serialize: () => Buffer.from(String(syncRevision)),
+    prepare: (sql: string) => ({
+      all: (..._parameters: unknown[]) => {
+        if (sql.includes('FROM app_settings')) return [{ setting_key: 'sync_device_id', setting_value: 'device-a' }]
+        const table = Object.keys(state).find(name => sql.includes('FROM ' + name))
+        return table ? state[table] : []
+      }
+    })
+  }
+  const before = fingerprintFreshStartDatabase(database)
+  syncRevision += 1
+  assert.equal(fingerprintFreshStartDatabase(database), before)
+  state.business_days.push({ id: 1, ethiopian_year: 2019, ethiopian_month: 1, ethiopian_day: 1 })
+  assert.notEqual(fingerprintFreshStartDatabase(database), before)
+})
+
+test('issues and verifies an email challenge for the shared-workspace reset operation', async () => {
+  const verification = new FreshStartEmailVerification(() => 2_000)
+  const sharedScope: FreshStartChallengeScope = {
+    operation: 'start-shared-workspace-reset',
+    databaseFingerprint: 'b'.repeat(64)
+  }
+  let delivered = ''
+  await verification.issue('admin-session', 'admin@example.com', sharedScope, async (_recipient, code) => {
+    delivered = code
+  })
+  assert.equal(verification.verify('admin-session', 'admin@example.com', sharedScope, delivered), true)
+})
