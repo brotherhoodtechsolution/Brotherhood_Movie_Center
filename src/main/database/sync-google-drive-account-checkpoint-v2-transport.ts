@@ -82,7 +82,7 @@ function parseReference(value: unknown, workspaceId: string, checkpointId?: stri
   const props = file.appProperties
   if (!props || typeof props !== 'object' || Array.isArray(props)) throw new Error('Google Drive checkpoint properties are missing.')
   const app = props as Record<string, unknown>
-  const size=Number(file.size),resetGeneration=app.resetGeneration===undefined?0:Number(app.resetGeneration),resetId=app.resetId===undefined||app.resetId===''?null:app.resetId
+  const size=Number(file.size),resetGeneration=app.resetGeneration===undefined?0:Number(app.resetGeneration),resetId:string|null=app.resetId===undefined||app.resetId===''?null:typeof app.resetId==='string'?app.resetId:'invalid'
   if(!Number.isSafeInteger(resetGeneration)||resetGeneration<0||(resetGeneration===0&&resetId!==null)||(resetGeneration>0&&(typeof resetId!=='string'||!UUID.test(resetId)))||typeof file.id !== 'string' || !DRIVE_ID.test(file.id) ||
       file.name !== fileName(workspaceId, String(app.checkpointId)) ||
       file.mimeType !== 'application/json' || app.productId !== PRODUCT ||

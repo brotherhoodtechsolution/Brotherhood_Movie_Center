@@ -20,6 +20,8 @@ import {
   type AccountCloudCheckpointSelectionCandidate
 } from './sync-google-drive-account-checkpoint-v2-selection.ts'
 import { importGoogleDriveAccountCheckpointV2 } from './sync-google-drive-account-checkpoint-v2-import.ts'
+import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator.ts'
+import { readLocalGoogleDriveWorkspaceResetState } from './sync-google-drive-workspace-reset-local-state.ts'
 
 const MAX_COMPATIBLE_CHECKPOINT_CANDIDATES = 16
 const MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES = 256 * 1024 * 1024
@@ -261,11 +263,23 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
       requireLocalDevice: false,
       persist: false
     })
+    const localResetState = readLocalGoogleDriveWorkspaceResetState(input.db, input.workspaceId)
+    const resetState = await inspectGoogleDriveWorkspaceReset({
+      db: input.db, accessToken, workspaceId: input.workspaceId,
+      activeDeviceIds: [...(registry.activeDeviceIds ?? [])], fetcher
+    })
+    if (resetState.status !== 'no-reset' || localResetState.generation !== 0) {
+      throw new Error('A shared-workspace reset exists or its local generation is inconsistent. Restore is paused until the reset is safely applied and a new-generation checkpoint is available.')
+    }
     // Older candidates may describe a prior registry generation. They remain
     // immutable history but cannot be selected against today's complete registry.
-    const compatibleReferences = checkpointReferences.filter(
-      reference => reference.registryDigest === registry.registryDigest
-    )
+    const compatibleReferences = checkpointReferences.filter(reference => {
+      if (reference.registryDigest !== registry.registryDigest) return false
+      if ((reference.resetGeneration ?? 0) > 0) {
+        throw new Error('A checkpoint belongs to a reset generation missing from the verified reset registry. Restore is paused.')
+      }
+      return (reference.resetGeneration ?? 0) === 0 && (reference.resetId ?? null) === null
+    })
     const totalCandidateBytes = compatibleReferences.reduce((total, reference) => total + reference.size, 0)
     if (compatibleReferences.length > MAX_COMPATIBLE_CHECKPOINT_CANDIDATES ||
         !Number.isSafeInteger(totalCandidateBytes) || totalCandidateBytes > MAX_TOTAL_CHECKPOINT_VERIFICATION_BYTES) {
@@ -290,7 +304,9 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           deviceId: registration.deviceId,
           registrationGeneration: registration.registrationGeneration
         })),
-        candidates
+        candidates,
+        workspaceResetGeneration: 0,
+        workspaceResetId: null
       })
       if (selection.status === 'conflict') {
         throw new Error(selection.reason + ' Checkpoint IDs: ' + selection.maximalCheckpointIds.join(', '))
@@ -346,6 +362,8 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
           checkpoint,
           workspaceId: input.workspaceId,
           registryDigest: registry.registryDigest,
+          workspaceResetGeneration: 0,
+          workspaceResetId: null,
           registryOrigins: registry.registrations.map(registration => ({
             deviceId: registration.deviceId,
             registrationGeneration: registration.registrationGeneration
