@@ -8,6 +8,7 @@ export interface GoogleDriveWorkspaceResetAcknowledgement {
   workspaceId: string
   resetId: string
   generation: number
+  finalSequence: number
   deviceId: string
   createdAt: string
   signature: string
@@ -21,6 +22,7 @@ export function assertValidGoogleDriveWorkspaceResetAcknowledgement(
       !UUID.test(acknowledgement.workspaceId) || acknowledgement.workspaceId !== reset.workspaceId ||
       !UUID.test(acknowledgement.resetId) || acknowledgement.resetId !== reset.resetId ||
       !Number.isSafeInteger(acknowledgement.generation) || acknowledgement.generation !== reset.generation ||
+      !Number.isSafeInteger(acknowledgement.finalSequence) || acknowledgement.finalSequence < 0 ||
       !UUID.test(acknowledgement.deviceId) || !reset.requiredDeviceIds.includes(acknowledgement.deviceId) ||
       typeof acknowledgement.createdAt !== 'string' || !Number.isFinite(Date.parse(acknowledgement.createdAt)) ||
       typeof acknowledgement.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(acknowledgement.signature)) {

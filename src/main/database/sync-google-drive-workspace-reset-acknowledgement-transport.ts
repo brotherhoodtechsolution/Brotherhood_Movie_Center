@@ -18,6 +18,7 @@ export interface GoogleDriveWorkspaceResetAcknowledgementReference {
   workspaceId: string
   resetId: string
   generation: number
+  finalSequence: number
   deviceId: string
   digest: string
 }
@@ -39,6 +40,7 @@ function validate(value: unknown, reset: GoogleDriveWorkspaceResetRecord): Googl
   const row = value as Record<string, unknown>
   if (row.protocolVersion !== 1 || row.workspaceId !== reset.workspaceId ||
       row.resetId !== reset.resetId || row.generation !== reset.generation ||
+      !Number.isSafeInteger(row.finalSequence) || Number(row.finalSequence) < 0 ||
       typeof row.deviceId !== 'string' || !UUID.test(row.deviceId) ||
       !reset.requiredDeviceIds.includes(row.deviceId) ||
       typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
@@ -95,10 +97,12 @@ function parseReference(value: unknown, reset: GoogleDriveWorkspaceResetRecord):
   if (!app || typeof app !== 'object' || Array.isArray(app)) throw new Error('Google Drive acknowledgement metadata is missing app properties.')
   const props = app as Record<string, unknown>
   const generation = Number(props.generation)
+  const finalSequence = Number(props.finalSequence)
   if (typeof file.id !== 'string' || !DRIVE_ID.test(file.id) || file.mimeType !== 'application/json' ||
       props.productId !== PRODUCT || props.recordType !== 'workspace-reset-ack' ||
       props.workspaceId !== reset.workspaceId || props.resetId !== reset.resetId ||
       !/^\d{1,10}$/.test(String(props.generation)) || generation !== reset.generation ||
+      !/^\d{1,16}$/.test(String(props.finalSequence)) || !Number.isSafeInteger(finalSequence) || finalSequence < 0 ||
       typeof props.deviceId !== 'string' || !reset.requiredDeviceIds.includes(props.deviceId) ||
       file.name !== PREFIX + reset.resetId + '-' + props.deviceId + '.json' ||
       typeof props.digest !== 'string' || !HASH.test(props.digest) ||
@@ -106,7 +110,7 @@ function parseReference(value: unknown, reset: GoogleDriveWorkspaceResetRecord):
     throw new Error('Google Drive acknowledgement metadata failed validation.')
   }
   return { fileId: file.id, workspaceId: reset.workspaceId, resetId: reset.resetId,
-    generation, deviceId: props.deviceId, digest: props.digest }
+    generation, finalSequence, deviceId: props.deviceId, digest: props.digest }
 }
 async function find(
   reset: GoogleDriveWorkspaceResetRecord,
@@ -139,6 +143,7 @@ export async function downloadGoogleDriveWorkspaceResetAcknowledgement(input: {
   if (!UUID.test(ref.workspaceId) || !UUID.test(ref.resetId) || !UUID.test(ref.deviceId) ||
       ref.workspaceId !== input.reset.workspaceId || ref.resetId !== input.reset.resetId ||
       !Number.isSafeInteger(ref.generation) || ref.generation !== input.reset.generation ||
+      !Number.isSafeInteger(ref.finalSequence) || ref.finalSequence < 0 ||
       !DRIVE_ID.test(ref.fileId) || !HASH.test(ref.digest)) throw new Error('Google Drive acknowledgement reference is invalid.')
   const url = new URL(API + '/files/' + encodeURIComponent(ref.fileId))
   url.searchParams.set('alt', 'media')
@@ -147,7 +152,7 @@ export async function downloadGoogleDriveWorkspaceResetAcknowledgement(input: {
   })
   await check(response, 'download')
   const acknowledgement = validate(await readJson<unknown>(response), input.reset)
-  if (acknowledgement.deviceId !== ref.deviceId || digest(acknowledgement) !== ref.digest) {
+  if (acknowledgement.deviceId !== ref.deviceId || acknowledgement.finalSequence !== ref.finalSequence || digest(acknowledgement) !== ref.digest) {
     throw new Error('Downloaded acknowledgement does not match its listing reference or digest.')
   }
   return acknowledgement
@@ -175,7 +180,7 @@ export async function publishGoogleDriveWorkspaceResetAcknowledgement(input: {
   const metadata = {
     name: fileName(acknowledgement), mimeType: 'application/json', parents: ['appDataFolder'],
     appProperties: { productId: PRODUCT, recordType: 'workspace-reset-ack', workspaceId: input.reset.workspaceId,
-      resetId: input.reset.resetId, generation: String(input.reset.generation), deviceId: acknowledgement.deviceId, digest: recordDigest }
+      resetId: input.reset.resetId, generation: String(input.reset.generation), finalSequence: String(acknowledgement.finalSequence), deviceId: acknowledgement.deviceId, digest: recordDigest }
   }
   const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
     JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n')
@@ -197,7 +202,7 @@ export async function publishGoogleDriveWorkspaceResetAcknowledgement(input: {
     })
     await check(response, 'upload')
     const uploaded = parseReference(await readJson<unknown>(response), input.reset)
-    if (uploaded.deviceId !== acknowledgement.deviceId || uploaded.digest !== recordDigest) {
+    if (uploaded.deviceId !== acknowledgement.deviceId || uploaded.finalSequence !== acknowledgement.finalSequence || uploaded.digest !== recordDigest) {
       throw new Error('Drive upload response does not match the acknowledgement.')
     }
     const confirmed = await find(input.reset, acknowledgement.deviceId, input.accessToken, fetcher)

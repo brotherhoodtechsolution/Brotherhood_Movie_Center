@@ -18,6 +18,7 @@ export function serializeGoogleDriveWorkspaceResetAcknowledgementPayload(
     workspaceId: acknowledgement.workspaceId,
     resetId: acknowledgement.resetId,
     generation: acknowledgement.generation,
+    finalSequence: acknowledgement.finalSequence,
     deviceId: acknowledgement.deviceId,
     createdAt: acknowledgement.createdAt
   })

@@ -24,8 +24,8 @@ import { createGoogleDriveWorkspaceResetRegistryDigest } from './sync-google-dri
 
 export type GoogleDriveWorkspaceResetCoordinationResult =
   | { status: 'no-reset'; generation: number }
-  | { status: 'pending'; generation: number; resetId: string; missingDeviceIds: string[] }
-  | { status: 'ready'; generation: number; resetId: string; acknowledgedDeviceIds: string[] }
+  | { status: 'pending'; generation: number; resetId: string; missingDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[] }
+  | { status: 'ready'; generation: number; resetId: string; acknowledgedDeviceIds: string[]; acknowledgements: GoogleDriveWorkspaceResetAcknowledgement[] }
 
 /**
  * Read-only coordinator. It never clears data or changes Drive records; it
@@ -82,7 +82,7 @@ export async function inspectGoogleDriveWorkspaceReset(input: {
   )
   const missingDeviceIds = getGoogleDriveWorkspaceResetMissingAcknowledgements(latest, acknowledgedDeviceIds)
   if (missingDeviceIds.length > 0) {
-    return { status: 'pending', generation, resetId: latest.resetId, missingDeviceIds }
+    return { status: 'pending', generation, resetId: latest.resetId, missingDeviceIds, acknowledgements }
   }
-  return { status: 'ready', generation, resetId: latest.resetId, acknowledgedDeviceIds }
+  return { status: 'ready', generation, resetId: latest.resetId, acknowledgedDeviceIds, acknowledgements }
 }

@@ -28,7 +28,7 @@ function reset(): GoogleDriveWorkspaceResetRecord {
 
 function unsigned(deviceId: string): Omit<GoogleDriveWorkspaceResetAcknowledgement, 'signature'> {
   return {
-    protocolVersion: 1 as const, workspaceId, resetId, generation: 3, deviceId,
+    protocolVersion: 1 as const, workspaceId, resetId, generation: 3, finalSequence: 17, deviceId,
     createdAt: '2027-01-01T09:01:00.000Z'
   }
 }

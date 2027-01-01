@@ -21,7 +21,7 @@ const reset: GoogleDriveWorkspaceResetRecord = {
 }
 const acknowledgement: GoogleDriveWorkspaceResetAcknowledgement = {
   protocolVersion: 1, workspaceId: reset.workspaceId, resetId: reset.resetId, generation: 1,
-  deviceId: reset.requiredDeviceIds[1]!, createdAt: '2027-01-01T08:01:00.000Z', signature: 'a'.repeat(86)
+  finalSequence: 17, deviceId: reset.requiredDeviceIds[1]!, createdAt: '2027-01-01T08:01:00.000Z', signature: 'a'.repeat(86)
 }
 function canonical(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -37,7 +37,7 @@ function metadata(): Record<string, unknown> {
     id: fileId, name: 'bmc-workspace-reset-ack-v1-' + reset.resetId + '-' + acknowledgement.deviceId + '.json',
     mimeType: 'application/json', trashed: false,
     appProperties: { productId: 'brotherhood-movie-center', recordType: 'workspace-reset-ack',
-      workspaceId: reset.workspaceId, resetId: reset.resetId, generation: '1',
+      workspaceId: reset.workspaceId, resetId: reset.resetId, generation: '1', finalSequence: String(acknowledgement.finalSequence),
       deviceId: acknowledgement.deviceId, digest }
   }
 }
@@ -103,7 +103,7 @@ test('lists acknowledgements scoped to the exact reset and generation', async ()
 
 test('downloads and checks acknowledgement content digest', async () => {
   const reference = { fileId, workspaceId: reset.workspaceId, resetId: reset.resetId,
-    generation: 1, deviceId: acknowledgement.deviceId, digest }
+    generation: 1, finalSequence: acknowledgement.finalSequence, deviceId: acknowledgement.deviceId, digest }
   const result = await downloadGoogleDriveWorkspaceResetAcknowledgement({
     accessToken: token, reset, reference, fetcher: async () => response(acknowledgement)
   })
@@ -135,6 +135,7 @@ test('accepts only signatures from the exact active registered device credential
       workspaceId: acknowledgement.workspaceId,
       resetId: acknowledgement.resetId,
       generation: acknowledgement.generation,
+      finalSequence: acknowledgement.finalSequence,
       deviceId: acknowledgement.deviceId,
       createdAt: acknowledgement.createdAt
     },
@@ -163,6 +164,7 @@ test('rejects reset acknowledgement signatures from revoked or unknown devices',
       workspaceId: acknowledgement.workspaceId,
       resetId: acknowledgement.resetId,
       generation: acknowledgement.generation,
+      finalSequence: acknowledgement.finalSequence,
       deviceId: acknowledgement.deviceId,
       createdAt: acknowledgement.createdAt
     },
@@ -182,6 +184,7 @@ test('returns only verified acknowledgements for the exact reset and active devi
     workspaceId: acknowledgement.workspaceId,
     resetId: acknowledgement.resetId,
     generation: acknowledgement.generation,
+    finalSequence: acknowledgement.finalSequence,
     deviceId: acknowledgement.deviceId,
     createdAt: acknowledgement.createdAt
   } as const
