@@ -23,3 +23,27 @@ export function recordImportedGoogleDriveWorkspaceResetState(db:Database.Databas
  const k=keys(input.workspaceId),save=db.prepare(`INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=CURRENT_TIMESTAMP`)
  save.run(k.generation,String(input.generation));save.run(k.resetId,input.resetId);return{generation:input.generation,resetId:input.resetId}
 }
+
+/** Freeze business writes before signing a final-sequence acknowledgement. */
+export function markLocalGoogleDriveWorkspaceResetPending(db: Database.Database, input: { resetId: string; generation: number }): void {
+  if (!UUID.test(input.resetId) || !Number.isSafeInteger(input.generation) || input.generation < 1) throw new Error('The pending shared-workspace reset marker is invalid.')
+  const rows = db.prepare("SELECT setting_key AS key, setting_value AS value FROM app_settings WHERE setting_key IN ('google_drive_workspace_reset_pending_id','google_drive_workspace_reset_pending_generation')").all() as Array<{key:string;value:string}>
+  const values = new Map(rows.map(row => [row.key,row.value]))
+  const oldId=values.get('google_drive_workspace_reset_pending_id'),oldGeneration=values.get('google_drive_workspace_reset_pending_generation')
+  if ((oldId && oldId !== input.resetId) || (oldGeneration && Number(oldGeneration) !== input.generation)) throw new Error('A different shared-workspace reset is already pending on this computer.')
+  const save=db.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=CURRENT_TIMESTAMP")
+  save.run('google_drive_workspace_reset_pending_id',input.resetId)
+  save.run('google_drive_workspace_reset_pending_generation',String(input.generation))
+}
+export function readLocalGoogleDriveWorkspaceResetPending(db: Database.Database): {resetId:string;generation:number}|null {
+  const rows=db.prepare("SELECT setting_key AS key,setting_value AS value FROM app_settings WHERE setting_key IN ('google_drive_workspace_reset_pending_id','google_drive_workspace_reset_pending_generation')").all() as Array<{key:string;value:string}>
+  const values=new Map(rows.map(row=>[row.key,row.value]))
+  const resetId=values.get('google_drive_workspace_reset_pending_id'),raw=values.get('google_drive_workspace_reset_pending_generation')
+  if(resetId===undefined&&raw===undefined)return null
+  const generation=raw===undefined?NaN:Number(raw)
+  if(typeof resetId!=='string'||!UUID.test(resetId)||!Number.isSafeInteger(generation)||generation<1)throw new Error('The pending shared-workspace reset marker is inconsistent. Business writes are blocked.')
+  return{resetId,generation}
+}
+export function clearLocalGoogleDriveWorkspaceResetPending(db: Database.Database): void {
+  db.prepare("DELETE FROM app_settings WHERE setting_key IN ('google_drive_workspace_reset_pending_id','google_drive_workspace_reset_pending_generation')").run()
+}
