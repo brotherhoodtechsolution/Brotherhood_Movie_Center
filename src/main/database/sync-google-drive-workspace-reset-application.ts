@@ -60,6 +60,24 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
   if (!counter || counter.next_sequence !== localSequence) {
     throw new Error('Local journal sequence changed after its signed reset acknowledgement. Reset application is paused.')
   }
+  // Never advance a remote receive cursor past journal events this computer has
+  // not durably applied. A signed final sequence proves the origin is frozen;
+  // it does not prove every peer has received that origin's final events.
+  for (const deviceId of input.reset.requiredDeviceIds) {
+    if (deviceId === local.setting_value) continue
+    const finalSequence = sequences.get(deviceId)!
+    const cursor = input.db.prepare(`
+      SELECT last_applied_sequence FROM sync_cloud_receive_cursors
+      WHERE workspace_id = ? AND origin_device_id = ?
+    `).get(input.reset.workspaceId, deviceId) as { last_applied_sequence: number } | undefined
+    const syncState = input.db.prepare(
+      'SELECT last_server_sequence, sync_status FROM sync_state WHERE device_id = ?'
+    ).get(deviceId) as { last_server_sequence: number; sync_status: string } | undefined
+    if (!cursor || !syncState || cursor.last_applied_sequence !== finalSequence ||
+        syncState.last_server_sequence !== finalSequence || syncState.sync_status !== 'idle') {
+      throw new Error('This computer has not applied every peer journal event covered by the signed reset acknowledgements. Reset application is paused without deleting data.')
+    }
+  }
   const apply = input.db.transaction(() => {
     input.db.prepare('UPDATE sync_apply_context SET active = 1 WHERE id = 1').run()
     input.db.prepare('UPDATE sync_workspace_reset_context SET active = 1 WHERE id = 1').run()
