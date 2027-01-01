@@ -1459,3 +1459,54 @@ test('does not publish a checkpoint while an empty initial Drive scan still has 
     db.close()
   }
 })
+
+
+test('pauses business publication and receive while a shared reset awaits device acknowledgements', async () => {
+  const db = fixture()
+  let publishCalls = 0
+  let receiveCalls = 0
+  let resetInspectionCalls = 0
+  try {
+    await assert.rejects(
+      runGoogleDriveAccountSync({
+        db,
+        safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+        workspaceId,
+        dependencies: {
+          getAccessToken: async () => 'valid-test-access-token-123456',
+          reconcileDeviceRegistry: async () => ({
+            registrations: [],
+            credentialBindings: [],
+            registeredDeviceIds: new Set([localId]),
+            activeDeviceIds: new Set([localId]),
+            pendingRetirements: [],
+            registryDigest: 'a'.repeat(64)
+          }) as never,
+          inspectWorkspaceReset: async () => {
+            resetInspectionCalls += 1
+            return {
+              status: 'pending' as const,
+              generation: 1,
+              resetId: '33333333-3333-4333-8333-333333333333',
+              missingDeviceIds: [localId]
+            }
+          },
+          publishChange: async () => {
+            publishCalls += 1
+            return { status: 'published' as const } as never
+          },
+          receiveChanges: async () => {
+            receiveCalls += 1
+            return { discovered: 0, applied: 0, conflicts: 0, waitingForSequence: 0, skippedOwnChanges: 0 }
+          }
+        }
+      }),
+      /shared-workspace reset is awaiting acknowledgements/
+    )
+    assert.equal(resetInspectionCalls, 1)
+    assert.equal(publishCalls, 0)
+    assert.equal(receiveCalls, 0)
+  } finally {
+    db.close()
+  }
+})
