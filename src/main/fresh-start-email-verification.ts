@@ -19,13 +19,16 @@ export function fingerprintFreshStartDatabase(database: {
     try { businessState[table] = database.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all() }
     catch { businessState[table] = [] }
   }
-  let resetSettings: unknown[] = []
-  try {
-    resetSettings = database.prepare('SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN (?, ?, ?, ?, ?) ORDER BY setting_key').all(
-      'sync_device_id', 'google_drive_auto_workspace_id', 'fresh_start_smtp_sender_email',
-      'fresh_start_smtp_app_password_encrypted', 'google_drive_workspace_reset_initiated_record'
-    )
-  } catch { resetSettings = [] }
+  const resetSettings: unknown[] = (() => {
+    try {
+      return database.prepare('SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN (?, ?, ?, ?, ?) ORDER BY setting_key').all(
+        'sync_device_id', 'google_drive_auto_workspace_id', 'fresh_start_smtp_sender_email',
+        'fresh_start_smtp_app_password_encrypted', 'google_drive_workspace_reset_initiated_record'
+      )
+    } catch {
+      return []
+    }
+  })()
   return createHash('sha256').update(JSON.stringify({ businessState, resetSettings })).digest('hex')
 }
 
