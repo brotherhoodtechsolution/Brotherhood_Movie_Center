@@ -21,7 +21,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
   const active = [...input.activeDeviceIds].sort()
   const current = readLocalGoogleDriveWorkspaceResetState(input.db, input.reset.workspaceId)
   if (current.generation === input.reset.generation && current.resetId === input.reset.resetId) {
-    clearLocalGoogleDriveWorkspaceResetPending(input.db, input.reset.resetId)
+    clearLocalGoogleDriveWorkspaceResetPending(input.db)
     return { status: 'already-applied', generation: current.generation, resetId: input.reset.resetId }
   }
   if (getActiveLocalGoogleDriveBusinessWriteCount() !== 0) {
