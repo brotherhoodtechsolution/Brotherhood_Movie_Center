@@ -190,7 +190,7 @@ test('fingerprints shared reset authorization against business state, not volati
   const database = {
     serialize: () => Buffer.from(String(syncRevision)),
     prepare: (sql: string) => ({
-      all: (..._parameters: unknown[]) => {
+      all: () => {
         if (sql.includes('FROM app_settings')) return [{ setting_key: 'sync_device_id', setting_value: 'device-a' }]
         const table = Object.keys(state).find(name => sql.includes('FROM ' + name))
         return table ? state[table] : []
