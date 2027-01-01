@@ -77,7 +77,7 @@ test('applies a fully signed reset atomically and advances every origin cursor',
   const { db, reset, acknowledgements } = setup()
   try {
     const result = applyGoogleDriveWorkspaceResetLocally({
-      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
+      db, reset, acknowledgements, activeDeviceIds: [localId, remoteId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee']
     })
     assert.deepEqual(result, { status: 'applied', generation: 1, resetId })
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 0)
@@ -128,12 +128,12 @@ test('refuses to reset while a signed peer final sequence has not been received'
   }
 })
 
-test('refuses a changed active registry instead of excluding a newly registered computer', () => {
+test('refuses to reset when a frozen computer is missing from the active registry', () => {
   const { db, reset, acknowledgements } = setup()
   try {
     assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
       db, reset, acknowledgements,
-      activeDeviceIds: [localId, remoteId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee']
+      activeDeviceIds: [localId]
     }), /membership does not match/)
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
     assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
