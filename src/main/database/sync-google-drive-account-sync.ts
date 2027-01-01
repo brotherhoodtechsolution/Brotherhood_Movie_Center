@@ -14,6 +14,7 @@ import { buildGoogleDriveAccountDeviceAcknowledgements } from './sync-google-dri
 import { publishGoogleDriveAccountDeviceAcknowledgement } from './sync-google-drive-account-acknowledgement-transport.ts'
 import { verifyGoogleDriveAccountAcknowledgements } from './sync-google-drive-account-acknowledgement-verifier.ts'
 import { reconcileGoogleDriveAccountDeviceRegistry } from './sync-google-drive-account-device-registry.ts'
+import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-reset-coordinator.ts'
 import { createLocalGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-service.ts'
 import { publishGoogleDriveAccountDeviceRetirementAcknowledgement } from './sync-google-drive-account-device-retirement-acknowledgement-transport.ts'
 import { buildGoogleDriveAccountDeviceRegistration } from './sync-google-drive-account-device-registration.ts'
@@ -55,6 +56,7 @@ type SyncDependencies = {
   publishAcknowledgement?: typeof publishGoogleDriveAccountDeviceAcknowledgement
   verifyAcknowledgements?: typeof verifyGoogleDriveAccountAcknowledgements
   reconcileDeviceRegistry?: typeof reconcileGoogleDriveAccountDeviceRegistry
+  inspectWorkspaceReset?: typeof inspectGoogleDriveWorkspaceReset
   buildRetirementAcknowledgement?: typeof createLocalGoogleDriveAccountDeviceRetirementAcknowledgement
   publishRetirementAcknowledgement?: typeof publishGoogleDriveAccountDeviceRetirementAcknowledgement
   createRetirementEvent?: typeof createGoogleDriveAccountDeviceRetirementEventV2
@@ -384,6 +386,26 @@ export function runGoogleDriveAccountSync(input: {
               db: input.db, accessToken, workspaceId: input.workspaceId
             })
       const registeredDeviceIds = registry?.registeredDeviceIds
+      // A reset record is a hard sync fence. Until the coordinated reset has
+      // been durably applied and acknowledged by every registered computer,
+      // never publish or receive business records that could resurrect data.
+      if (registry?.activeDeviceIds) {
+        const reset = await (input.dependencies?.inspectWorkspaceReset ?? inspectGoogleDriveWorkspaceReset)({
+          db: input.db,
+          accessToken,
+          workspaceId: input.workspaceId,
+          activeDeviceIds: [...registry.activeDeviceIds]
+        })
+        if (reset.status !== 'no-reset') {
+          throw new Error(
+            reset.status === 'pending'
+              ? 'A shared-workspace reset is awaiting acknowledgements from every registered computer. Business synchronization is paused to prevent old records from returning.'
+              : 'A shared-workspace reset is fully acknowledged but has not yet been applied safely on this computer. Business synchronization is paused.'
+          )
+        }
+      } else if (!input.dependencies?.receiveChanges) {
+        throw new Error('The verified active device registry is unavailable; shared-workspace reset safety cannot be established.')
+      }
       let publishedCount = 0
       if (input.dependencies?.publishChange) {
         // Preserve the single-record injection seam used by focused coordinator tests.
