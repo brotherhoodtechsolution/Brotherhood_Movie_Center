@@ -9,7 +9,7 @@ const RESET_AUTHORIZATION_TTL_MS = 3 * 60 * 1000
 
 export function fingerprintFreshStartDatabase(database: {
   serialize: () => Uint8Array
-  prepare?: (sql: string) => { all: (...parameters: unknown[]) => unknown[] }
+  prepare?: (sql: string) => { all: () => unknown[] }
 }): string {
   if (!database.prepare) return createHash('sha256').update(database.serialize()).digest('hex')
   // Ignore volatile sync cursors and timestamps; authorization remains bound to actual business/account state.
@@ -21,10 +21,7 @@ export function fingerprintFreshStartDatabase(database: {
   }
   const resetSettings: unknown[] = (() => {
     try {
-      return database.prepare('SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN (?, ?, ?, ?, ?) ORDER BY setting_key').all(
-        'sync_device_id', 'google_drive_auto_workspace_id', 'fresh_start_smtp_sender_email',
-        'fresh_start_smtp_app_password_encrypted', 'google_drive_workspace_reset_initiated_record'
-      )
+      return database.prepare("SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('sync_device_id', 'google_drive_auto_workspace_id', 'fresh_start_smtp_sender_email', 'fresh_start_smtp_app_password_encrypted', 'google_drive_workspace_reset_initiated_record') ORDER BY setting_key").all()
     } catch {
       return []
     }
