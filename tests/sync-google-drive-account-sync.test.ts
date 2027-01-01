@@ -6,6 +6,15 @@ import { beginGoogleDriveAccountSyncShutdown, cancelGoogleDriveAccountSyncShutdo
 import { createGoogleDriveSyncScheduler } from '../src/main/database/sync-google-drive-scheduler.ts'
 
 const workspaceId = '22222222-2222-4222-8222-222222222222'
+const testSafeStorage = {
+  isAsyncEncryptionAvailable: () => false,
+  isEncryptionAvailable: () => false,
+  encryptString: (_value: string) => Buffer.from(''),
+  decryptString: (_value: Buffer) => '',
+  encryptStringAsync: async (_value: string) => Buffer.from(''),
+  decryptStringAsync: async (_value: Buffer) => ''
+} as unknown as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage']
+
 const localId = '11111111-1111-4111-8111-111111111111'
 
 function canonical(value: unknown): unknown {
@@ -102,7 +111,7 @@ test('manual and scheduled entry points join one in-flight account sync cycle', 
   let receiveCalls = 0
   const input = {
     db,
-    safeStorage: {} as Parameters<typeof runGoogleDriveAccountSync>[0]['safeStorage'],
+    safeStorage: testSafeStorage,
     workspaceId,
     dependencies: {
       getAccessToken: async () => {
