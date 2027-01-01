@@ -38,10 +38,16 @@ function setup(): {
       ) VALUES (?, ?, 'Ed25519', ?, ?, 'active', CURRENT_TIMESTAMP)
     `).run(randomUUID(), deviceId, publicKey.toString('base64'), createHash('sha256').update(publicKey).digest('hex'))
   }
-  db.prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_device_id', ?)").run(localId)
+  db.prepare('DELETE FROM devices').run()
+  db.prepare('DELETE FROM sync_state').run()
+  db.prepare('DELETE FROM sync_device_counters').run()
+  db.prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'sync_device_id'").run(localId)
+  db.prepare('INSERT INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(localId, localId, 'active')
+  db.prepare('INSERT INTO devices(id, device_name, status) VALUES (?, ?, ?)').run(remoteId, remoteId, 'active')
+  db.prepare('INSERT INTO sync_state(device_id) VALUES (?)').run(localId)
   db.prepare('INSERT INTO sync_device_counters(device_id, next_sequence) VALUES (?, 5)').run(localId)
   db.prepare('INSERT INTO business_days(ethiopian_year, ethiopian_month, ethiopian_day, gregorian_date) VALUES (2019, 1, 1, ?)').run('2026-09-11')
-  db.prepare('UPDATE sync_device_counters SET next_sequence = 5 WHERE device_id = ?').run(localId)
+  db.prepare('UPDATE sync_device_counters SET next_sequence = 6 WHERE device_id = ?').run(localId)
   const reset = signGoogleDriveWorkspaceResetRecord({
     protocolVersion: 1, workspaceId, resetId, generation: 1, previousGeneration: 0,
     registryDigest: createGoogleDriveWorkspaceResetRegistryDigest(devices),
@@ -51,7 +57,7 @@ function setup(): {
   markLocalGoogleDriveWorkspaceResetPending(db, { resetId, generation: 1 })
   const acknowledgements = devices.map((deviceId, index) => signGoogleDriveWorkspaceResetAcknowledgement({
     protocolVersion: 1, workspaceId, resetId, generation: 1,
-    finalSequence: index === 0 ? 5 : 8, deviceId,
+    finalSequence: index === 0 ? 6 : 8, deviceId,
     createdAt: '2027-01-01T12:01:00.000Z'
   }, privateKeys.get(deviceId)!))
   return { db, reset, acknowledgements }
@@ -69,7 +75,7 @@ test('applies a fully signed reset atomically and advances every origin cursor',
     assert.deepEqual(readLocalGoogleDriveWorkspaceResetState(db, workspaceId), { generation: 1, resetId })
     assert.equal(readLocalGoogleDriveWorkspaceResetPending(db), null)
     assert.deepEqual(db.prepare('SELECT origin_device_id, last_applied_sequence FROM sync_cloud_receive_cursors ORDER BY origin_device_id').all(), [
-      { origin_device_id: localId, last_applied_sequence: 5 },
+      { origin_device_id: localId, last_applied_sequence: 6 },
       { origin_device_id: remoteId, last_applied_sequence: 8 }
     ])
     assert.equal((db.prepare('SELECT COUNT(*) AS count FROM sync_cloud_snapshot_source_baselines').get() as {count:number}).count, 2)
