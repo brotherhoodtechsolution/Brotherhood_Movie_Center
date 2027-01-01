@@ -8,7 +8,7 @@ import {
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-transport.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
 import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
-import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds, signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
+import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds, signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'\nimport { signGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from '../src/main/database/sync-google-drive-workspace-reset-signature.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
 const reset: GoogleDriveWorkspaceResetRecord = {
@@ -200,4 +200,32 @@ test('returns only verified acknowledgements for the exact reset and active devi
     ),
     /lacks a valid active-device signature/
   )
+})
+
+
+test('verifies reset-record signatures against active device credentials without mutating the database', () => {
+  const pair = generateKeyPairSync('ed25519')
+  const publicDer = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const fingerprint = createHash('sha256').update(Buffer.from(publicDer, 'base64')).digest('hex')
+  const { signature: _signature, ...unsignedRecord } = reset
+  const signedRecord = signGoogleDriveWorkspaceResetRecord(unsignedRecord, pair.privateKey)
+  let reads = 0
+  const db = {
+    prepare: (sql: string) => {
+      assert.match(sql, /device_credentials/)
+      assert.match(sql, /d\.status = 'active'/)
+      return { get: (deviceId: string) => {
+        reads += 1
+        return deviceId === reset.initiatorDeviceId
+          ? { public_key_der_base64: publicDer, key_fingerprint_sha256: fingerprint }
+          : undefined
+      } }
+    }
+  } as unknown as import('better-sqlite3').Database
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(db, signedRecord), true)
+  assert.equal(reads, 1)
+  assert.equal(verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly(db, {
+    ...signedRecord, generation: signedRecord.generation + 1
+  }), false)
+  assert.equal(reads, 2)
 })
