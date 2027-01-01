@@ -127,3 +127,17 @@ test('refuses to reset while a signed peer final sequence has not been received'
     db.close()
   }
 })
+
+test('refuses a changed active registry instead of excluding a newly registered computer', () => {
+  const { db, reset, acknowledgements } = setup()
+  try {
+    assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
+      db, reset, acknowledgements,
+      activeDeviceIds: [localId, remoteId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee']
+    }), /membership does not match/)
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM business_days').get() as {count:number}).count, 1)
+    assert.equal(readLocalGoogleDriveWorkspaceResetState(db, workspaceId).generation, 0)
+  } finally {
+    db.close()
+  }
+})
