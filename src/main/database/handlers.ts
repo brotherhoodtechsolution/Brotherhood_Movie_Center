@@ -25,7 +25,7 @@ import { inspectGoogleDriveWorkspaceReset } from './sync-google-drive-workspace-
 import { signLocalGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from './sync-google-drive-workspace-reset-signature'
 import { assertValidGoogleDriveWorkspaceResetRecord, type GoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-generation'
 import { publishGoogleDriveWorkspaceResetRecord } from './sync-google-drive-workspace-reset-transport'
-import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, readLocalGoogleDriveWorkspaceResetPending, beginLocalGoogleDriveBusinessWrite } from './sync-google-drive-workspace-reset-local-state'
+import { markLocalGoogleDriveWorkspaceResetPending, readLocalGoogleDriveWorkspaceResetState, beginLocalGoogleDriveBusinessWrite } from './sync-google-drive-workspace-reset-local-state'
 
 const requiredBackupColumns = {
   business_days: ['id', 'ethiopian_year', 'ethiopian_month', 'ethiopian_day', 'sync_id', 'version', 'updated_at'],
