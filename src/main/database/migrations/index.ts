@@ -36,6 +36,7 @@ import { orderDeletionSyncMigration } from './033_order_deletion_sync.ts'
 import { accountEncryptionKeyStateMigration } from './034_account_encryption_key_state.ts'
 import { userAccountSyncIdentityMigration } from './035_user_account_sync_identity.ts'
 import { accountUserEventLedgerMigration } from './036_account_user_event_ledger.ts'
+import { sharedWorkspaceResetContextMigration } from './037_shared_workspace_reset_context.ts'
 
 export interface Migration {
   version: number
@@ -79,7 +80,8 @@ const migrations: Migration[] = [
   orderDeletionSyncMigration,
   accountEncryptionKeyStateMigration,
   userAccountSyncIdentityMigration,
-  accountUserEventLedgerMigration
+  accountUserEventLedgerMigration,
+  sharedWorkspaceResetContextMigration
 ]
 
 export function runMigrations(db: Database.Database): void {

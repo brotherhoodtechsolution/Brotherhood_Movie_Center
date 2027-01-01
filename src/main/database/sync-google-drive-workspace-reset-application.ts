@@ -62,6 +62,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
   }
   const apply = input.db.transaction(() => {
     input.db.prepare('UPDATE sync_apply_context SET active = 1 WHERE id = 1').run()
+    input.db.prepare('UPDATE sync_workspace_reset_context SET active = 1 WHERE id = 1').run()
     try {
       input.db.exec(`
         DELETE FROM bill_payments;
@@ -115,6 +116,7 @@ export function applyGoogleDriveWorkspaceResetLocally(input: {
       })
       clearLocalGoogleDriveWorkspaceResetPending(input.db)
     } finally {
+      input.db.prepare('UPDATE sync_workspace_reset_context SET active = 0 WHERE id = 1').run()
       input.db.prepare('UPDATE sync_apply_context SET active = 0 WHERE id = 1').run()
     }
   })
