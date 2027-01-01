@@ -369,6 +369,8 @@ export function createAccountCloudCheckpointV2(input: {
   createdAt?: string
   /** Digest returned by the complete cloud registry and signed-credential verification in this sync cycle. */
   verifiedRegistryDigest?: string
+  workspaceResetGeneration?: number
+  workspaceResetId?: string | null
 }): AccountCloudCheckpointV2 {
   assertUuid(input.workspaceId, 'workspace ID')
   const createdAt = input.createdAt ?? new Date().toISOString()
@@ -379,6 +381,8 @@ export function createAccountCloudCheckpointV2(input: {
   const capture = input.db.transaction(() => {
     const { originBaselines, registryDigest } = readOriginBaselines(input.db, input.workspaceId, input.verifiedRegistryDigest)
     const resetState=readLocalGoogleDriveWorkspaceResetState(input.db,input.workspaceId)
+    if(input.workspaceResetGeneration!==undefined&&input.workspaceResetGeneration!==resetState.generation)throw new Error('Checkpoint capture reset generation changed during the sync cycle.')
+    if(input.workspaceResetId!==undefined&&input.workspaceResetId!==resetState.resetId)throw new Error('Checkpoint capture reset identity changed during the sync cycle.')
     const snapshot = createSyncBootstrapSnapshot(input.db)
     return {
       protocolVersion: 2 as const,

@@ -30,7 +30,7 @@ function canonical(value: unknown): unknown {
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
 }
-function candidate(localSequence: number, remoteSequence: number, checkpointId: string, createdAt: string): AccountCloudCheckpointSelectionCandidate {
+function candidate(localSequence: number, remoteSequence: number, checkpointId: string, createdAt: string, resetGeneration = 0, resetId: string | null = null): AccountCloudCheckpointSelectionCandidate {
   const snapshotBody: Omit<SyncBootstrapSnapshot, 'contentSha256'> = {
     protocolVersion: 1,
     snapshotId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
@@ -51,8 +51,8 @@ function candidate(localSequence: number, remoteSequence: number, checkpointId: 
     checkpointId,
     workspaceId,
     registryDigest,
-    resetGeneration:0,
-    resetId:null,
+    resetGeneration,
+    resetId,
     createdAt,
     snapshot,
     originBaselines: [
@@ -119,4 +119,21 @@ test('returns no-candidates for an empty verified listing', () => {
   assert.deepEqual(selectDominantAccountCloudCheckpointV2({
     workspaceId, registryDigest, registryOrigins,workspaceResetGeneration:0,workspaceResetId:null,candidates: []
   }), { status: 'no-candidates' })
+})
+
+test('excludes immutable checkpoints from earlier workspace reset generations', () => {
+  const preReset = candidate(12, 5, id('9'), '2026-12-26T10:00:00.000Z')
+  const result = selectDominantAccountCloudCheckpointV2({
+    workspaceId, registryDigest, registryOrigins, workspaceResetGeneration: 1,
+    workspaceResetId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', candidates: [preReset]
+  })
+  assert.deepEqual(result, { status: 'no-candidates' })
+})
+
+test('rejects a checkpoint claiming a future reset generation', () => {
+  const future = candidate(12, 5, id('a'), '2026-12-26T10:00:00.000Z', 2, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
+  assert.throws(() => selectDominantAccountCloudCheckpointV2({
+    workspaceId, registryDigest, registryOrigins, workspaceResetGeneration: 1,
+    workspaceResetId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', candidates: [future]
+  }), /future shared-workspace reset generation/)
 })

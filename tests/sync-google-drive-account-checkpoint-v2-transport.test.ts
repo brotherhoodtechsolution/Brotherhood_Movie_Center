@@ -104,6 +104,8 @@ test('publishes an immutable v2 candidate and verifies the downloaded checkpoint
   })
   assert.equal(reference.checkpointId, checkpointId)
   assert.equal(reference.contentSha256, checkpoint.contentSha256)
+  assert.equal(reference.resetGeneration, 0)
+  assert.equal(reference.resetId, null)
   assert.equal(uploadCount, 1)
   const restored = await downloadGoogleDriveAccountCheckpointV2Candidate({
     accessToken: token, reference, fetcher: fetcher()

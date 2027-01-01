@@ -396,3 +396,21 @@ test('rolls back the imported checkpoint when the atomic recovery marker cannot 
     receiver.close()
   }
 })
+
+test('rejects a pre-reset checkpoint when the verified workspace generation has advanced', () => {
+  const source = sourceDatabase()
+  const receiver = database()
+  try {
+    const checkpoint = createAccountCloudCheckpointV2({ db: source, workspaceId })
+    assert.throws(() => importGoogleDriveAccountCheckpointV2({
+      db: receiver, checkpoint, workspaceId, registryDigest: checkpoint.registryDigest,
+      workspaceResetGeneration: 1, workspaceResetId: '44444444-4444-4444-8444-444444444444',
+      registryOrigins: [
+        { deviceId: sourceId, registrationGeneration: 1 },
+        { deviceId: remoteId, registrationGeneration: 1 }
+      ],
+      driveFileId: 'drive_checkpoint_file_0000000000', fileSha256: 'a'.repeat(64)
+    }), /does not match the verified workspace/)
+    assert.equal((receiver.prepare('SELECT COUNT(*) AS count FROM business_days').get() as { count: number }).count, 0)
+  } finally { source.close(); receiver.close() }
+})
