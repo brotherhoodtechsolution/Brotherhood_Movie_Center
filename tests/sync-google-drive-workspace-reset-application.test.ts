@@ -95,6 +95,10 @@ test('applies a fully signed reset atomically and advances every origin cursor',
     assert.deepEqual(applyGoogleDriveWorkspaceResetLocally({
       db, reset, acknowledgements, activeDeviceIds: [localId, remoteId]
     }), { status: 'already-applied', generation: 1, resetId })
+    assert.throws(() => applyGoogleDriveWorkspaceResetLocally({
+      db, reset: { ...reset, signature: 'z'.repeat(86) }, acknowledgements,
+      activeDeviceIds: [localId, remoteId]
+    }), /reset record signature is invalid/)
   } finally {
     db.close()
   }
