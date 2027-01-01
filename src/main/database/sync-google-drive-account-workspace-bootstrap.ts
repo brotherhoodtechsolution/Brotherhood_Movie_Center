@@ -268,13 +268,13 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
       db: input.db, accessToken, workspaceId: input.workspaceId,
       activeDeviceIds: [...(registry.activeDeviceIds ?? [])], fetcher
     })
-    if (resetState.status === 'pending') {
+    if (resetState.status === 'pending' || resetState.status === 'applying') {
       throw new Error('A shared-workspace reset is still waiting for computer acknowledgements. Restore is paused.')
     }
     if (resetState.status === 'no-reset' && localResetState.generation !== 0) {
       throw new Error('The local computer has reset history missing from the verified Drive reset registry. Restore is paused.')
     }
-    if (resetState.status === 'ready' && localResetState.generation !== 0 &&
+    if (resetState.status === 'applied' && localResetState.generation !== 0 &&
         (localResetState.generation !== resetState.generation || localResetState.resetId !== resetState.resetId)) {
       throw new Error('The local computer reset generation conflicts with the verified Drive reset registry. Restore is paused.')
     }
@@ -402,7 +402,7 @@ export async function initializeGoogleDriveAccountWorkspace(input: {
         }
       }
     }
-    if (resetState.status === 'ready' && workspaceResetGeneration > 0) {
+    if (resetState.status === 'applied' && workspaceResetGeneration > 0) {
       throw new Error('The verified reset has no checkpoint for its current generation yet. Restore is paused rather than falling back to pre-reset business data.')
     }
   }
