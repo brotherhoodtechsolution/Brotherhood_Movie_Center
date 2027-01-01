@@ -108,7 +108,12 @@ function parseReference(value: unknown, reset: GoogleDriveWorkspaceResetRecord):
   return { fileId: file.id, workspaceId: reset.workspaceId, resetId: reset.resetId,
     generation, deviceId: props.deviceId, digest: props.digest }
 }
-async function find(reset: GoogleDriveWorkspaceResetRecord, deviceId: string, token: string, fetcher: typeof fetch) {
+async function find(
+  reset: GoogleDriveWorkspaceResetRecord,
+  deviceId: string,
+  token: string,
+  fetcher: typeof fetch
+): Promise<GoogleDriveWorkspaceResetAcknowledgementReference[]> {
   const url = new URL(API + '/files')
   url.searchParams.set('spaces', 'appDataFolder')
   url.searchParams.set('q', "name = '" + fileName({ resetId: reset.resetId, deviceId }) +
