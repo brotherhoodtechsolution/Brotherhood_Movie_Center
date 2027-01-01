@@ -34,6 +34,26 @@ export async function createLocalGoogleDriveWorkspaceResetAcknowledgement(input:
       !Number.isSafeInteger(counter.next_sequence) || counter.next_sequence < 0) {
     throw new Error('This computer has incomplete device sequence state and cannot acknowledge the reset.')
   }
+  // The acknowledgement freezes this device's final sequence. Do not sign it
+  // until every locally queued event through that sequence is verified in Drive.
+  const priorBaseline = input.db.prepare(`
+    SELECT last_sequence FROM sync_cloud_snapshot_source_baselines
+    WHERE workspace_id = ? AND origin_device_id = ?
+  `).get(input.reset.workspaceId, local.setting_value) as { last_sequence: number } | undefined
+  const baseline = priorBaseline?.last_sequence ?? 0
+  const coverage = input.db.prepare(`
+    SELECT COUNT(*) AS count, MIN(device_sequence) AS minimum, MAX(device_sequence) AS maximum
+    FROM sync_cloud_publications
+    WHERE origin_device_id = ? AND device_sequence > ? AND device_sequence <= ?
+  `).get(local.setting_value, baseline, counter.next_sequence) as {
+    count: number; minimum: number | null; maximum: number | null
+  }
+  const expectedCount = counter.next_sequence - baseline
+  if (!Number.isSafeInteger(baseline) || baseline < 0 || baseline > counter.next_sequence ||
+      coverage.count !== expectedCount ||
+      (expectedCount > 0 && (coverage.minimum !== baseline + 1 || coverage.maximum !== counter.next_sequence))) {
+    throw new Error('This computer must publish and verify every local journal event before it can acknowledge the shared reset.')
+  }
   const settingKey = 'google_drive_workspace_reset_ack:' + input.reset.resetId
   const readStored = (): GoogleDriveWorkspaceResetAcknowledgement | null => {
     const row = input.db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?')
