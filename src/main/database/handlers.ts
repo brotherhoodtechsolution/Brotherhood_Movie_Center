@@ -194,6 +194,15 @@ export function registerDatabaseHandlers(): void {
     listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
   ): void => {
     registerSecureIpcHandler(channel, async (event, ...args) => {
+      if (channel === 'backup:restore') {
+        const workspace = db.prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'google_drive_auto_workspace_id'"
+        ).get() as { setting_value: string } | undefined
+        if (workspace?.setting_value &&
+            readLocalGoogleDriveWorkspaceResetState(db, workspace.setting_value).generation > 0) {
+          throw new Error('Manual backup restore is disabled after a shared-workspace reset because an older backup could reintroduce deleted records. Use the verified Google Drive workspace restore instead.')
+        }
+      }
       const release = beginLocalGoogleDriveBusinessWrite(db)
       try {
         return await listener(event, ...args)
