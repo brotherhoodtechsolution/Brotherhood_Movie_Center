@@ -138,7 +138,7 @@ export class FreshStartEmailVerification {
 
     challenge.attemptsRemaining -= 1
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
-    const validScope = scope?.operation === 'clear-local-database' &&
+    const validScope = (scope?.operation === 'clear-local-database' || scope?.operation === 'start-shared-workspace-reset') &&
       typeof scope.databaseFingerprint === 'string' &&
       /^[a-f0-9]{64}$/i.test(scope.databaseFingerprint)
     const candidate = typeof code === 'string' && /^\d{6}$/.test(code) && validScope
