@@ -8,7 +8,8 @@ import {
 } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-transport.ts'
 import type { GoogleDriveWorkspaceResetAcknowledgement } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement.ts'
 import type { GoogleDriveWorkspaceResetRecord } from '../src/main/database/sync-google-drive-workspace-reset-generation.ts'
-import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds, signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'\nimport { signGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from '../src/main/database/sync-google-drive-workspace-reset-signature.ts'
+import { getVerifiedGoogleDriveWorkspaceResetAcknowledgedDeviceIds, signGoogleDriveWorkspaceResetAcknowledgement, verifyGoogleDriveWorkspaceResetAcknowledgementWithDeviceRegistry } from '../src/main/database/sync-google-drive-workspace-reset-acknowledgement-signature.ts'
+import { signGoogleDriveWorkspaceResetRecord, verifyGoogleDriveWorkspaceResetRecordWithDeviceRegistryReadOnly } from '../src/main/database/sync-google-drive-workspace-reset-signature.ts'
 
 const token = 'google_access_token_value_long_enough_for_validation'
 const reset: GoogleDriveWorkspaceResetRecord = {
