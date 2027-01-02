@@ -127,7 +127,9 @@ export async function listGoogleDriveWorkspaceResetAppliedAcknowledgements(input
     for (const file of data.files) results.push(parseReference(file, input.reset))
     if (results.length > MAX_RECORDS) throw new Error('Google Drive reset applied acknowledgement history exceeds its record limit.')
     if (data.nextPageToken === undefined) return results
-    if (typeof data.nextPageToken !== 'string' || !data.nextPageToken || pageTokens.has(data.nextPageToken)) {
+    if (typeof data.nextPageToken !== 'string' || !data.nextPageToken ||
+        data.nextPageToken.length > 4096 || /[\r\n]/.test(data.nextPageToken) ||
+        pageTokens.has(data.nextPageToken)) {
       throw new Error('Google Drive reset applied acknowledgement pagination is invalid.')
     }
     pageTokens.add(data.nextPageToken)
