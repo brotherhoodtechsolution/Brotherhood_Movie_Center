@@ -135,3 +135,9 @@ test('rejects malformed reset records before contacting Google Drive', async () 
   }), /transport validation/)
   assert.equal(calls, 0)
 })
+
+
+test('rejects malformed Google Drive pagination tokens for reset record listings', async () => {
+  await assert.rejects(listGoogleDriveWorkspaceResetRecords({ accessToken: token, workspaceId: record.workspaceId, fetcher: async () => response({ files: [], nextPageToken: { unexpected: true } }) }), /invalid workspace reset pagination token/)
+  await assert.rejects(listGoogleDriveWorkspaceResetRecords({ accessToken: token, workspaceId: record.workspaceId, fetcher: async () => response({ files: [], nextPageToken: '' }) }), /invalid workspace reset pagination token/)
+})
