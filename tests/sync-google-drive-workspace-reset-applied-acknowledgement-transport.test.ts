@@ -120,3 +120,15 @@ test('rejects a reference for a computer outside frozen membership before Drive 
   }), /reference is invalid/)
   assert.equal(requests, 0)
 })
+
+
+test('rejects malformed and oversized reset applied acknowledgement pagination tokens', async () => {
+  await assert.rejects(listGoogleDriveWorkspaceResetAppliedAcknowledgements({
+    accessToken: token, reset,
+    fetcher: async () => response({ files: [], nextPageToken: 'bad\\npage' })
+  }), /pagination is invalid/)
+  await assert.rejects(listGoogleDriveWorkspaceResetAppliedAcknowledgements({
+    accessToken: token, reset,
+    fetcher: async () => response({ files: [], nextPageToken: 'x'.repeat(4097) })
+  }), /pagination is invalid/)
+})
