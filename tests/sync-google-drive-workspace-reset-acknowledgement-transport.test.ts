@@ -247,3 +247,9 @@ test('verifies reset-record signatures against active device credentials without
   }), false)
   assert.equal(reads, 2)
 })
+
+
+test('rejects malformed Google Drive pagination tokens for reset acknowledgement listings', async () => {
+  await assert.rejects(listGoogleDriveWorkspaceResetAcknowledgements({ accessToken: token, reset, fetcher: async () => response({ files: [], nextPageToken: { unexpected: true } }) }), /invalid workspace reset pagination token/)
+  await assert.rejects(listGoogleDriveWorkspaceResetAcknowledgements({ accessToken: token, reset, fetcher: async () => response({ files: [], nextPageToken: '' }) }), /invalid workspace reset pagination token/)
+})
