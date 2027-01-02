@@ -250,7 +250,10 @@ export async function listGoogleDriveWorkspaceResetAcknowledgements(input: {
       results.set(ref.deviceId, ref)
       if (results.size > MAX_RECORDS) throw new Error('Workspace reset acknowledgement count exceeds the safe limit.')
     }
-    pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : undefined
+    if (data.nextPageToken !== undefined && (typeof data.nextPageToken !== 'string' || !data.nextPageToken || data.nextPageToken.length > 4096 || /[\r\n]/.test(data.nextPageToken))) {
+      throw new Error('Google Drive returned an invalid workspace reset pagination token.')
+    }
+    pageToken = data.nextPageToken as string | undefined
     if (!pageToken) return [...results.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId))
     if (page === MAX_PAGES - 1) throw new Error('Google Drive acknowledgement listing exceeds the safe pagination limit.')
   }
