@@ -261,7 +261,10 @@ export async function listGoogleDriveWorkspaceResetRecords(input: {
       }
       if (results.size > MAX_RECORDS) throw new Error('Workspace reset record count exceeds the safe limit.')
     }
-    pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : undefined
+    if (data.nextPageToken !== undefined && (typeof data.nextPageToken !== 'string' || !data.nextPageToken || data.nextPageToken.length > 4096 || /[\r\n]/.test(data.nextPageToken))) {
+      throw new Error('Google Drive returned an invalid workspace reset pagination token.')
+    }
+    pageToken = data.nextPageToken as string | undefined
     if (!pageToken) return [...results.values()].sort((a, b) => a.generation - b.generation)
     if (page === MAX_PAGES - 1) throw new Error('Google Drive workspace reset listing exceeds the safe pagination limit.')
   }
